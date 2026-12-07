@@ -147,6 +147,16 @@ describe("desktop E2E environment-gated formal spec admission", () => {
     ).toBe(180_000);
   });
 
+  it("keeps the SSH unsupported-target budget when the OpenSSH spec runs alone", async () => {
+    const { readBudget } = await loadMochaTimeoutConfig();
+    const dir = "./test/e2e/conversation-session/remote/installation/";
+    // 两份 spec 拆分后，openssh 只能单文件定向运行；外层不能退回默认 120 秒。
+    for (const name of ["", "-openssh"]) {
+      const spec = `${dir}conversation-session-ssh-unsupported-target-errors${name}.test.ts`;
+      expect(readBudget([spec])).toBe(15 * 60_000);
+    }
+  });
+
   it("preserves the local runtime scenario budget for explicit files and glob workers", async () => {
     const { readBudget, applyWorkerBudget } = await loadMochaTimeoutConfig();
     const relative =

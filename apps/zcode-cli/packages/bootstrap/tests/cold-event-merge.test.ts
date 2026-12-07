@@ -1,3 +1,4 @@
+import { v4ConversationFileChangesResultSchema } from "../../../../../packages/shared/src/zcode-protocol-v4/transport.js";
 import { describe, expect, it, vi } from "vitest";
 import {
   SessionEventType,
@@ -9,7 +10,10 @@ import {
   type TurnId,
 } from "@zcode/contracts";
 import { ProductProjection } from "../src/zcode-protocol-v4/product-projection.js";
-import { buildColdFileChangeSummaries } from "../src/zcode-protocol-v4/cold-file-change-summaries.js";
+import {
+  readConversationFileChangesFromEvents,
+  buildColdFileChangeSummaries,
+} from "../src/zcode-protocol-v4/cold-file-change-summaries.js";
 import * as coldEventMerge from "../src/zcode-protocol-v4/cold-event-merge.js";
 import { synthesizeEventsFromMessages } from "../src/zcode-protocol-v4/transcript-hydration.js";
 
@@ -300,6 +304,150 @@ describe("cold conversation three-source merge", () => {
     expect(terminalSnapshot.subagents).toMatchObject({ running: [], endedTotal: 1 });
   });
 
+  it.each([
+    { name: "delete", states: ["old\n", null], additions: 0, deletions: 1 },
+    { name: "empty-delete", states: ["", null], additions: 0, deletions: 0 },
+    { name: "write-delete", states: ["old\n", "changed\n", null], additions: 0, deletions: 1 },
+    { name: "delete-recreate", states: ["old\n", null, "new\n"], additions: 1, deletions: 1 },
+  ])("cold summary preserves deletion state: $name", async ({ states, additions, deletions }) => {
+    const artifacts = states.slice(1).map((afterContent, index) => ({
+      version: 1,
+      kind: "workspace_file_before_change",
+      createdAt: "2026-11-19T00:00:00.000Z",
+      toolCallId: "patch-" + index,
+      toolName: "ApplyPatch",
+      files: [
+        {
+          path: "/work/deleted.txt",
+          beforeContent: states[index],
+          afterContent,
+          existedBefore: states[index] !== null,
+          structuredPatch: [],
+        },
+      ],
+    }));
+    const events = artifacts.map((_, index) =>
+      event(
+        index + 1,
+        SessionEventType.CheckpointCreated,
+        {
+          checkpointId: "checkpoint-" + index,
+          messageId: "u-delete",
+          targetMessageId: "u-delete",
+          scope: "workspace",
+          snapshotRef: String(index),
+        },
+        "turn-delete",
+      ),
+    );
+    const summaries = await buildColdFileChangeSummaries({
+      events,
+      messageIds: ["u-delete"],
+      readArtifact: async (ref) => JSON.stringify(artifacts[Number(ref)]),
+    });
+    const summary = summaries.get("u-delete");
+    expect(summary).toMatchObject({ files: 1, additions, deletions, version: states.length - 1 });
+    expect(summary?.discontinuous).toBeUndefined();
+  });
+
+  it("merges missing checkpoint paths into cold summaries and details", async () => {
+    const gap = {
+      path: "/work/a",
+      additions: 1,
+      deletions: 1,
+      writeCount: 1,
+      checkpointMissing: true,
+    };
+    const events = [
+      event(
+        1,
+        SessionEventType.CheckpointCreated,
+        {
+          checkpointId: "cp",
+          messageId: "u",
+          scope: "workspace",
+          snapshotRef: "b",
+          fileChanges: { files: 2, additions: 2, deletions: 2, version: 2, items: [gap] },
+        },
+        "t",
+      ),
+    ];
+    const readArtifact = async () =>
+      JSON.stringify({
+        version: 1,
+        kind: "workspace_file_before_change",
+        createdAt: "2026-11-19T00:00:00Z",
+        toolCallId: "b",
+        toolName: "Write",
+        files: [
+          {
+            path: "/work/b",
+            beforeContent: "old\n",
+            afterContent: "new\n",
+            existedBefore: true,
+            structuredPatch: [],
+          },
+        ],
+      });
+    const detail = await readConversationFileChangesFromEvents({
+      events,
+      messageIds: ["u"],
+      readArtifact,
+    });
+    expect(v4ConversationFileChangesResultSchema.safeParse(detail).success).toBe(true);
+    expect(detail.items.find((item) => item.path === "/work/b")?.patches.length).toBeGreaterThan(0);
+    expect(detail.files).toBe(2);
+    expect(detail.items.find((item) => item.path === "/work/a")?.patches).toEqual([]);
+    const summaries = await buildColdFileChangeSummaries({
+      events,
+      messageIds: ["u"],
+      readArtifact,
+    });
+    expect(summaries.get("u")).toMatchObject({ files: 2, version: 2, additions: 2, deletions: 2 });
+    const final = event(
+      2,
+      SessionEventType.ModelComplete,
+      {
+        fileChanges: {
+          messageId: "u",
+          files: 2,
+          additions: 3,
+          deletions: 2,
+          version: 3,
+          items: [{ ...gap, writeCount: 2, additions: 2 }],
+        },
+      },
+      "t",
+    );
+    const newer = await readConversationFileChangesFromEvents({
+      events: [...events, final],
+      messageIds: ["u"],
+      readArtifact,
+    });
+    expect(newer.items.find((item) => item.path === "/work/a")).toMatchObject({
+      writeCount: 2,
+      additions: 2,
+    });
+    const recovered = {
+      ...final,
+      type: SessionEventType.WorkspaceFileChangeSummary,
+      payload: (final.payload as { fileChanges: unknown }).fileChanges,
+    };
+    const cold = await buildColdFileChangeSummaries({
+      events: [...events, recovered],
+      messageIds: ["u"],
+      readArtifact,
+    });
+    expect(cold.get("u")).toMatchObject({
+      messageId: "u",
+      files: 2,
+      version: 3,
+      items: expect.arrayContaining([
+        expect.objectContaining({ path: "/work/a", checkpointMissing: true, writeCount: 2 }),
+      ]),
+    });
+  });
+
   it("rebuilds every ModelComplete file change from durable workspace checkpoint artifacts", async () => {
     const messages = [
       userMessage("u-file", "write the fixture", 1_000, "runtime-turn-file"),
@@ -402,6 +550,7 @@ describe("cold conversation three-source merge", () => {
       "artifact://checkpoint-edited-file",
     ]);
     expect((modelComplete?.payload as { fileChanges?: unknown }).fileChanges).toEqual({
+      version: 2,
       additions: 3,
       deletions: 1,
       files: 2,
@@ -423,7 +572,7 @@ describe("cold conversation three-source merge", () => {
       ],
     });
     expect(header).toMatchObject({
-      fileChanges: { additions: 3, deletions: 1, files: 2, state: "active" },
+      fileChanges: { additions: 3, deletions: 1, files: 2, state: "active", version: 2 },
     });
   });
 

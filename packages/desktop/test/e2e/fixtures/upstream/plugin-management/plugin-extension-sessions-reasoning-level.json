@@ -1,0 +1,151 @@
+{
+  "version": 1,
+  "caseName": "plugin-extension-sessions-reasoning-level",
+  "spec": "./test/e2e/plugins/extensions/plugin-extension-sessions-reasoning-level.test.ts",
+  "fixtures": [
+    {
+      "id": "ext-level-title",
+      "description": "PLM-EXT-H10L ext-level-title",
+      "metadata": {
+        "kind": "common",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "受控模型只给出回复文本；扩展经 ctx.sessions.* 发出的真实命令在 Electron/Host/Agent 里执行，回执只从扩展日志读取；首轮停在显式流闸门上以保持会话忙碌；档位是否生效以每条输入自己的上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["Generate a concise title", "E2E_EXTL"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "{\"title\":\"E2E_EXTL\"}"
+        }
+      }
+    },
+    {
+      "id": "ext-level-busy",
+      "description": "PLM-EXT-H10L ext-level-busy",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "controlled-stream",
+        "source": "synthetic",
+        "syntheticReason": "受控模型只给出回复文本；扩展经 ctx.sessions.* 发出的真实命令在 Electron/Host/Agent 里执行，回执只从扩展日志读取；首轮停在显式流闸门上以保持会话忙碌；档位是否生效以每条输入自己的上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_EXTL_BUSY"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "maxMatches": 1,
+      "response": {
+        "statusCode": 200,
+        "headers": {
+          "content-type": "text/event-stream; charset=utf-8"
+        },
+        "chunks": [
+          {
+            "offsetMs": 0,
+            "text": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"ext-level-busy\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-4-8\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":80,\"output_tokens\":0}}}\n\n"
+          },
+          {
+            "offsetMs": 0,
+            "text": "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+          },
+          {
+            "offsetMs": 0,
+            "text": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"E2E_EXTL_BUSY_STREAMING \"}}\n\n"
+          },
+          {
+            "offsetMs": 0,
+            "text": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"E2E_EXTL_BUSY_DONE\"}}\n\n"
+          },
+          {
+            "offsetMs": 0,
+            "text": "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+          },
+          {
+            "offsetMs": 0,
+            "text": "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"input_tokens\":80,\"output_tokens\":16}}\n\n"
+          },
+          {
+            "offsetMs": 0,
+            "text": "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+          }
+        ],
+        "releaseAfterChunks": 3
+      }
+    },
+    {
+      "id": "ext-level-low-queued",
+      "description": "PLM-EXT-H10L ext-level-low-queued",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "受控模型只给出回复文本；扩展经 ctx.sessions.* 发出的真实命令在 Electron/Host/Agent 里执行，回执只从扩展日志读取；首轮停在显式流闸门上以保持会话忙碌；档位是否生效以每条输入自己的上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_EXTL_LOW_QUEUED"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "maxMatches": 1,
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "E2E_EXTL_LOW_QUEUED_DONE"
+        }
+      }
+    },
+    {
+      "id": "ext-level-low-idle",
+      "description": "PLM-EXT-H10L ext-level-low-idle",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "受控模型只给出回复文本；扩展经 ctx.sessions.* 发出的真实命令在 Electron/Host/Agent 里执行，回执只从扩展日志读取；首轮停在显式流闸门上以保持会话忙碌；档位是否生效以每条输入自己的上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_EXTL_LOW_IDLE"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "maxMatches": 1,
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "E2E_EXTL_LOW_IDLE_DONE"
+        }
+      }
+    },
+    {
+      "id": "ext-level-resident",
+      "description": "PLM-EXT-H10L ext-level-resident",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "受控模型只给出回复文本；扩展经 ctx.sessions.* 发出的真实命令在 Electron/Host/Agent 里执行，回执只从扩展日志读取；首轮停在显式流闸门上以保持会话忙碌；档位是否生效以每条输入自己的上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_EXTL_RESIDENT"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "maxMatches": 1,
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "E2E_EXTL_RESIDENT_DONE"
+        }
+      }
+    }
+  ]
+}

@@ -43,6 +43,8 @@ export const serverRemoteInfoSchema = z.object({
     // 旧 Server 缺少新增 dynamic event，必须先声明能力再订阅，避免异常打进对端读循环。
     processResourceTelemetry: z.boolean().optional(),
     remoteConversationTelemetry: z.boolean().optional(),
+    // 受管 worktree 服务（docs/git/worktree.md §3.13、§9.2）：声明后本机才为该设备创建 worktree 代理。
+    managedWorktrees: z.literal(true).optional(),
   }),
 });
 
@@ -67,6 +69,7 @@ export const serverRemoteInfoOutputSchema = z
         // 输入和严格输出保持同一能力合同，否则新 Server 会在监听前被自身 schema 拒绝。
         processResourceTelemetry: z.boolean().optional(),
         remoteConversationTelemetry: z.boolean().optional(),
+        managedWorktrees: z.literal(true).optional(),
       })
       .strict(),
   })

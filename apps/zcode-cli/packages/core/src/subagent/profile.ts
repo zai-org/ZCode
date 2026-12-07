@@ -21,7 +21,7 @@ export type BuiltInSubagentModelSelectionOverrides = Partial<
 >;
 
 export function createBuiltInExploreAgentProfile(
-  options: { modelSelection?: ModelSelection } = {},
+  options: { modelSelection?: ModelSelection; inheritParentModel?: boolean } = {},
 ): AgentProfile {
   return {
     name: EXPLORE_AGENT_TYPE,
@@ -30,6 +30,7 @@ export function createBuiltInExploreAgentProfile(
     color: "cyan",
     injectAgentsMd: false,
     ...(options.modelSelection ? { modelSelection: options.modelSelection } : {}),
+    ...(options.inheritParentModel ? { inheritParentModel: true } : {}),
     source: "built-in",
     systemPrompt: "",
     tools: ["Bash", "Glob", "Grep", "Read", "WebFetch", "WebSearch", "TodoWrite"],
@@ -47,20 +48,28 @@ export function normalizeAgentProfiles(
   profiles: readonly AgentProfile[],
   options: {
     builtInModelSelectionOverrides?: BuiltInSubagentModelSelectionOverrides;
+    /** 选了「跟随主模型」的内置 agent；已有具体覆盖的 agent 以覆盖为准。 */
+    builtInModelInheritParent?: readonly (
+      | typeof DEFAULT_SUBAGENT_TYPE
+      | typeof EXPLORE_AGENT_TYPE
+    )[];
   } = {},
 ): AgentProfile[] {
   const overrides = options.builtInModelSelectionOverrides ?? {};
+  const inheritParent = new Set(options.builtInModelInheritParent ?? []);
   const active = new Map<string, AgentProfile>();
   active.set(
     DEFAULT_SUBAGENT_TYPE,
     createBuiltInGeneralPurposeAgentProfile({
       modelSelection: overrides[DEFAULT_SUBAGENT_TYPE],
+      inheritParentModel: inheritParent.has(DEFAULT_SUBAGENT_TYPE),
     }),
   );
   active.set(
     EXPLORE_AGENT_TYPE,
     createBuiltInExploreAgentProfile({
       modelSelection: overrides[EXPLORE_AGENT_TYPE],
+      inheritParentModel: inheritParent.has(EXPLORE_AGENT_TYPE),
     }),
   );
   for (const profile of profiles) {
@@ -70,7 +79,7 @@ export function normalizeAgentProfiles(
 }
 
 export function createBuiltInGeneralPurposeAgentProfile(
-  options: { modelSelection?: ModelSelection } = {},
+  options: { modelSelection?: ModelSelection; inheritParentModel?: boolean } = {},
 ): AgentProfile {
   return {
     name: DEFAULT_SUBAGENT_TYPE,
@@ -80,6 +89,7 @@ export function createBuiltInGeneralPurposeAgentProfile(
     color: "blue",
     injectAgentsMd: true,
     ...(options.modelSelection ? { modelSelection: options.modelSelection } : {}),
+    ...(options.inheritParentModel ? { inheritParentModel: true } : {}),
     source: "built-in",
     systemPrompt: buildGeneralPurposeSystemPrompt(),
     tools: ["*"],

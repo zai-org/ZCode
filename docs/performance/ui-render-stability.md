@@ -136,7 +136,7 @@ The live app was inspected through Electron CDP after reproducing the resize ges
 - The host is the code-viewer tab inside the right side pane. Its rect was roughly `x=1737, width=486` while the viewport was `1745px` wide, so only a narrow sliver was visible but the full `@pierre/diffs` DOM still participated in style/layout.
 - The 1634 rows came from the `FILE_VIEWER_CHUNK_BYTES = 128 * 1024` file preview chunk used when this trace was captured; changing chunk size or virtualizing `@pierre/diffs` would affect visible code navigation, comments, search, and scroll anchoring, so that was not the first repair.
 
-As of 2026-07-28, ordinary text preview no longer renders transport chunks as separate documents: files up to `256KB` render once as a complete document, while larger files show a bounded-preview message. The heavy-content visibility gate remains necessary because an allowed complete document can still contain many rows.
+As of 2026-07-28, ordinary text preview no longer renders transport chunks as separate documents: text preview reads one segment from offset 0. Since 2026-11-24 the cap is `512KB`: files within it render once as a complete document, while larger files render only the complete lines of the first `512KB` (cut at the last newline) with a header hint. The heavy-content visibility gate remains necessary because an allowed complete document can still contain many rows.
 
 Follow-up repair plan:
 

@@ -388,6 +388,10 @@ OpenAI-compatible 回放一致的契约：
 - `x-zcode-session-features`：本会话至今用过的能力标签（如 `workflow_cmd`、`workflow_auto`），
   逗号分隔、字典序、只增不减。没有标签或值不合法时省略；工作区独立请求不发送；provider 静态
   同名 header 被剔除。owner、继承与冷恢复规则见 [session-features-header.md](session-features-header.md)。
+- `x-zcode-anomaly-guard`：本次请求由模型异常兜底触发时发送，供线上统计识别；其他请求不发送，provider 静态
+  同名 header 被剔除。取值：`repetition_loop_resend`（上一次回复陷入重复循环被丢弃，这是原样重发的请求）、
+  `repeated_tool_result_reminder`（本次请求携带「相同调用拿到相同结果」的提醒）。两者同时成立时以逗号分隔、
+  字典序拼接。触发规则见 [../loop/model-anomaly-fallbacks.md](../loop/model-anomaly-fallbacks.md) §4.3、§5。
 
 模型请求的来源 header（`buildCliZCodeSourceHeaders`，以及 provider endpoint routing 配置 GET
 复用的共享来源 header）中，`X-Client-Language` 按以下优先级取值：
@@ -412,6 +416,50 @@ trace span 和结构化日志，不进入 provider-visible HTTP header。上述�
 诊断与审计，不作为鉴权、计费、限流或业务路由依据。
 
 如果 legacy 调用没有传入 `TraceContext` 或 metadata trace，adapter 可以创建 fallback `traceId`，但必须保证 status event、日志和请求 header 使用同一个值。运行时主路径仍必须显式传入 `TraceContext`。
+
+#### 3.3.1 出站文本不含孤立代理项
+
+背景：工具结果、网页文本、模型在 node_repl 代码里写的 `slice()` 等外部输入，可能把 emoji
+切成半个 UTF-16 代理对（孤立代理项）。`JSON.stringify` 把它写成 `\udXXX`，严格解析的网关
+拒绝整个请求（如 `no low surrogate in string`、`lone leading surrogate in hex escape`，400 不可重试）。
+这段内容已经写进会话历史，之后每一轮和 compact 都带着它，会话无法继续。
+
+规则：
+
+- Model Runner 在逻辑请求入口检查以下字段里的字符串值。每次逻辑请求只检查一次，adapter 内的
+  重试复用检查后的请求。
+  - `messages`：全部内容，包括工具调用入参、工具结果和 reasoning。
+  - `tools`：只检查 `name`、`description`、`inputSchema`，与 `tool-transform.ts` 发给 provider 的字段
+    一致。`outputSchema` 等不发送的字段不检查，原样保留；provider-native 工具的 `args` 是配置，不检查。
+  - `responseJsonSchema`：全部内容。
+  - 不检查的字段：`toolChoice.toolName`、`stopSequences`、请求级 `providerOptions`。它们是配置，不是外部
+    文本。工具名在 MCP 接入时已经归一成 `[a-zA-Z0-9_-]`，所以实际不会因为清洗而和 `toolChoice` 不一致。
+  - 只替换字符串值，不处理对象的键。键来自工具名、schema 属性名等，不是外部文本。
+- 发现孤立代理项时，把它替换为 U+FFFD（`String.prototype.toWellFormed`），只生成发送用的副本：
+  没有变化的分支复用原对象，不写回 canonical history。同一个对象被多处引用（不成环）时，每处都检查和
+  替换，各自计数。数组副本保留原长度和空位。
+- 替换结果确定：同一份历史每次得到相同的请求字节，之后的请求不破坏 prompt cache 前缀；已经卡住的
+  旧会话在新版本里可以直接继续。例外：以前接受孤立代理项的宽松网关，升级后第一次请求的字节会变化，
+  前缀缓存会失效一次。
+- 遍历用显式栈迭代，不用递归，检查本身的深度不受调用栈限制（递归版本在约 2900–4400 层嵌套时栈溢出）。
+  发送前的下游处理仍是递归的：`JSON.stringify` 约 6000 层溢出；经过模型 Option Map 的请求在
+  `packages/model-option-map` 的递归 `cloneJson` 里约 3600 层就溢出（实测）。这是已有限制，不是本检查
+  引入的。遇到当前路径上已经出现过的对象（循环引用）时不再进入，保持原引用；之后的序列化照旧报错，
+  不会死循环。当前路径用集合记录，判断不随深度变慢。
+- 只进入数组和普通对象；`Uint8Array` 等二进制和其他类实例原样保留，即使实例字段里有孤立代理项。
+  不用 `structuredClone` 复制整份请求：它遇到函数、`URL` 等会抛错，而且要复制全部内容。
+- 发生替换时写一条 warn 日志，`event = model.request.lone_surrogate_sanitized`，只记录替换数量和
+  `querySource`，不记录原文。logger 由 bootstrap 创建时已绑定会话的 trace 上下文。
+- 检查范围是整份历史，不是“本轮新增”：出口只改副本，旧内容离开尾部后会原样发出；system、
+  工具描述、reminder 和 compact 摘要也不在尾部。也不在各个截断点逐一补丁，因为模型写的代码无法控制。
+- 开销：真实会话实测，5 MB 请求检查约 2 ms，约为每次请求本来就要做的 `JSON.stringify`
+  （同体积约 5–6 ms）的三分之一。
+
+测试：
+
+- `packages/adapters/tests/model-request-well-formed-wire.test.ts`：经正式 SDK 发出的 HTTP 请求体验证。
+- `packages/adapters/tests/model-request-well-formed.test.ts`：副本的引用复用、多处引用、类实例、
+  数组空位、不发送的工具字段、深层嵌套和循环引用。
 
 ### 3.4 Model Transform
 
@@ -762,6 +810,7 @@ maxAttempts
 - 给用户可操作提示。
 - 不依赖 provider 错误文本做流程判断。
 - 不泄露 API key、headers、完整 prompt。
+- 请求发出前的本地凭据校验失败（API Key 为空或格式无法解析，包括官方版本的请求安全校验在本地拒绝凭据）必须归一为 `provider_not_configured`：`reason = provider_not_configured`、`retryable = false`、归因 `runtime`，用户可见消息提示检查 provider 设置里的 API Key；不得落成兜底的 `model_request_failed` / `unknown`。这类本地错误即使经 AI SDK 的 stream error chunk 回到 runner，也不得被当成供应商业务码重建为 provider business error，`model_request_failed` 状态事件不带 `providerErrorCode`。分类时只认 runtime 归因的本地配置错误，不能只按 `provider_not_configured` 码判断（401/403 归一出的错误也是这个码，reason 是 `auth_failed`）；用户中断优先于它。
 
 网络请求失败原因统一归一到稳定枚举，第一版包括：
 

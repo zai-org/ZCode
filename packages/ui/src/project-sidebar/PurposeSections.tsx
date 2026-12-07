@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useState, type ReactNode } from "react";
 import {
   DndContext,
   PointerSensor,
@@ -36,6 +36,7 @@ export function PurposeSections({
   hasExpandedProjects,
   canToggleProjects,
   onToggleProjects,
+  revealSection,
 }: {
   projects: ReactNode;
   tasks: ReactNode;
@@ -44,10 +45,20 @@ export function PurposeSections({
   hasExpandedProjects: boolean;
   canToggleProjects: boolean;
   onToggleProjects(): void;
+  revealSection?: "projects" | "conversations";
 }) {
   const { intl } = useZCodeIntl();
   const msg = (id: string) => intl.formatMessage({ id: `project.${id}` });
   const [preferences, setPreferences] = useState(readSidebarPurposeSectionPreferences);
+  useLayoutEffect(() => {
+    if (!revealSection) return;
+    // 置顶项目位于分区之外，不为它展开无关项目分区。
+    const property = revealSection === "projects" ? "projectsExpanded" : "conversationsExpanded";
+    if (preferences[property]) return;
+    const next = { ...preferences, [property]: true };
+    setPreferences(next);
+    persistSidebarPurposeSectionPreferences(next);
+  }, [revealSection, preferences]);
   const update = (next: typeof preferences) => {
     setPreferences(next);
     persistSidebarPurposeSectionPreferences(next);

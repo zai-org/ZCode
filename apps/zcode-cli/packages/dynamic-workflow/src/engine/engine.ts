@@ -110,6 +110,11 @@ export class WorkflowEngine implements WorkflowHostApi, WorkflowReportSink {
   private currentPhase: string | undefined;
   /** 站点 → 词法出生阶段（见 {@link EngineConfig.sitePhases}）。可变，与 `askSpecs` 同一条路换表。 */
   private sitePhases: ReadonlyMap<string, string>;
+  /**
+   * 脚本声明的 world.run 命令集（见 {@link EngineConfig.worldRunCommands}），`readWorld` 准入 `run` 之前
+   * 查它。可变，与 `askSpecs` 同一步换成有效脚本的命令集。
+   */
+  private worldRunCommands: ReadonlySet<string>;
   /** 留白的停驻表与本世的补全记忆（engine-holes.ts）。 */
   private readonly holes: HoleRegistry;
   /**
@@ -180,6 +185,8 @@ export class WorkflowEngine implements WorkflowHostApi, WorkflowReportSink {
     this.askSpecs = config.askSpecs;
     this.validate = config.validate;
     this.sitePhases = config.sitePhases ?? new Map();
+    // 缺席即空集：不带命令集的 run 一条命令也不能跑（fail-closed），而不是「忘了传就放开」。
+    this.worldRunCommands = config.worldRunCommands ?? new Set();
     this.holes = new HoleRegistry(config.now ?? Date.now);
     this.importedCache = config.importedCache;
     this.importedWorld = new ImportedWorldQueue(config.importedCache?.world ?? new Map());
@@ -205,6 +212,7 @@ export class WorkflowEngine implements WorkflowHostApi, WorkflowReportSink {
       holdForReplay: (instance, release) => {
         this.replaySettleOrder.hold(instance, release);
       },
+      worldRunCommands: () => this.worldRunCommands,
       reportTally: () => this.reportTally,
       countReport: (bytes) => {
         this.reportTally = {
@@ -462,14 +470,19 @@ export class WorkflowEngine implements WorkflowHostApi, WorkflowReportSink {
   }
 
   /**
-   * 主代理补全一处留白（docs/execution-engine.md「The engine's part」）：一个同步步骤里换掉规格表
-   * 与阶段表、写回有效脚本、记 `hole-filled`、记住代码、放行停驻的每一个分支。方法体在
-   * engine-holes.ts 的 fillHole；两条 no-op（`not_waiting` / `settled`）不写不发。
+   * 主代理补全一处留白（docs/execution-engine.md「The engine's part」）：一个同步步骤里换掉规格表、
+   * 阶段表与 world.run 命令集、写回有效脚本、记 `hole-filled`、记住代码、放行停驻的每一个分支。
+   * 方法体在 engine-holes.ts 的 fillHole；两条 no-op（`not_waiting` / `settled`）不写不发。
+   *
+   * 命令集必须在这里一起换：补全的函数体里第一次出现的 world.run 只在有效脚本的命令集里。旧版运行期
+   * 名单正是漏了这一步（只按种子脚本建、补全后不更新），才被整份删掉——删掉之后运行期不再有
+   * 任何复验。
    */
   fillHole(fill: HoleFill): FillHoleResult {
-    return fillHoleBody(this.state, this.holes, fill, (askSpecs, sitePhases) => {
+    return fillHoleBody(this.state, this.holes, fill, (askSpecs, sitePhases, worldRunCommands) => {
       this.askSpecs = askSpecs;
       this.sitePhases = sitePhases;
+      this.worldRunCommands = worldRunCommands;
     });
   }
 

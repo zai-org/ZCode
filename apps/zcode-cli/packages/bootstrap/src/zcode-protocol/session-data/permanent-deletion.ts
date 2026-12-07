@@ -1,4 +1,7 @@
 import { createHash } from "node:crypto";
+import { isAbsolute, win32 } from "node:path";
+import { classifyLocalSessionDirectory } from "@zcode/adapters/config";
+import { resolveRemoteWorkspaceExecutionPath } from "@zcode/core";
 import type { SessionDeletionSnapshot, SessionId, SessionStorePort } from "@zcode/contracts";
 import type { SessionDataFilesPort } from "@zcode/adapters/storage";
 import {
@@ -16,6 +19,7 @@ import { createSessionResidentPoolHost, deactivateSessionRecord } from "../sessi
 import { parseParams, type ZCodeProtocolAgentServerContext } from "../server-types.js";
 
 export interface SessionDeletionHost {
+  env?: Record<string, string | undefined>;
   store: Required<
     Pick<
       SessionStorePort,
@@ -35,6 +39,34 @@ type SessionDataFile = Awaited<
 type InspectOutcome =
   | { snapshot: SessionDeletionSnapshot; preview: V4SessionDeletionPreview; scan: boolean }
   | { error: unknown };
+
+// Only a known pre-admission rejection may release the Host's pending reservation.
+class DeletionIdentityMismatch extends Error {
+  constructor(readonly hasReceipt: boolean) {
+    super("session-data.identity-mismatch");
+  }
+}
+
+async function verifyDeletionOwner(
+  host: SessionDeletionHost,
+  snapshot: SessionDeletionSnapshot,
+  params: V4SessionDeletionParams,
+) {
+  const mismatch = () => new DeletionIdentityMismatch(snapshot.deleting || snapshot.completed);
+  const stored = snapshot.ownerProjectPath ?? snapshot.workspacePath;
+  const identity = params.workspace.workspaceIdentity;
+  if (!stored || (snapshot.workspaceIdentity ?? "") !== (identity ?? "")) throw mismatch();
+  const asExecutionPath = (path: string) =>
+    identity ? resolveRemoteWorkspaceExecutionPath(path) : path;
+  const directory = asExecutionPath(stored);
+  const workspacePath = asExecutionPath(params.workspace.workspacePath);
+  const absolute = process.platform === "win32" ? win32.isAbsolute : isAbsolute;
+  if (!absolute(directory) || !absolute(workspacePath)) throw mismatch();
+  if (directory === workspacePath) return;
+  const relation = await classifyLocalSessionDirectory({ directory, workspacePath, env: host.env });
+  if (relation !== "same" && (snapshot.ownerProjectPath || relation !== "worktree"))
+    throw mismatch();
+}
 
 function buildPreview(
   host: SessionDeletionHost,
@@ -151,12 +183,8 @@ async function inspectMany(
       }
       const snapshot = entry;
       try {
-        if (
-          snapshot.workspacePath &&
-          (snapshot.workspacePath !== params.workspace.workspacePath ||
-            (snapshot.workspaceIdentity ?? "") !== (params.workspace.workspaceIdentity ?? ""))
-        )
-          throw new Error("session-data.identity-mismatch");
+        if (snapshot.sessionIds.length || snapshot.deleting || snapshot.completed)
+          await verifyDeletionOwner(host, snapshot, params);
         const files: Array<SessionDataFile & { sessionId: string }> = [];
         for (const sessionId of snapshot.sessionIds)
           for (const file of await filesOf(sessionId)) files.push({ ...file, sessionId });
@@ -211,19 +239,33 @@ export async function executeSessionDeletionWith(
   host: SessionDeletionHost,
   params: V4SessionDeletionExecuteParams,
 ): Promise<V4SessionDeletionResult> {
-  const { snapshot, preview, scan } = await inspect(host, params);
+  const [outcome] = await inspectMany(host, [params]);
+  if (!outcome) throw new Error("session-data.unavailable");
+  if ("error" in outcome) {
+    if (outcome.error instanceof DeletionIdentityMismatch && !outcome.error.hasReceipt)
+      return {
+        sessionId: params.sessionId,
+        status: "blocked",
+        reason: "identity-mismatch",
+        sessionIds: [],
+        retainedArtifacts: 0,
+      };
+    throw outcome.error;
+  }
+  const { snapshot, preview, scan } = outcome;
   const result = {
     sessionId: params.sessionId,
     sessionIds: preview.sessionIds,
     retainedArtifacts: preview.retainedArtifacts.length,
   };
   if (snapshot.completed) return { ...result, status: "deleted" };
-  if (preview.blockedReason) return { ...result, status: "blocked", reason: preview.blockedReason };
+  const notReady = snapshot.deleting ? "incomplete" : "blocked";
+  if (preview.blockedReason) return { ...result, status: notReady, reason: preview.blockedReason };
   if (!snapshot.deleting && preview.revision !== params.revision)
     return { ...result, status: "blocked", reason: "changed" };
   // 文件检查跨 await；准入前同步再次检查 runtime，持久屏障提交后所有新命令都会被拒绝。
   if (snapshot.sessionIds.some((id) => host.busy(id)))
-    return { ...result, status: "blocked", reason: "running" };
+    return { ...result, status: notReady, reason: "running" };
   let admitted = snapshot.deleting;
   try {
     await host.store.beginSessionDeletion(
@@ -234,7 +276,12 @@ export async function executeSessionDeletionWith(
         sessionId: ref.sessionId as SessionId,
         artifactId: ref.artifactId,
       })),
-      { scanArtifactReferences: scan },
+      {
+        scanArtifactReferences: scan,
+        verifiedProjectPath: params.workspace.workspaceIdentity
+          ? resolveRemoteWorkspaceExecutionPath(params.workspace.workspacePath)
+          : params.workspace.workspacePath,
+      },
     );
     admitted = true;
     for (const id of snapshot.sessionIds) await host.release(id);
@@ -273,6 +320,7 @@ function hostFromContext(context: ZCodeProtocolAgentServerContext): SessionDelet
       beginSessionDeletion: store.beginSessionDeletion.bind(store),
       completeSessionDeletion: store.completeSessionDeletion.bind(store),
     },
+    env: context.deps.env,
     files,
     loaded: (id) => context.sessions.has(id),
     busy(id) {

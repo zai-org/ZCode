@@ -143,10 +143,12 @@ export interface MessageProjectionAnchor {
   productTurnId?: string;
   orderedMessageIds?: MessageId[];
   boundaryMessageId?: MessageId;
+  /** Assistant: state at completed boundary. Goal user command: state before setting the goal. */
   goalBoundary?: StableForkGoalBoundaryMetadata;
 }
 
 export interface SessionInfo {
+  ownerProjectPath?: string;
   id: SessionId;
   projectID: ProjectId;
   workspaceID?: WorkspaceId;
@@ -178,6 +180,7 @@ export interface SessionInfo {
 }
 
 export interface CreateSessionInput {
+  ownerProjectPath?: string;
   id: SessionId;
   projectID: ProjectId;
   workspaceID?: WorkspaceId;
@@ -497,6 +500,8 @@ export type FilePartSource =
 export interface AttachmentStorageMetadata {
   sizeBytes?: number;
   sha256?: string;
+  /** PDF 的页数，解析附件时由 pdfinfo 取得；缺失表示未知，请求前不按页数省略。 */
+  pageCount?: number;
   image?: {
     maxDimension?: number;
     originalWidth?: number;
@@ -904,6 +909,7 @@ export const SESSION_ENTRY_MODEL_SELECTION = "runtime/model_selection" as const;
 export const SESSION_ENTRY_EXECUTION_STATE = "runtime/execution_state" as const;
 export const SESSION_ENTRY_USER_INPUT_AUTO_RESOLUTION =
   "runtime/user_input_auto_resolution" as const;
+export const SESSION_ENTRY_FILE_CHANGE_SUMMARY = "runtime/file_change_summary" as const;
 export const SESSION_ENTRY_WORKSPACE_CHECKPOINT = "runtime/workspace_checkpoint" as const;
 export const SESSION_ENTRY_WORKSPACE_FILE_REWIND = "runtime/workspace_file_rewind" as const;
 /** 动态工作流工具面已在本会话激活（docs/dynamic-workflow/launch.md「On demand: activation」）。 */
@@ -920,6 +926,7 @@ export const SESSION_ENTRY_TYPES = [
   SESSION_ENTRY_EXECUTION_STATE,
   SESSION_ENTRY_USER_INPUT_AUTO_RESOLUTION,
   SESSION_ENTRY_WORKSPACE_CHECKPOINT,
+  SESSION_ENTRY_FILE_CHANGE_SUMMARY,
   SESSION_ENTRY_WORKSPACE_FILE_REWIND,
   SESSION_ENTRY_DYNAMIC_WORKFLOW_ACTIVATION,
   SESSION_ENTRY_SESSION_FEATURES,
@@ -1200,6 +1207,7 @@ export interface SessionDeletionReference {
   referrers: Array<{ sessionId: SessionId; title: string }>;
 }
 export interface SessionDeletionSnapshot {
+  ownerProjectPath?: string;
   workspacePath?: string;
   workspaceIdentity?: string;
   revision: string;
@@ -1217,6 +1225,8 @@ export interface SessionDeletionSnapshot {
  * （删除凭据仍有保留附件时照样扫描）。缺省为 true。预检、执行与写锁内复检必须传同一判定。
  */
 export interface SessionDeletionInspectOptions {
+  /** Project path proven at deletion admission; persisted in the purge receipt. */
+  verifiedProjectPath?: string;
   scanArtifactReferences?: boolean;
 }
 
@@ -1430,5 +1440,11 @@ export interface SessionStorePort {
     revert: SessionRevert;
     summary?: { additions: number; deletions: number; files: number; diffs?: FileDiff[] };
   }): Promise<void>;
+  /** Branch cut and historical Goal state must commit together; no schema change. */
+  commitConversationRewind?(input: {
+    sessionID: SessionId;
+    revert: SessionRevert;
+    restoreGoal: SessionGoal | null;
+  }): Promise<SessionGoal | null>;
   clearRevert(sessionID: SessionId): Promise<void>;
 }

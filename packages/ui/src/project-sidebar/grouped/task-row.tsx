@@ -326,6 +326,8 @@ function GroupedTaskRowComponent({
           intl.formatMessage({ id }, values),
       }),
       screenshots: [],
+      // 右键的任务未必是当前打开的会话；带上它的 ID，模型只取这条会话的。
+      sessionId: task.taskId,
     });
     toast(intl.formatMessage({ id: "taskList.feedbackOpened" }));
   };

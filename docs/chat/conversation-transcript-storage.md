@@ -235,7 +235,9 @@ interface ModelChangeTimelinePart extends TimelinePartBase {
 | auto compact | 当前或 synthetic assistant carrier，按现有 worklog 语义 | `timeline/context_compaction` |
 | fork notice | fork child 中 synthetic user 或 assistant carrier，兼容期保留旧 fork notice | `timeline/session_fork` |
 | goal verifier | synthetic assistant carrier，锚定被验证的 assistant | `timeline/goal_verification` |
-| model change | 下一次 accepted user input 之前插入 synthetic assistant carrier | `timeline/model_change` |
+| 普通会话 model change | 不单写 carrier；按相邻已提交轮的 provider/model 推导 | 消息选型快照；缺快照的旧轮可读 `timeline/model_change` |
+| 子代理初始模型 | 首轮前的显式无来源 carrier | `timeline/model_change` |
+| 子代理恢复且选择变化 | 上次选择已知时写带来源的 carrier；同模型恢复不新增 | `timeline/model_change`；冷恢复仍以已知轮次快照为准 |
 
 更新规则：
 
@@ -352,8 +354,7 @@ legacy compaction/session_entry/text metadata fallback 先保留，直到 UI 完
 - compact：写 `timeline/context_compaction`，兼容期继续写旧 `compaction` part。
 - fork：fork child session 写 `timeline/session_fork`，兼容期继续写旧 fork notice metadata。
 - goal verification：写/upsert `timeline/goal_verification`，兼容期继续写 `session_entry`。
-- model change：先记录 pending model change，在下一次 accepted user input 之前写
-  `timeline/model_change`；如果用户只是切换后不发送，不污染 transcript。
+- 普通会话 model change：只保存最新选择。冷恢复使用消息写入时保存的选型快照，不把它当作服务端请求或计费凭证；旧 pending/part 不得覆盖该轮的快照，子代理显式初始提示单独保留。
 - synthetic system reminder / command：写 `message.semantics`，兼容期继续保留旧
   `synthetic/source/visibility` 字段。
 
@@ -387,5 +388,5 @@ legacy compaction/session_entry/text metadata fallback 先保留，直到 UI 完
 ## 开放问题
 
 - 是否需要完整二进制降级兼容。如果需要，需要先让旧版本容忍 unknown part type。
-- model change 的落库时机是否固定为“下一次 accepted user input 之前”。如果改成“切换成功立即落库”，会让单纯试选模型污染历史 timeline。
+- 普通会话的配置切换不再作为单独的历史事件落库，见[聊天时间线](./synthetic-timeline-dividers.md)。
 - compact 的 worklog/boundary 分类是否只影响 UI projection，还是也需要持久化。当前设计持久化 `display`，避免 UI 自行推断。

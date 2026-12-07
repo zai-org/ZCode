@@ -287,6 +287,30 @@ export function sanitizeToolErrorCode(value: string): string {
   return "other";
 }
 
+const COMPLETION_ERROR_REASON_PATTERN = /^[a-z][a-z0-9_]{0,63}$/u;
+const COMPLETION_ERROR_STATUS_CODE_PATTERN = /^[1-5]\d{2}$/u;
+const COMPLETION_PROVIDER_CODE_PATTERN = /^[A-Za-z0-9_.:-]{1,64}$/u;
+
+/**
+ * message_completion 失败归因的出网兜底（幂等）：空串原样；reason 只放行小写枚举形状，
+ * 状态码只放行三位 HTTP 码，供应商码只放行短码形状且不含可疑凭据片段；其余写 `other`。
+ */
+function sanitizeCompletionErrorAttribution(key: string, value: string): string {
+  if (value === "" || value === "other") return value;
+  if (key === "error_reason") return COMPLETION_ERROR_REASON_PATTERN.test(value) ? value : "other";
+  if (key === "error_status_code")
+    return COMPLETION_ERROR_STATUS_CODE_PATTERN.test(value) ? value : "other";
+  return COMPLETION_PROVIDER_CODE_PATTERN.test(value) && redactTelemetryText(value) === value
+    ? value
+    : "other";
+}
+
+const COMPLETION_ERROR_ATTRIBUTION_KEYS: ReadonlySet<string> = new Set([
+  "error_reason",
+  "error_status_code",
+  "error_provider_code",
+]);
+
 function sanitizeLoginHostname(value: string): string {
   const hostname = resolveSafeTelemetryHostname(value);
   if (hostname) return hostname;
@@ -328,7 +352,9 @@ export function sanitizeTelemetryEventDetail(
               ? sanitizeLoginHostname(value)
               : elementName === "agent_step" && key === "error_code"
                 ? sanitizeToolErrorCode(value)
-                : value,
+                : elementName === "message_completion" && COMPLETION_ERROR_ATTRIBUTION_KEYS.has(key)
+                  ? sanitizeCompletionErrorAttribution(key, value)
+                  : value,
       ]),
   );
 }

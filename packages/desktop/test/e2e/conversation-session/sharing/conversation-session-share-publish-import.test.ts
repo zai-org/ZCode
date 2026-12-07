@@ -20,6 +20,13 @@ const ARTIFACT_LIMIT_CASE_MARKER = "E2E_CONVERSATION_SHARE_ARTIFACT_LIMIT_V1";
 const PREVIEW_CASE_ROOT = join(DEFAULT_WORKSPACE, ".zcode-e2e", "conversation-share-preview");
 const PREVIEW_PDF = "晨报_2026-09-08_早会版.pdf";
 const PREVIEW_VIDEOS = ["condensed.mp4", "纵横四海_电影解说.mp4", "final_subtitled.mp4"] as const;
+// SHARE25 跳过 6 个视频，超过服务层最多列 5 条的上限：验证标题数量取总数、未列出部分如实说明。
+const SHARE25_SKIPPED_VIDEOS = [
+  ...PREVIEW_VIDEOS,
+  "rough_cut.mp4",
+  "teaser.mp4",
+  "outro.mp4",
+] as const;
 
 async function selectSharePermission(permission: "link-viewer" | "link-editor" | "private") {
   await $('[data-testid="conversation-share-permission-picker"] [role="combobox"]').click();
@@ -221,7 +228,8 @@ describe(`${CASE_MARKER}: Desktop local 分享发布与导入入口`, () => {
       body: JSON.stringify({
         items: [
           { title: "E2E share from another device", sourceSessionId: "e2e-foreign-session" },
-          { title: "E2E legacy share without source" },
+          // 带一个附件：删除确认要告知附件最长可下载时间。
+          { title: "E2E legacy share without source", artifactCount: 1 },
         ],
       }),
     });
@@ -295,9 +303,21 @@ describe(`${CASE_MARKER}: Desktop local 分享发布与导入入口`, () => {
       await row(shareId).$('[data-testid="share-management-more"]').click();
       await $(`[data-testid="share-management-${action}"]`).click();
     };
-    const confirmDialog = async (kind: "revoke" | "delete") => {
+    // OSS 签名地址无法撤销：有附件时确认文案按服务端下发的剩余时长（mock 为 10 分钟）告知最长可下载时间；
+    // 没有附件时服务端下发 0，文案不提附件下载。
+    const ARTIFACT_TTL_COPY = /最长仍可在 10 分钟内下载|for up to 10 min/u;
+    const confirmDialog = async (kind: "revoke" | "delete", hasArtifacts: boolean) => {
       const dialog = await $(`[data-testid="share-management-confirm"][data-kind="${kind}"]`);
       await dialog.waitForDisplayed();
+      const description = await dialog
+        .$('[data-testid="share-management-confirm-description"]')
+        .getText();
+      if (hasArtifacts) {
+        expect(description).toMatch(ARTIFACT_TTL_COPY);
+      } else {
+        expect(description).not.toMatch(ARTIFACT_TTL_COPY);
+        expect(description).not.toMatch(/附件|attachment|Download links/u);
+      }
       await dialog.$('[data-testid="share-management-confirm-action"]').click();
       await dialog.waitForExist({ reverse: true });
     };
@@ -308,7 +328,8 @@ describe(`${CASE_MARKER}: Desktop local 分享发布与导入入口`, () => {
 
     // 停止分享需要确认；停止后公开预览返回「已撤销」，恢复后重新可访问。
     await runMenuAction(published.id, "revoke");
-    await confirmDialog("revoke");
+    // 本机发布的会话 A 只有文字回复，没有附件。
+    await confirmDialog("revoke", false);
     await waitForStatus(published.id, "revoked");
     expect((await fetch(`${link.origin}/api/v1/shares/${code}/preview`)).status).toBe(410);
     await runMenuAction(published.id, "restore");
@@ -317,7 +338,7 @@ describe(`${CASE_MARKER}: Desktop local 分享发布与导入入口`, () => {
 
     // 删除需要确认；确认后从列表移除。
     await runMenuAction(seededShareIds[1], "delete");
-    await confirmDialog("delete");
+    await confirmDialog("delete", true);
     await row(seededShareIds[1]).waitForExist({ reverse: true });
 
     // 当前在会话 B；跳转对话离开设置页并切到发布来源会话 A。
@@ -337,7 +358,7 @@ describe(`${CASE_MARKER}: Desktop local 分享发布与导入入口`, () => {
     await rm(PREVIEW_CASE_ROOT, { recursive: true, force: true });
     await mkdir(PREVIEW_CASE_ROOT, { recursive: true });
     await writeFile(join(PREVIEW_CASE_ROOT, PREVIEW_PDF), "%PDF-1.4\n");
-    for (const video of PREVIEW_VIDEOS) {
+    for (const video of SHARE25_SKIPPED_VIDEOS) {
       await writeFile(join(PREVIEW_CASE_ROOT, video), "synthetic-video");
     }
 
@@ -364,7 +385,11 @@ describe(`${CASE_MARKER}: Desktop local 分享发布与导入入口`, () => {
     );
     await preflightPopover.waitForDisplayed();
     const preflightText = await preflightPopover.getText();
-    for (const video of PREVIEW_VIDEOS) expect(preflightText).toContain(video);
+    // 选择阶段与成功态共用分组列表：视频归入「未上传的文件」。
+    expect(preflightText).toMatch(/未上传的文件|Files not uploaded/u);
+    expect(
+      SHARE25_SKIPPED_VIDEOS.filter((video) => preflightText.includes(video)).length,
+    ).toBeGreaterThanOrEqual(5);
     expect(preflightText).not.toContain(PREVIEW_PDF);
     expect(preflightText).not.toContain("layout-review.md");
     await browser.keys("Escape");
@@ -377,10 +402,28 @@ describe(`${CASE_MARKER}: Desktop local 分享发布与导入入口`, () => {
     await successDock.waitForDisplayed({ timeout: 120_000 });
     const successWarning = await successDock.$("[data-testid=conversation-share-success-warning]");
     await successWarning.waitForDisplayed();
-    await successWarning.$("summary").click();
-    const successText = await successDock.getText();
-    for (const video of PREVIEW_VIDEOS) expect(successText).toContain(video);
-    expect(successText).not.toContain("layout-review.md");
+    // 修复回归：此前标题把降级提示也算成「文件被跳过」，且数量取列出条数；现在提示条不写数量，
+    // 详情在 (!) 打开的 Popover 里按「未上传的文件 / 以简化形式显示」分组。
+    expect(await successWarning.getText()).toMatch(
+      /部分内容未完整包含在分享中|Some content is not fully included in the share/u,
+    );
+    const details = await successWarning.$(
+      "[data-testid=conversation-share-success-warning-details]",
+    );
+    await details.click();
+    const detailsPopover = await $("[data-testid=conversation-share-success-warning-popover]");
+    await detailsPopover.waitForDisplayed();
+    const detailsText = await detailsPopover.getText();
+    expect(detailsText).toMatch(/未上传的文件|Files not uploaded/u);
+    expect(detailsText).not.toMatch(/以简化形式显示|Shown in simplified form/u);
+    expect(SHARE25_SKIPPED_VIDEOS.filter((video) => detailsText.includes(video))).toHaveLength(5);
+    expect(detailsText).toMatch(/另有 1 个问题未列出|1 more issue\(s\) not shown/u);
+    expect(detailsText).not.toContain("layout-review.md");
+    // Esc 只关闭详情 Popover，焦点回到 (!) 按钮，成功浮窗保留。
+    await browser.keys("Escape");
+    await detailsPopover.waitForDisplayed({ reverse: true });
+    expect(await details.isFocused()).toBe(true);
+    expect(await successDock.isDisplayed()).toBe(true);
   });
 
   it("SHARE-E2E-04：服务端拒绝产物上传时指出文件与轮次，需取消该轮后才能重新生成", async function () {

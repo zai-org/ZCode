@@ -6,19 +6,24 @@ import { join, resolve } from "node:path";
 import type { HttpClientPort, HttpClientResponse, SessionEvent } from "@zcode/contracts";
 import {
   createCliOAuthClient,
+  createCodingPlanApiKeyResolver,
   createSharedZCodeCredentialStore,
   SHARED_ZCODE_CREDENTIAL_KEYS as keys,
 } from "@zcode/adapters/auth";
+import { AiSdkModelAdapter } from "@zcode/adapters/model";
+import { createSqliteSessionStore } from "@zcode/adapters/storage";
 import { NodePersonalProviderConfigRepository } from "@zcode/provider-node";
 import {
   loginZCodeCli,
   loginBigmodelCodingPlan,
   type LoginZCodeCliOptions,
 } from "../../bootstrap/src/auth-login.js";
+import { createZCodeApp } from "../../bootstrap/src/app/create-app.js";
 import { startProcessProviderRegistryRuntime } from "../../bootstrap/src/app/process-provider-registry-runtime.js";
 import { listRegistryBackedModels } from "../../bootstrap/src/app/provider-registry-selection.js";
 import {
   createStandaloneAccountIdentityFromSecret,
+  createStandaloneProviderRuntimeHeadersPort,
   resolveStandaloneCodingPlanProvider,
   standaloneAccountAuthSourceCredentialKey,
   standaloneAccountIdentityCredentialKey,
@@ -48,6 +53,7 @@ const TEST_PROJECT_MATERIAL = {
   organizationId: "test-org",
   projectId: "test-project",
 };
+
 function response(data: unknown, status = 200): HttpClientResponse {
   const body = new TextEncoder().encode(JSON.stringify({ code: 0, data }));
   return {
@@ -97,6 +103,14 @@ async function fixture(t: TestContext, providerId: "zai" | "bigmodel" = "bigmode
   const httpClient: HttpClientPort = {
     async request(request, options) {
       requests.push(request);
+      if (request.url.endsWith("/api/auth/z/login")) {
+        assert.equal(providerId, "zai");
+        assert.ok(options?.signal);
+        assert.deepEqual(JSON.parse(new TextDecoder().decode(request.body)), {
+          token: "test-oauth-token",
+        });
+        return response({ access_token: "test-business-token" });
+      }
       assert.equal(request.headers?.Authorization, `Bearer ${pollToken}`);
       assert.ok(options?.signal);
       if (request.method === "POST") {
@@ -130,10 +144,7 @@ async function fixture(t: TestContext, providerId: "zai" | "bigmodel" = "bigmode
     apiKeyResolver: {
       async resolveMaterial(input, options) {
         assert.equal(input.family, providerId);
-        assert.equal(
-          input.accessToken,
-          providerId === "zai" ? "test-oauth-token" : "test-business-token",
-        );
+        assert.equal(input.accessToken, "test-business-token");
         assert.ok(options?.signal);
         return TEST_PROJECT_MATERIAL;
       },
@@ -327,6 +338,102 @@ test("browser failure keeps authorization URL available and polling completes", 
   });
   assert.equal(shown, authorizeUrl);
   assert.equal(result.browser?.opened, false);
+});
+
+test("TUI tells Z.AI users to sign in again after a business API 401", async (t) => {
+  const f = await fixture(t, "zai");
+  const selection = await resolveStandaloneCodingPlanProvider("zai", f.env);
+  await f.store.updateMany({
+    [standaloneAccountIdentityCredentialKey(selection.providerId)]: "test-account",
+    [standaloneAccountAuthSourceCredentialKey(selection.providerId)]: "oauth",
+    "oauth:zai:access_token": "test-legacy-oauth-token",
+  });
+  const runtime = await startProcessProviderRegistryRuntime(f.env, {
+    standalone: { credentialStore: f.store },
+  });
+  t.after(() => runtime.dispose());
+  const sessionStore = await createSqliteSessionStore({ dbPath: ":memory:" });
+  t.after(() => sessionStore.close());
+  let businessRequests = 0;
+  let modelRequests = 0;
+  const resolver = createCodingPlanApiKeyResolver({
+    httpClient: {
+      async request() {
+        businessRequests++;
+        return response("fixture: credential rejected", 401);
+      },
+    },
+  });
+  const app = await createZCodeApp({
+    env: f.env,
+    providerRegistry: runtime.runtime.registryService,
+    configuredDefaultModelSelection: selection,
+    providerRuntimeHeadersPort: createStandaloneProviderRuntimeHeadersPort(
+      f.store,
+      f.env,
+      resolver,
+    ),
+    modelAdapter: new AiSdkModelAdapter({
+      transport: async () => {
+        modelRequests++;
+        throw new Error("Unexpected model request");
+      },
+    }),
+    sessionStore,
+    skipUserConfig: true,
+    runtimeConfig: { mcp: { enabled: false }, workingDirectory: f.env.ZCODE_DATA_BASE_DIR },
+  });
+  t.after(() => app.close());
+  const React = await import("react");
+  const { createTestRenderer } = await import("@mbears/opentui-core/testing");
+  const { createRoot } = await import("@mbears/opentui-react");
+  const { TuiApp } = await import("../../tui/src/app.js");
+  const terminal = await createTestRenderer({
+    width: 120,
+    height: 45,
+    screenMode: "alternate-screen",
+    useThread: false,
+  });
+  const root = createRoot(terminal.renderer);
+  const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const previous = environment.IS_REACT_ACT_ENVIRONMENT;
+  environment.IS_REACT_ACT_ENVIRONMENT = true;
+  let completion: ReturnType<TuiOptions["submitPrompt"]> | undefined;
+  const options: TuiOptions = {
+    noColor: true,
+    stdin: process.stdin,
+    stdout: process.stdout,
+    stderr: process.stderr,
+    getMainSessionId: () => app.sessionId,
+    submitPrompt: (input, options) => (completion = app.submitPrompt(input, options)),
+  };
+  try {
+    await React.act(async () => {
+      root.render(
+        React.createElement(TuiApp, {
+          options,
+          onExit() {},
+          hasCopyableSelection: () => false,
+          copySelection: async () => ({ kind: "empty" as const }),
+        }),
+      );
+    });
+    await React.act(async () => terminal.mockInput.typeText("Hello"));
+    await React.act(async () => {
+      terminal.mockInput.pressEnter();
+      assert.ok(completion);
+      await assert.rejects(completion);
+    });
+    await React.act(async () => terminal.renderOnce());
+    assert.match(terminal.captureCharFrame(), /Run zcode login zai to sign in again/);
+    assert.doesNotMatch(terminal.captureCharFrame(), /fixture: credential rejected/);
+    assert.equal(businessRequests, 1);
+    assert.equal(modelRequests, 0);
+  } finally {
+    await React.act(async () => root.unmount());
+    terminal.renderer.destroy();
+    environment.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
 });
 
 test(

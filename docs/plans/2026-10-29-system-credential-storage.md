@@ -486,8 +486,40 @@ Desktop 创建的系统库条目，同样不可用。只放开候选 Core 也不
   密钥准备在同一组共享锁（凭据文件锁 → 密钥锁）内完成，Desktop 不能在中间固定来源。
 - 例外：Server 配置了显式密钥（`ZCODE_CREDENTIAL_SECRET` / `ZCODE_CREDENTIAL_SECRET_FILE`），
   且共享文件已含 `enc:v2:env:` 时，保持共享库。显式密钥优先于 OS 标记，Server 能读这些条目，
-  切到空库会让非 allowlist 凭据失效；共享库已有 v2 说明主机已运行 ≥3.18 的 owner，
-  回滚保护不允许退回旧 owner，不存在旧候选 Core 拒绝 v2 的问题。
+  切到空库会让非 allowlist 凭据失效。该例外不适用于下一条的情况。
+- 更新候选 Core 由早于 v2 的 owner 托管（2026-11-25，ZCT-2125046248573526016 排查发现）：`update` 时
+  Supervisor 正在应答 control 请求，当前已安装制品未声明 `zcodeCredentialFormat: 2`，且共享文件已含
+  任意 `enc:v2:` 时，同样判为冲突，创建自有库，上一条例外不适用。
+  原规则用“共享库已有 v2”推断“主机已运行 ≥3.18 的 owner”，但共享库还有其他
+  写入方：同机 Desktop 在系统库不可用时启用私有文件密钥回退，写入 `enc:v2:env:` 且不留
+  `credential-source`。这时准备阶段保持共享库，旧 owner 下的候选 Core 拒绝已有 v2，在线更新每次
+  都以 `Server Core failed while applying update` 失败并回滚。owner 是否认识 v2 以它自己的制品声明
+  为准（回滚保护读取的同一事实），不从共享数据推断。只在 `update` 判定：只有 `update` 存在由旧
+  owner 托管的候选阶段，`serve` 由当前制品自己执行。没有已安装制品（首装）不属于此条。
+- “未声明”必须是读到的事实：已安装制品的 `runtime/package.json` 可读、可解析且没有该声明（3.17.2
+  制品有此文件，只缺声明）。release 目录缺失、文件读不到或 JSON 损坏时事实未知，不属于此条，按
+  其余规则处理（保持共享库）。创建自有库不可回退；≥3.18 的 Server 的共享库里是它自己写的 v2，
+  损坏安装被重装或更新时若按“未声明”处理，Server 会改用空库并丢失非 allowlist 凭据。owner 确实
+  早于 v2 而声明又读不到时，更新以候选 Core 崩溃失败并回滚，原因随错误带出，可见且可恢复。
+  回滚保护不变：读不到声明仍按不支持处理，拒绝回滚。
+- 旧 owner 必须正在运行（2026-11-25，评审发现）：由旧 owner 托管的候选阶段只在 Supervisor 在线时
+  存在。Supervisor 离线时 `update` 直接切换 current 指针，不启动 Core；之后 `serve --daemon` 经
+  stable launcher 执行新制品，新 Supervisor 托管的 Core 能读共享库里的 v2。原实现只看已安装制品的
+  声明，离线更新也创建自有库：这条路径原本保持共享库并更新成功，改后 Server 只读空库，丢失
+  非 allowlist 凭据，且不可回退。判定方式：准备命令向 control endpoint 发一次 `status`，有应答才算
+  在线，与 `update` 命令自己的在线判定同一标准；不校验应答内容，旧 Supervisor 的 status 字段不必
+  符合当前 schema。连接失败或超时时事实未知，不属于上一条，保持共享库。
+
+  准备命令先于 update 锁，`update` 命令在锁内再判定一次在线，两次之间 Supervisor 可能启停：
+
+  ```text
+  准备时   更新时   结果
+  离线     离线     保持共享库；直接切换 current，之后新 Supervisor 的 Core 读共享库
+  在线     在线     创建自有库；旧 Supervisor 托管的候选 Core 在自有库上 ready
+  离线     在线     保持共享库；候选 Core 拒绝已有 v2，更新失败并回滚，原因随错误带出；重试时创建自有库
+  在线     离线     创建自有库（多余）；窗口很小，结果与只看制品声明时相同，不处理
+  ```
+
 - 冲突时创建 Server 自有凭据目录 `<server-root>/credentials/`（0700），其中总有
   `credential-secret`（显式密钥主机也发布，显式密钥优先，去掉显式配置后也不会落到系统库）。
   之后 Server 只读写 `<server-root>/credentials/credentials.json`，不读、不写、不迁移、
@@ -519,8 +551,10 @@ Desktop 创建的系统库条目，同样不可用。只放开候选 Core 也不
 ```text
 Desktop 准备命令（持共享凭据文件锁 → 密钥锁）
   ├─ 已固定 os（显式密钥且已有 v2:env 除外）
+  ├─ update、Supervisor 在应答、已安装制品早于 v2、共享库已有任意 v2
   │    ─▶ 临时目录内发布 credential-secret ─▶ rename 为 <server-root>/credentials/
-  └─ 未固定 ───▶ 原逻辑：准备 ~/.zcode/v2/credential-secret
+  └─ 其余（含 Supervisor 离线或无应答、已安装制品的声明读不到）
+       ─▶ 原逻辑：准备 ~/.zcode/v2/credential-secret
 Core 启动（只读判定；非 ENOENT 错误或非目录直接失败）
   ├─ <server-root>/credentials/ 存在 ─▶ ZCODE_CREDENTIALS_FILE=<server-root>/credentials/credentials.json
   └─ 不存在 ─────────────────────────▶ 清除变量，使用 ~/.zcode/v2/credentials.json
@@ -567,6 +601,25 @@ Core 启动（只读判定；非 ENOENT 错误或非目录直接失败）
   `remote-install-progress`（`local-docker-20261116063625-2ae6b4`），`ssh-remote-server-fault`
   （`local-docker-20261116064630-92b77d`）、`r3-server-update`（`local-docker-20261116064922-74685a`）
   通过。后两条与其他 spec 共用一个容器时，前置条件被先前的 Server 破坏，单独运行通过。
+
+已安装 Server 早于 v2 的验证（2026-11-25，本地未部署）：
+
+- CLI adapters `server-credential-file.test.ts` 新增 4 条：修复前 2 条失败（文件密钥写入的 v2:env、
+  显式密钥可读的 v2:env，都保持共享库）；另 2 条对照（共享库无 v2、已安装 Server 认识 v2）保持共享库。
+  候选 Core 的兼容 cipher 在隔离后可创建，共享库字节不变。
+- 运行时场景（Windows，真实 `runServerCli` 与归档安装流程，合成制品）：离线
+  `update --prepare-credentials`，已安装制品未声明 v2 且共享库含 `enc:v2:env:` 时创建自有库；
+  已声明时不创建。修复前两种情况都不创建。
+- 声明读不到（评审发现）：同一运行时场景，已安装制品的 release 目录缺失或 `runtime/package.json`
+  损坏、共享库含 `enc:v2:env:` 时，修复前创建自有库，修复后不创建；可读且无声明仍创建。
+  `ReleaseManager.restoreCurrent` 在声明读不到时仍以 `CREDENTIAL_ROLLBACK_INCOMPATIBLE` 拒绝回滚。
+- 旧 owner 必须在线（评审发现）：同一运行时场景（Windows，真实 `runServerCli`，合成制品，共享库含
+  `enc:v2:env:`；用只应答 `status` 的 control server 模拟运行中的 Supervisor）。已安装制品未声明 v2：
+  Supervisor 离线时，修复前创建自有库，修复后不创建；有应答时修复前后都创建；接受连接但不应答时，
+  修复前创建，修复后不创建，更新以 `source-server-control-unresponsive` 失败。已声明或声明损坏且
+  有应答时不创建。上面两条里“离线时创建自有库”的结论由本条取代，Supervisor 有应答时仍成立。
+  未用真实旧版 Supervisor。
+- 未验证：真实 3.17.2 发布包的在线升级矩阵、Linux/macOS 实机、SSH E2E。
 
 ## 实施与验证计划
 

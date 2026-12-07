@@ -65,6 +65,8 @@ export type ProjectNodeProps = {
   hasUnread?: boolean;
   additionalActions?: ProjectRowAction[];
   onCreate(): void;
+  /** 与 onCreate 同一路径打开项目草稿，就绪后调用 onReady；"创建 worktree 中"行用它展示创建记录。 */
+  onOpenProjectDraft(onReady: () => void): void;
   onViewFiles?(rootPath: string): void;
   onEdit(): void;
   onDelete(): void;
@@ -91,6 +93,7 @@ export const ProjectNodeContent = memo(function ProjectNodeContent({
   tasks,
   hasUnread = false,
   onCreate,
+  onOpenProjectDraft,
   onViewFiles,
   onEdit,
   onDelete,
@@ -229,8 +232,9 @@ export const ProjectNodeContent = memo(function ProjectNodeContent({
                   );
                 }
               }}
-              className="group/project-row ml-2 flex h-8 min-w-0 items-center gap-1 rounded-lg pr-1 hover:bg-surface-hover"
+              className="group/project-row mx-2 flex h-8 min-w-0 items-center gap-1 rounded-lg pr-1 hover:bg-surface-hover"
             >
+              {/* 修复原因：仅左侧外边距使标题背景向右多占 8px；左右统一留白，与任务行对齐。 */}
               {/* 标题仍可展开历史；失效提示仅绑定禁用的操作按钮，避免悬停整行也弹出。 */}
               <span className="flex min-w-0 flex-1 shrink-0">
                 <CollapsibleTrigger asChild>
@@ -259,12 +263,12 @@ export const ProjectNodeContent = memo(function ProjectNodeContent({
                           project.pinned && "group-hover/project-row:hidden",
                         )}
                       >
+                        {/* 远程项目的五态图标占用文件夹槽位，名称后不再重复显示。 */}
                         {remotePresentation ? (
                           <RemoteConnectionStateIcon presentation={remotePresentation} project />
                         ) : (
                           <ProjectFolderIcon
                             rootCount={project.roots.length}
-                            open={isOpen}
                             className="size-4 shrink-0 text-foreground-subtle"
                           />
                         )}
@@ -415,10 +419,13 @@ export const ProjectNodeContent = memo(function ProjectNodeContent({
       </ContextMenu>
       {/* 直接条件卸载曾跳过收起动画；复用旧侧栏的受控高度/透明度生命周期。 */}
       <CollapsibleContent data-testid="virtual-project-tasks">
-        {/* 原因：旧任务文字的 34px 缩进外只需 8px 留白，空态与项目名称保持对齐。 */}
-        <div className="pl-2 pt-1">
+        {/* 修复原因：仅左侧留白使项目任务比置顶任务向右多占 8px；统一左右留白，对齐行背景和时间。 */}
+        <div className="px-2 pt-1">
           {/* 正在新 worktree 中启动的任务排在真实任务前面（docs/git/worktree.md §3.3）。 */}
-          <ManagedWorktreeCreatingRows projectId={project.id} />
+          <ManagedWorktreeCreatingRows
+            projectId={project.id}
+            onOpenProjectDraft={onOpenProjectDraft}
+          />
           <ProjectTaskRows tasks={tasks} onSelect={onSelect} refresh={refresh} />
         </div>
       </CollapsibleContent>

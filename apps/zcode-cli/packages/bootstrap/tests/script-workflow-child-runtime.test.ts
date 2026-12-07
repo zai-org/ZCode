@@ -1265,3 +1265,113 @@ describe("script workflow child runtime — 子代理的技能清单", () => {
     expect(createWorkflowChildSkillPort(deps)).toBeUndefined();
   });
 });
+
+/**
+ * workflow child（legacy script workflow 子代理 / dwf actor）里不得有 Agent 工具。
+ *
+ * 子代理目录的遗留判据（apps/zcode-cli/docs/design/v2/tool/07-subagent.md「上一代 runtime 遗留的
+ * Agent」，2026-11-24）：后台 Agent 是否还在跑，以父会话 runtime 的登记表为准；本次查询取不到父会话
+ * record 时登记表按空处理。workflow child 的 sessionId 是 detached live session，不在协议服务端的
+ * `context.sessions` 里——它若能启动后台 Agent，那个 Agent 就不在目录能看到的任何一份登记表里，
+ * 运行中会被判成遗留（lost）。判据按「这类子会话没有 Agent 工具」成立，这里把前提钉住。
+ *
+ * 当前挡住它的只有一处：`subagents: { enabled: false }`（core 以 subagentPort 在场为准注册 Agent）。
+ * 它排在 `...input.configOverrides` 之前，调用方若为别的字段带上整份 `subagents` 切片就会把它冲掉；
+ * 按 taskType 的结构性禁令（core 的 tool-allowlist.ts）不含 Agent，taskType 自己挡不住。
+ */
+describe("script workflow child runtime — 子会话里没有 Agent 工具", () => {
+  type ChildConfigOverrides = NonNullable<
+    Parameters<typeof createScriptWorkflowAgentRuntime>[0]["configOverrides"]
+  >;
+
+  const parentSessionId = createSessionId("dwf-parent-no-nested-agent");
+  let tempRoot: string;
+  let parentRuntime: AgentRuntime;
+  let modelFactory: ReturnType<typeof createTestModelFactory>;
+
+  beforeEach(async () => {
+    tempRoot = await mkdtemp(join(tmpdir(), "zcode-child-no-nested-agent-"));
+    modelFactory = createTestModelFactory({});
+    parentRuntime = createTestAgentRuntime(
+      parentSessionId,
+      { workingDirectory: tempRoot },
+      {
+        eventStore: createInMemorySessionEventStore(),
+        fileSystemPort: createNodeFileSystemAdapter(),
+        modelFactory,
+      },
+    );
+  });
+
+  afterEach(async () => {
+    await rm(tempRoot, { force: true, recursive: true });
+  });
+
+  async function childRuntimeWith(configOverrides?: ChildConfigOverrides): Promise<AgentRuntime> {
+    const deps = {
+      agentTelemetry: createModelTelemetry().agentExecution,
+      appOptions: { env: process.env },
+      appVersion: "0.0.0-test",
+      configResult: {
+        config: {
+          features: { skill: false },
+          modelStream: { idleTimeoutMs: 0 },
+          network: {},
+          skillOverrides: {},
+          skills: { enabled: false, roots: [] },
+        },
+      },
+      fileSystemPort: createNodeFileSystemAdapter(),
+      imageProcessorPort: {},
+      logger: undefined,
+      modelFactory,
+      permissionService: new PermissionService(defaultPermissionConfig),
+      runtime: parentRuntime,
+      // 父会话开着子代理：生产的 runtimeConfig 恒带这一片（bootstrap 的 runtime-config.ts），
+      // child 靠工厂那一行 `subagents: { enabled: false }` 整片盖掉，不是继承到「没有这一片」。
+      runtimeConfig: { workingDirectory: tempRoot, subagents: { enabled: true } },
+      sessionId: parentSessionId,
+      sessionStore: await createSqliteSessionStore({ dbPath: ":memory:" }),
+      storageRoot: tempRoot,
+      workingDirectory: tempRoot,
+    } as unknown as ScriptWorkflowAgentRuntimeDeps;
+    return createScriptWorkflowAgentRuntime({
+      childSessionId: createSessionId("dwf-actor-no-nested-agent"),
+      ...(configOverrides === undefined ? {} : { configOverrides }),
+      deps,
+      request: { opts: {} } as never,
+      traceContext: createRootTraceContext({ sessionId: parentSessionId }),
+    });
+  }
+
+  function subagentsEnabled(runtime: AgentRuntime): boolean | undefined {
+    return (runtime as unknown as { config: { subagents?: { enabled?: boolean } } }).config
+      .subagents?.enabled;
+  }
+
+  it("legacy script workflow 子会话没有 Agent 工具", async () => {
+    const runtime = await childRuntimeWith();
+    expect(runtime.getToolRegistry().has("Agent")).toBe(false);
+    expect(subagentsEnabled(runtime)).toBe(false);
+    // 对照：普通工具面在，上一行不是因为什么工具都没注册。
+    expect(runtime.getToolRegistry().has("Read")).toBe(true);
+  });
+
+  // 与 create-app 的 actor 工厂同一组展开：工具面 + 权限面。
+  it("dwf actor 没有 Agent 工具", async () => {
+    const runtime = await childRuntimeWith({
+      workflowActor: { name: "reviewer", persona: "You review." },
+      ...workflowActorToolPolicy(),
+      ...workflowActorPermissionPolicy("yolo"),
+    });
+    expect(runtime.getToolRegistry().has("Agent")).toBe(false);
+    expect(subagentsEnabled(runtime)).toBe(false);
+    // 对照：普通工具面在，actor 拿到了本次覆盖之外的完整工具面，上一行不是恒真。
+    expect(runtime.getToolRegistry().has("Read")).toBe(true);
+  });
+
+  it("反向用例：覆盖里整片打开 subagents，Agent 工具就会出现", async () => {
+    const runtime = await childRuntimeWith({ subagents: { enabled: true } });
+    expect(runtime.getToolRegistry().has("Agent")).toBe(true);
+  });
+});

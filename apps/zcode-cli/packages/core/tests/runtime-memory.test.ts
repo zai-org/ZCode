@@ -103,6 +103,7 @@ describe("AgentRuntime project Memory context", () => {
       "- [Database test policy](database-test-policy.md) — integration tests use isolated databases";
     const updatedContent = `${indexContent}\n- [Deployment policy](deployment-policy.md) — staging approval required`;
     const result = await executeMemoryTurn({
+      approvePermissions: true,
       files: { [indexPath]: indexContent },
       modelReply(request, callIndex) {
         if (callIndex === 1) {
@@ -148,6 +149,7 @@ describe("AgentRuntime project Memory context", () => {
     const visibleContent =
       "- [Database test policy](database-test-policy.md) — integration tests use isolated databases";
     const result = await executeMemoryTurn({
+      approvePermissions: true,
       files: { [indexPath]: indexContent },
       modelReply(request, callIndex) {
         if (callIndex === 1) {
@@ -229,6 +231,7 @@ describe("AgentRuntime project Memory context", () => {
 
 async function executeMemoryTurn(
   options: {
+    approvePermissions?: boolean;
     files?: Record<string, string>;
     fileSystemPort?: MemoryFileSystem;
     memory?: { enabled?: boolean; use?: boolean };
@@ -256,6 +259,15 @@ async function executeMemoryTurn(
     {
       eventStore: createTestSessionEventStore(),
       fileSystemPort,
+      ...(options.approvePermissions
+        ? {
+            permissionBroker: {
+              async requestPermission() {
+                return { decision: "allow" as const };
+              },
+            },
+          }
+        : {}),
       modelFactory: createTestModelFactory({
         async generateText(request) {
           providerTexts.push(request.messages.map((message) => String(message.content)).join("\n"));

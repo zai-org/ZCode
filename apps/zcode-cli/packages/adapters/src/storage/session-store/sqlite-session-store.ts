@@ -1055,6 +1055,34 @@ export class SqliteSessionStore
     return sessionRepository.setRevert(this.db, input);
   }
 
+  async commitConversationRewind(input: {
+    sessionID: SessionId;
+    revert: SessionRevert;
+    restoreGoal: SessionGoal | null;
+  }): Promise<SessionGoal | null> {
+    this.throwBeforeWrite();
+    this.db.exec("begin immediate");
+    try {
+      sessionRepository.updateSession(this.db, { id: input.sessionID, revert: input.revert });
+      const source = input.restoreGoal;
+      if (source && source.sessionID !== input.sessionID)
+        throw new Error("Goal snapshot belongs to another session");
+      const target = source
+        ? cloneSessionTargetForFork(this.db, {
+            sessionID: input.sessionID,
+            source,
+            status: source.status === "active" ? "paused" : source.status,
+          })
+        : null;
+      if (!source) clearSessionTarget(this.db, { sessionID: input.sessionID });
+      this.db.exec("commit");
+      return target;
+    } catch (error) {
+      this.db.exec("rollback");
+      throw error;
+    }
+  }
+
   async clearRevert(sessionID: SessionId): Promise<void> {
     return sessionRepository.clearRevert(this.db, sessionID);
   }

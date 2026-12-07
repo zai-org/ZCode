@@ -31,7 +31,7 @@
 - `release:upload:macos:arm64` 额外通过 `EXTRA_UPLOAD_SOURCE_DIR` 读取 release 根目录中的 remote assets。
 - `release:upload:windows:*` 读取 `windows-* /` 对应子目录。
 - `release:upload:linux:*` 读取 `linux-* /` 对应子目录。
-- `release:preload:cdn` 同时依赖 macOS、Windows、Linux 的 x64/arm64 上传结果，确保服务端 manifest 发布前平台/架构目录已经完成 CDN 预热。
+- `release:preload:cdn` 同时依赖 macOS、Windows、Linux 的 x64/arm64 上传结果，提交 CDN 预热后产出任务清单 `cdn-preload-tasks.txt`；异步的 `release:preload:cdn:monitor` 消费该清单并通知结果，不阻塞发布。
 - `release:publish:gray` 与 `release:publish:stable` 只消费 upload 阶段产出的 `release-meta-*.json`，不再回读共享目录或上传 stable feed。
 
 ## 验证点

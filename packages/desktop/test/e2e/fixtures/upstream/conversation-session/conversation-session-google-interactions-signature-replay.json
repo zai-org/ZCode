@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "caseName": "conversation-session-google-interactions-signature-replay",
+  "spec": "./test/e2e/conversation-session/models/conversation-session-google-interactions-signature-replay.test.ts",
+  "fixtures": [
+    {
+      "id": "google-interactions-title",
+      "description": "P0-22 标题生成固定响应（非流式 Interactions）。",
+      "metadata": {
+        "kind": "common",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "标题 sidecar 只需稳定返回 JSON 标题，避免严格 case-local replay 依赖其他 case。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/interactions",
+        "bodyIncludes": ["Generate a concise title"]
+      },
+      "response": {
+        "statusCode": 200,
+        "statusMessage": "OK",
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": "{\"status\":\"completed\",\"model\":\"gemini-4-neon\",\"steps\":[{\"type\":\"model_output\",\"content\":[{\"type\":\"text\",\"text\":\"{\\\"title\\\":\\\"Gemini Interactions\\\"}\"}]}],\"usage\":{\"total_input_tokens\":64,\"total_output_tokens\":8,\"total_tokens\":72}}"
+      }
+    },
+    {
+      "id": "google-interactions-tool-call-main",
+      "description": "P0-22 首轮：带 signature 的 thought step、思考摘要和一个 function_call。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "核心断言在 store=false、thinking_level 映射和第二轮 thought signature 回传；首轮事件按 SDK 3.0.152 的 Interactions SSE 合同构造。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/interactions",
+        "bodyIncludes": ["E2E_GOOGLE_INTERACTIONS_SIGNATURE"],
+        "bodyExcludes": ["function_result", "Generate a concise title"]
+      },
+      "response": {
+        "statusCode": 200,
+        "statusMessage": "OK",
+        "headers": {
+          "content-type": "text/event-stream; charset=utf-8"
+        },
+        "body": "data: {\"event_type\":\"interaction.created\",\"interaction\":{\"model\":\"gemini-4-neon\",\"status\":\"in_progress\"}}\n\ndata: {\"event_type\":\"step.start\",\"index\":0,\"step\":{\"type\":\"thought\",\"signature\":\"E2E_GEMINI_SIG_THOUGHT_opaque\"}}\n\ndata: {\"event_type\":\"step.delta\",\"index\":0,\"delta\":{\"type\":\"thought_summary\",\"content\":{\"type\":\"text\",\"text\":\"gemini-thought-summary-visible need to read the file\"}}}\n\ndata: {\"event_type\":\"step.stop\",\"index\":0}\n\ndata: {\"event_type\":\"step.start\",\"index\":1,\"step\":{\"type\":\"function_call\",\"id\":\"e2e_google_interaction_call\",\"name\":\"Read\"}}\n\ndata: {\"event_type\":\"step.delta\",\"index\":1,\"delta\":{\"type\":\"arguments_delta\",\"arguments\":\"{\\\"file_path\\\": \\\"{{e2eRuntimeRoot}}/shared/readonly-tool.txt\\\"}\"}}\n\ndata: {\"event_type\":\"step.stop\",\"index\":1}\n\ndata: {\"event_type\":\"interaction.requires_action\",\"status\":\"requires_action\"}\n\ndata: {\"event_type\":\"interaction.completed\",\"interaction\":{\"status\":\"requires_action\",\"usage\":{\"total_input_tokens\":96,\"total_output_tokens\":16,\"total_tokens\":112}}}\n\n"
+      }
+    },
+    {
+      "id": "google-interactions-final-main",
+      "description": "P0-22 工具完成后的第二轮：原始请求体必须带回首轮 thought signature 才命中，返回约定文本。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "抓包产物按密钥规则脱敏 signature 字段，签名回传改由 matcher 在原始请求体上校验；响应只需稳定完成。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/interactions",
+        "bodyIncludes": [
+          "E2E_GOOGLE_INTERACTIONS_SIGNATURE",
+          "function_result",
+          "\"signature\":\"E2E_GEMINI_SIG_THOUGHT_opaque\""
+        ],
+        "bodyExcludes": ["Generate a concise title"]
+      },
+      "response": {
+        "statusCode": 200,
+        "statusMessage": "OK",
+        "headers": {
+          "content-type": "text/event-stream; charset=utf-8"
+        },
+        "body": "data: {\"event_type\":\"interaction.created\",\"interaction\":{\"model\":\"gemini-4-neon\",\"status\":\"in_progress\"}}\n\ndata: {\"event_type\":\"step.start\",\"index\":0,\"step\":{\"type\":\"model_output\"}}\n\ndata: {\"event_type\":\"step.delta\",\"index\":0,\"delta\":{\"type\":\"text\",\"text\":\"upstream-e2e-ok\"}}\n\ndata: {\"event_type\":\"step.stop\",\"index\":0}\n\ndata: {\"event_type\":\"interaction.completed\",\"interaction\":{\"status\":\"completed\",\"usage\":{\"total_input_tokens\":96,\"total_output_tokens\":4,\"total_tokens\":100}}}\n\n"
+      }
+    }
+  ]
+}

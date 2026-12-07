@@ -195,6 +195,29 @@ describe("background subagent stall reminders", () => {
     expect(reminders.map((reminder) => reminder.agentId)).toEqual(["agent_solver"]);
   });
 
+  it("does not report a parked agent and restarts the count when it starts a new turn", () => {
+    vi.useFakeTimers({ now: 0 });
+    const registry = new InMemoryRuntimeTaskRegistry();
+    const { reminders } = createClock(registry);
+    registry.register(backgroundAgent());
+    noteSubagentActivity(registry, "agent_solver", childEvent(SessionEventType.ModelRequest, {}));
+    // parked：这一轮已结束，在等它自己的后台工作（07-subagent.md「子代理自己的后台工作」）。
+    registry.update("agent_solver", (task) => ({ ...task, parked: true }));
+
+    vi.advanceTimersByTime(60 * MINUTE);
+    expect(reminders).toHaveLength(0);
+
+    // 开始新的一轮：runner 去掉 parked 并重设进展时间，计时从这一刻开始。
+    registry.update("agent_solver", ({ parked: _parked, ...task }) => ({
+      ...task,
+      activity: { ...task.activity!, lastProgressAt: Date.now() },
+    }));
+    vi.advanceTimersByTime(15 * MINUTE - 1);
+    expect(reminders).toHaveLength(0);
+    vi.advanceTimersByTime(1);
+    expect(reminders.map((reminder) => reminder.agentId)).toEqual(["agent_solver"]);
+  });
+
   it("words the report as a status report that does not push the model to stop", () => {
     const text = formatBackgroundSubagentStallNotification({
       agentId: "agent_solver",
@@ -229,6 +252,8 @@ describe("background subagent stall reminders", () => {
     expect(text).toContain("do nothing and end your turn");
     expect(text).toContain("the next report comes in about 30 minutes");
     expect(text).toContain("Stop it with TaskStop only if you have a concrete reason");
+    // main 没有 TaskOutput（07-subagent.md「ZCode 当前实现」），提醒不能把它指向一个不存在的工具。
+    expect(text).not.toContain("TaskOutput");
     // App 把带 tool-use-id 的 <task-notification> 读成 Agent 终态；提醒不能用它。
     expect(text).not.toContain("<task-notification>");
   });
@@ -617,6 +642,14 @@ describe("background subagent stall reminders", () => {
             "agent_solver",
             childEvent(SessionEventType.PermissionRequested, { toolCallId: "tool-a" }),
           ),
+        ),
+      ).toBe(true);
+    });
+
+    it("drops it once the agent is parked", () => {
+      expect(
+        queued((registry) =>
+          registry.update("agent_solver", (task) => ({ ...task, parked: true })),
         ),
       ).toBe(true);
     });

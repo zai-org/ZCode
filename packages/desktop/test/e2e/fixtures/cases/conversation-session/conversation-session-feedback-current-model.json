@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "caseName": "conversation-session-feedback-current-model",
+  "spec": "./test/e2e/conversation-session/models/conversation-session-feedback-current-model.test.ts",
+  "providerFixtures": [
+    "./test/e2e/fixtures/upstream/common.json",
+    "./test/e2e/fixtures/upstream/conversation-session/conversation-session-feedback-current-model.json"
+  ],
+  "fileFixtures": [],
+  "requests": [
+    {
+      "id": "feedback-current-model-title",
+      "description": "E2E_FEEDBACK_CURRENT_MODEL_SEED 首发的 case-local 标题生成响应。",
+      "kind": "common",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "E2E_FEEDBACK_CURRENT_MODEL_SEED 首发会触发默认 title sidecar；固定 case-local 标题响应，避免 default replay 回退 legacy provider-basic，并用该首发 marker 隔离跨 case 匹配。"
+    },
+    {
+      "id": "feedback-current-model-seed",
+      "description": "反馈单带当前模型：首轮固定回复，建立可读取会话模型的 session。",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "本例只需要一个已存在的 session 来读取会话生效模型；断言落在反馈接口替身收到的请求上，首轮文案固定即可。"
+    },
+    {
+      "id": "feedback-current-model-second-title",
+      "description": "E2E_FEEDBACK_CURRENT_MODEL_SECOND 首发的 case-local 标题生成响应。",
+      "kind": "common",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "E2E_FEEDBACK_CURRENT_MODEL_SECOND 首发会触发默认 title sidecar；固定 case-local 标题响应，并用该首发 marker 隔离跨 case 匹配。"
+    },
+    {
+      "id": "feedback-current-model-second-seed",
+      "description": "反馈单带当前模型：第二条会话的首轮固定回复。",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "第二条会话只用来和第一条区分档位；断言落在反馈接口替身收到的请求上，首轮文案固定即可。"
+    }
+  ]
+}

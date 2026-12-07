@@ -48,6 +48,59 @@ Agent 卡片的“执行失败”hover 仍只显示原文；只影响新产生�
   `PostToolUseFailure:<ToolName> hook additional context:`。tool_result 字节、`is_error`、`ToolCallResult` 事件和 UI 不变
   （hooks.md「失败的定义」）。
 
+## 前台 Memory 写入移除路径豁免（2026-12-01）
+
+只改前台工具权限判定链路，工具 schema、描述、事件类型/字段、持久化与 UI/V4 投影不变。
+
+- 原因：前台 executor 原有的 `applyMemoryFilePermission` 对 memory 目录内的小写 `.md` `Write`/`Edit` 免审批放行，覆盖了默认 `build` 模式的确认和 `plan` 模式的拒绝，导致未受信任输入可零弹窗改写 `MEMORY.md` 并在后续会话注入指令。
+- 链路：`resolveToolPermission` 与 `recheckPermissionHookModifiedInput` 移除 `applyMemoryFilePermission` 覆写，删除 `memory-file-permission.ts`；前台对 project Memory 与 custom-agent Memory 的 `Write`/`Edit` 统一服从 `PermissionService`（`build` 弹窗、`plan` 拒绝）。`recheckPermissionHookModifiedInput` 保留对 memory 目标路径的受保护 ask 重判，防止 `PermissionRequest` hook 改写 `updatedInput` 绕过用户确认。
+- 后台不受影响：Extraction 与 Dream 运行在独立的 `yolo` 执行器中，继续由 `evaluateMemoryAgentToolPolicy` 做白名单拦截，不依赖前台路径豁免。
+- 回归：core `runtime-memory-permission.test.ts`（`build` 写入/编辑 `MEMORY.md` 与事实文件弹窗、拒绝不落盘、批准后正常补齐 `originSessionId`、`plan` 拒绝、custom memory root 弹窗、`PermissionRequest` hook 改写到普通/索引/敏感 memory 路径均重弹）、`subagent-prompt-assembly.test.ts`（custom child 在 `build` 模式下写自身 memory 走父审批）、`runtime-memory-extraction.test.ts`、`runtime-memory-dream.test.ts`、`memory-agent-loop.test.ts`。
+- 规则见 [Memory](../memory/README.md#41-foreground-工具权限)。
+
+## 子代理目录：登记表里没有本实例的任务就算遗留（2026-11-24）
+
+只改子代理目录查询的判据。三个入口对冷会话和热会话是同一条规则：`session/subagents` RPC、V4 hydrate 里的
+`listSessionSubagents`、TUI 观察。工具 schema、模型可见文案、事件类型和字段、`metadata.json` 格式都不变。
+
+- 原因：查询按「启动早于本进程」判断上一代遗留。进程不变、父会话 runtime 被常驻池回收后重建时，登记表同样是
+  空的，却不按遗留处理，已停止的后台 Agent 被启动回执判回 running（ZCT-2124781830852980736）。
+- 链路：runtime（`hasRuntimeTask(taskId)`，只读本实例启动或恢复的任务记录，任何状态都算有）→
+  `listSessionSubagents` 与 TUI 观察同时传入 `hasRuntimeTask` 和 `runtimeStartedAt` → `projectSessionSubagents`：
+  后台启动的 Agent 在登记表里没有记录就是遗留 → `loadPreviousRuntimeRunMetadata` 预读全部后台启动的候选 →
+  终态取 `metadata.json`（completed / failed / stopped → success / failed / cancelled），没有终态标 `lost`。
+- 占位快照不算本实例的任务：SendMessage 冷恢复失败后，runner 把按 `metadata.json` 重建的终态快照写回登记表。
+  这个快照带 `restoredFromRunMetadata` 标记（core `RuntimeTaskSnapshot`），`hasRuntimeTask` 不把它算作有记录。
+  修复原因（2026-11-24，终审）：没有标记时它被当作「有记录」，恢复失败、停在工具调用上的 Agent 又显示成
+  running。
+- 登记表里有记录的 Agent 行为不变，仍按本实例内的事实取终态，`metadata.json` 不参与：收尾先认领终态、后写
+  文件，文件可能落后于登记表。前台 Agent 不走这条规则，仍按进程启动时间判断。runtime 没有这个方法、或调用方
+  没有传时，退回原来的时间判据。
+- live 启动不受影响：登记表在启动时同步登记，早于启动回执，「父 projection 暂时不全」仍保持 running。
+- 取不到父会话 record 时按空登记表处理。取不到的时刻：父会话此刻没有 runtime（进程重启后尚未恢复、同一进程里
+  被常驻池回收后尚未重建、冷打开时第一帧之后 runtime 建立之前）；会话重载的窗口（瞬态按遗留显示，关闭完成后
+  显示 `cancelled`）；没有 record 的子会话（dwf actor、legacy script workflow child、`subagent_child`）。最后一类的
+  前提是它们没有 Agent 工具：`createScriptWorkflowAgentRuntime` 固定写入 `subagents.enabled = false`，调用方不得
+  在 `configOverrides` 里再带 `subagents`（它会整片覆盖）；`subagent_child` 由 core 的子配置挡住。
+- fork 会话有自己的 runtime、登记表为空：复制过来的后台 Agent 全部按遗留处理。原会话还在运行的 Agent 在
+  fork 里，child 还没有最后结果时显示 `lost`；原会话已停止的显示 `cancelled`。
+- 已知边界只在 07-subagent.md「上一代 runtime 遗留的 Agent」列全：重载窗口的瞬态、没有 record 的子会话依赖的
+  前提、两个进程不支持、时间判据仍用于前台 Agent、给模型的中断提醒和 SendMessage 冷恢复。
+- 不变：恢复时给模型的中断提醒（仍按进程启动时间）、`stopControl` 的投影、SendMessage 冷恢复的行为
+  （重建的快照只多一个标记字段，仍只在恢复准备失败时写回登记表）。
+- 代价：每次目录查询多读本进程启动的 Agent 的 `metadata.json`（应用重启后本来就全读，最坏情况不变）；找不到
+  `metadata.json` 的从 running 变成 `lost`；给出登记表后不再为「另一个进程在跑同一个会话」保留 running。
+- 回归：bootstrap `subagent-session-query`（登记表为空时后台 Agent 按 `metadata.json` 显示终态、找不到或
+  仍是 running 标 lost、前台 Agent 不受影响、登记表里有记录保持 running 并优先于进程启动时间、预读本进程
+  启动的候选、`listSessionSubagents` 与 TUI 观察在同进程重建后的两种结果、父会话没有 runtime 时不再按
+  child 的更新时间保留 running、经 `listSessionSubagents` 与 TUI 观察时前台 Agent 仍按时间判据（崩溃遗留标
+  `lost`，恢复后取较新的 child 终态））；core `background-task-control`（`hasRuntimeTask`：本实例的任务任何
+  状态都算有，占位快照不算）；bootstrap `subagent-directory-runtime-rebuild`（真 runtime 走完整链路：任务登记在
+  Agent part 的 `agentId` 下，重建后目录给出 `metadata.json` 的终态；SendMessage 冷恢复失败后不再显示
+  running）；bootstrap `script-workflow-child-runtime`「子会话里没有 Agent 工具」（legacy script workflow child
+  与 dwf actor 的工具面都没有 Agent，反向用例证明探针对 `subagents.enabled` 敏感）。
+- 规则见 07-subagent.md「上一代 runtime 遗留的 Agent」。
+
 ## Skill 结果的工作流工具未激活提示（2026-11-21）
 
 只改 `Skill` 工具结果的模型可见文本，且只在一种情况下：会话的动态工作流 mode 为 onDemand、工具面尚未激活、
@@ -75,6 +128,78 @@ schema、权限、超时、isError、图片顺序、core 的 model-anomaly 与 U
 宿主行为变化，node-repl-host 升到 0.7.1（package、manifest、seed 定义、SEA 清单、serverInfo）。
 撤销原因与剩余风险见根目录 `docs/mcp-stateless-node-repl.md`「无进展提示」。
 
+## 子代理收尾：先认领终态；上一次执行的工作全部结束才恢复（2026-11-21）
+
+child runtime → runner 收尾 → registry / 父命令队列 → 结果文件 → 父会话事件 → SendMessage：
+
+- child 返回前（前台最终回复、后台正常结束、失败、收到取消后返回），端口开始 child runtime 的 `close()`，在返回
+  执行结果之前把关闭的 promise 交给 runner 记在 agentId 名下：结果、终态、通知不等关闭，SendMessage 恢复、port
+  关闭、session 关闭要等。看门狗超时、父级取消或停止时 runner 不等 child，由按 agentId 记下的 child 执行挡住恢复。原来
+  还有常驻工作（例如失败时还在跑的后台 Bash）时不等关闭就返回，这是 `retire()` 时期留下的条件。
+- 闲时模型绑定在开始关闭时释放，不等关闭完：child 的模型请求都在它自己的一轮里，`close()` 一开始就中止这一轮，
+  之后的新请求被绑定拒绝；registry 记录在认领终态之前一直是 running 并带闲时执行的 id，闲时任务不会提前完成。
+  原来取消、或没有常驻工作时（正常结束或失败）等关闭完才释放，还有常驻工作时不等；已发布版本里取消时等 `close()`，
+  没有常驻工作时等 `retire()`。
+- 后台完成、失败的收尾：在同一段同步代码里认领终态、把通知放进父命令队列，然后写结果文件，最后写
+  `BackgroundTaskCompleted`、`SubagentStopped`。原来先写结果文件再认领。停止入口（后台任务）在同一段同步代码里
+  认领 killed、取消 child、入队 killed 通知，然后写停止产物和事件；原来认领之后先等写文件，再入队。前台停止的顺序
+  不变。先认领的一方赢，没认领到的一方什么都不写：child 已结束、终态被收尾认领之后停止，返回 not running。
+- 一次执行只走一条收尾：完成收尾的写入错误不再转进失败收尾。写 completed 文件失败时仍是 completed，记 warn
+  `subagent.artifacts_failed`（`status: completed`），最后照样抛出写入错误（与 failed、停止路径相同）。
+- `TaskOutput`（只有 workflow actor 有）在终态时用 registry 里的结果和 `error`（报告为空也用 registry），registry
+  都没有时才读文件。
+- SendMessage 恢复的判断：runner 把一次执行的全部工作按 agentId 记下（child 执行、child runtime 的关闭、后台运行与
+  收尾、停止入口的收尾、恢复的准备、启动阶段补写的终态事件），全部结束前拒绝恢复，文案与日志不变
+  （`its previous run is still stopping`，`reason: previous_run_stopping`）。替代原来按 child session 记的 child
+  执行和按 agentId 记的停止收尾
+  （见下面 2026-11-19 一节的「恢复不与上一次执行的收尾重叠」）。写停止产物失败时，停止收尾会先以错误结束，这时
+  恢复的准备可能还没结束；但恢复的准备也记在 agentId 名下，另一次 SendMessage 不能在准备结束前登记新的执行。
+- 原因（下面四类在已发布版本里存在）：
+  - 后台完成写文件期间被停止时两边都写文件，registry 是 killed，`metadata.json` 可能是 completed；
+  - 停止认领与入队之间，executor 的后台任务追踪器会多写一条 `BackgroundTaskCompleted`；`TaskOutput`（已发布版本
+    里 main 也有）读到终态时先标 notified，停止随后以 `notification was not enqueued` 报错；
+  - child 还有常驻工作（例如后台 Bash）时执行先返回（已发布版本用 `retire()`），这时恢复，两个 runtime 交错写同一个
+    child session；
+  - 取消时，闲时模型绑定要等 child runtime 的 `close()` 完才释放，关闭卡住时闲时任务不能完成。
+- 收尾改为先认领、后写文件和事件之后，认领到写完事件之间恢复，旧的 `BackgroundTaskCompleted`（不带 executionId）
+  会排在新执行之后，把新执行的后台行标成已结束；所以后台运行与收尾也记在 agentId 名下（这个窗口由本次改动产生，
+  同一次改动里挡住）。
+- 不变：工具 schema、模型可见文案、事件类型和字段、`metadata.json` 格式。写文件失败最后仍抛出（会让 session
+  关闭失败，是另一处原有问题，另行修复）。
+- 回归：core `subagent-background`、`background-task-control`、`subagent-startup-stop`、`subagent-parked`、
+  `task-output-tool`、`off-peak-runtime` 等测试；desktop E2E 里 parked 子代理完成与停止、SAT12、SHR01-03。
+- 规则见 07-subagent.md「子代理自己的后台工作」、后台流程第 7 步、「SendMessage 当前范围」。
+
+## TaskOutput 只给 workflow actor（2026-11-20）
+
+工具注册 → 模型可见文字 → ToolSearch 目录 → App：
+
+- 只有 workflow actor 注册 `TaskOutput`：`taskType` 是 `workflow_child` 或 `nested_workflow_child` 的 runtime（dwf
+  脚本 actor、旧版脚本 workflow 的 agent 调用、`/expert` 的节点）。main（`interactive`、`fork`、没有 taskType 的
+  runtime 等）和 subagent（`subagent_child`）不注册。规则按 taskType 放在 `resolveRuntimeDisallowedTools`，首次装配
+  与分支刷新用同一条。不写进 main 的 `toolDisallowlist`：`/expert` 的节点展开 main 的配置，会把它继承过去。
+- 原因：main 和后台启动的子代理等后台工作的方式是结束本轮、等完成通知唤醒（子代理进入 parked，见 07-subagent.md）。
+  `TaskOutput`（`block=true`）让本轮阻塞在后台任务上，连续超时时整轮卡住，后台运行没有意义。workflow actor 必须在
+  这次 ask 里交出结果，本轮结束后没有读通知的一方，在本轮内等自己的后台任务是它唯一的等待方式，所以保留。
+- 前台启动的子代理在最终回复时 `close()`，后台命令随之停止，不会再有通知。它原来从父工具面继承 `TaskOutput`，现在
+  没有了，本轮内要等后台命令的结果时没有专门的工具（已知限制）。
+- Bash 描述 `run_in_background` 一行在 "No \`&\` needed." 之后加一句 "You will be notified when it exits — do not
+  poll its output file while waiting."（04-bash.md「Prompt 约束」），所有 runtime 相同。后台回执不变。
+- 模型可见文字（只发给 main）不再提 `TaskOutput`：GetWorkflowRun 描述里「要等就用 TaskOutput」一句改为结束本轮、
+  等完成通知；CreateWorkflow、AmendWorkflow、ResumeWorkflowRun、FillWorkflowHole 的回执删掉 `or poll it with
+  TaskOutput`；后台 Agent 无进展提醒删掉 `TaskOutput with block=false shows its current activity.`（提醒正文已列出
+  在途工具）；捆绑 skill `dynamic-workflows` 同步改。
+- 不变：`TaskOutput` 的 schema、描述、handler、输出投影和完成通知去重；provider 工具顺序名单里仍有它（workflow
+  actor 用）；App 的 TaskOutput 卡片保留（历史消息仍会显示）。main 调用它时得到未知工具错误
+  `No such tool available: TaskOutput`。已发送的历史不改写；升级后第一个请求的 tools 段变化一次（所有 runtime 的
+  Bash 描述；main 另有 `TaskOutput` 移除，开启 ToolSearch 时是目录变化，按 ToolSearch 的既有规则追加删除公告）。
+- 已知限制（本次不改）：workflow actor 一轮结束时仍在运行的后台 Bash 照旧运行。dwf actor 的这类完成通知会在 ask
+  之外开始一轮；`/expert` 节点的 runtime 不关闭。
+- 回归：`runtime-tool-allowlist.test.ts`（main、subagent、workflow child 的注册面，含分支刷新）；
+  `tool-contracts.test.ts` 与 `bash-model-result-wire.e2e.test.ts`（Bash 描述的 `run_in_background` 一行，wire 测试
+  覆盖子代理与父请求）；待转正 desktop E2E Z03 的描述子串；desktop E2E 里 ToolSearch 的示例 deferred 工具由
+  `TaskOutput` 改为 `TaskStop`；main 调用 `TaskOutput` 的用例（BDO04、O18/O19 的 TaskOutput 卡片）删除。
+
 ## Windows Git Bash 安装发现（2026-11-19）
 
 设置候选 / CLI 既有解析入口 → Node-only 共享发现器 → 原有 selection/provider 映射。
@@ -83,6 +208,76 @@ schema、权限、超时、isError、图片顺序、core 的 model-anomaly 与 U
 发现采用异步 IO，在已有初始化和执行准备边界 await；不新增探测时机，不改变设置选择、快照/缓存、
 权限、环境公告、工具 schema、prompt 或协议。回归放在既有 CLI 执行测试；App 列表以可重复运行时场景验收。
 CR-01 收紧发现边界：删除没有显式安装线索的全局 Scoop / 系统盘 `tools\\git` 兜底，防止布局伪造直接扩大自动执行来源；保留用户目录和明确线索，不把三文件布局当作信任校验。
+
+## 子代理启动准备：三个入口一份逻辑；恢复的运行在 CLI 后台任务表里显示运行中（2026-11-19）
+
+Agent / SendMessage → runner → 父会话事件 → CLI 后台任务表 → 旧版子代理查询、V4 冷启动种子 → App：
+
+- 前台启动、后台启动、SendMessage 恢复用 runner 里同一份启动准备逻辑，准备只认自己的记录：写 `SubagentSpawned`
+  前后都读 registry（写后同时看取消信号），后台启动和 SendMessage 恢复在启动 child 前也读，记录不再是本次没结束的
+  执行就不继续。准备失败时，
+  记录仍是本次执行且没被停止才撤销登记（新启动移除记录，恢复放回旧快照）；其他情况不碰，按被停止处理。
+- 被停止时：Agent 结果是 `ToolCancelled`（后台启动原来抛原错误）；SendMessage 返回
+  `${to} was stopped before it could take the message. The message was not delivered.`，info 日志
+  `subagent.send_message.resume_stopped`。
+- 恢复不与上一次执行的收尾重叠：child 还在跑，或停止入口（`stopTask`）从提交 killed 到 `finalizeBackgroundStopped`
+  结束（成功或失败）之前，SendMessage 拒绝恢复，复用 `its previous run is still stopping` 文案（2026-11-20）。原来
+  恢复在写元数据期间被停止时，停止入口还在收尾，另一次 SendMessage 就能登记新的执行：旧执行的终态事件不写、killed
+  通知标到新的执行上（新的执行的完成通知被丢掉）、停止的 `metadata.json` 写在新的执行之后。写停止产物失败时不写
+  停止的 `metadata.json`，收尾不再排在恢复准备之后，可能提前结束，由上面「准备只认自己的记录」接住：旧执行不启动
+  child，SendMessage 返回上面那句（原来以内部错误结束）。
+- 停止入口判断目标是否已结束时以 registry 为准，registry 里没有这个任务才看 CLI 后台任务表（2026-11-20）。原来两边
+  有一边是终态就当作已结束：恢复准备期间表里还是上一次运行的终态，TaskStop 返回 not running，rewind 和闲时任务收尾
+  当作已停止，恢复的这次执行照常运行。
+- CLI 后台任务表收到 `SubagentSpawned(background=true, resumed=true)` 时把这一项原位换成运行中，与 V4 用同一个
+  开始事件，不新增事件。恢复的后台子代理在运行期间（含 parked）显示运行中；原来冷恢复后显示已结束，没有冷恢复时
+  到第一次 parked 之前显示上一次运行的已结束状态。
+
+## SendMessage 给运行中的子代理：进不去就返回失败（2026-11-19）
+
+SendMessage → runner → child runtime：
+
+- sink 依次尝试：parked 时作为新的一轮（`queued`）；steer 进当前这一轮（`steered`，`no_active_turn` 重试约
+  200ms，`turn_not_steerable` 不重试）。仍进不去，或这次运行还没注册 sink，返回结构化失败，什么都不排队：
+  `${to} could not take the message right now. Nothing was queued; send it again in a moment. If it has finished by then, SendMessage resumes it with the message.`
+  每次写一条 info 日志 `subagent.send_message.not_taken`（带 `reason`）。
+- 删掉任务的待投递列表（`pendingMessages`）和读写它的代码：`queueMessage`、`drainMessages`、注册 sink 时的补投递，
+  以及闲时任务把它算作未完成工作的条件。原来进入列表的消息回执说 `queued`，但列表只在注册 sink 时读一次，之后的
+  消息在运行结束时被丢弃。
+- `queued` 现在只表示 parked 时开始了新的一轮，文案固定为两句（第二句 `If it finishes first, …`）；只有一句的
+  `queued` 文案不再出现。`steered` 与 terminal resume 的文案不变。
+
+## 子代理自己的后台工作：parked（2026-11-18）
+
+Agent → child runtime → 后台 Bash / workflow → 通知 → App：
+- 前台启动的子代理（含前台启动后转后台的）在最终回复时结束，child runtime 由 `retire()` 改为 `close()`，停止
+  仍在运行的后台 Bash；后台 Bash 文案「最终回复时终止」与行为一致。
+- 后台启动的子代理一轮结束时还有后台工作，就不结束，进入 parked：registry 任务仍是 running，加
+  `parked: true`；`metadata.json` 写 `parked`（开始新的一轮时写回 `running`）；给 main 发中间通知（`<status>parked</status>`，summary
+  `is waiting on its own background work`，中间 note，`originMeta.subagentInterim: true`，不带 `subagentResult`，
+  不计入「消费了后台 Agent 结果」的埋点，不把任务标成已通知，运行结束时仍发终态通知）。后台工作里有后台 Agent 时
+  不发中间通知。
+- 后台工作结束后，它的通知进 child runtime 自己的命令队列，开始新的一轮；SendMessage 调用这次运行的等待的 `startTurnIfParked`（不读 registry）：
+  等待是 parked 时把消息作为新的一轮放进 child 命令队列，并在同一段同步代码里再检查一次，去掉 parked，之后的 SendMessage steer 进这一轮；这时 queued
+  文案多一句 `If it finishes first, it is resumed with the message and notifies again, so wait for that notification before resending.`child
+  runtime 没有在跑或排队的一轮、也没有后台工作时，运行结束，发终态通知；首轮之后写出 `TurnError` 时立即按失败
+  结束。命令队列清空时 `onResidencyWorkChanged` 的回调也会被调用。
+- 结果从 child 的事件取：最后一个未取消的 `TurnComplete` 的回复（为空时倒序取本次运行最近一段非空 step 正文）、
+  整次运行的 `ModelComplete` 用量。
+- App：runner 在进入和去掉 parked 时发 `BackgroundTaskUpdated`（带 `parked`），终态事件带 `parked: false`；Agent
+  工具的后台任务追踪器不读也不发 `parked`。V4 `subagents.running` 这一项的 `status` 仍是 `running`，另带可选字段
+  `parked: true`（旧桌面丢掉这个字段、照常显示 running，不会拒收整帧）；旧版子代理查询是 strict，只报 `running`。
+  这个 `parked` 只从 V4 `backgroundWorks` 推出：live 路径和冷启动种子（`seedSubagents`，种子来自旧版查询，没有
+  `parked`）用同一个判断（2026-11-20：原来种子不补 `parked`，publisher 首次 hydrate 后 parked 的子代理显示运行中）。
+  界面显示「等待后台任务」，
+  可停止。
+- `TaskOutput`（`block=false`）的 `activity` 带 `parked`，为 true 时多一行 `<parked>true</parked>`
+  （2026-11-20：原来只看到 running 和一直增长的无进展时长，可能当作卡住而 TaskStop）。同日起只有 workflow actor
+  有 `TaskOutput`，见上文「TaskOutput 只给 workflow actor」。
+- 进程崩溃：`metadata.json` 停在 `parked` 的 Agent 按被中断处理，子代理列表标 `lost`。对账时 parked 中间通知不算
+  已通知；`metadata.json` 是 `parked` 或 transcript 里有这次运行的 parked 中间通知时不看 child 是否已有终态。
+  开始新的一轮后、child 还没写下新消息时崩溃会漏报（已知限制）。
+规则见 [07-subagent.md](07-subagent.md)「子代理自己的后台工作」。
 
 ## Windows 回落 shell 按 CMD 声明（2026-11-17）
 
@@ -207,7 +402,7 @@ handler 抛出的 I/O 异常不包装。App 显示的仍是 `error.message`（�
   CLI 命令的 `Skill not found: <name>` 不变。子代理与主会话相同：名称不在它能看到的目录里（含 `skills` 白名单过滤）
   时同样报 `Unknown skill`，`Did you mean` 只从它能看到的目录里选，不提示它不能用的 skill。
 - TaskStop 找不到任务：`No task found with ID: <id>. This lookup failure does not mean the task has completed or stopped;
-  use the full task_id returned when the task started to stop it.`（1）。不列出运行中的任务。
+use the full task_id returned when the task started to stop it.`（1）。不列出运行中的任务。
 - Write（02-write.md）：目标是目录、不是普通文件时各有专用文字（17 / 18）。
 - Edit 遇到不能按 UTF-8 或 GB 编码读出的文件：专用文字（15，03-edit.md）。
 - Read 二进制扩展名与设备文件：只换文字，扩展名表不变（01-read.md）。
@@ -652,6 +847,29 @@ SubagentSpawned/Completed → V4 subagent row → App 摘要名称。输出和 m
 提示读取只在初始化、新用户输入消费、恢复和显式授权变化时发生；普通模型续步与内部续跑不读取提示配置。
 新用户输入包含用户 guide/steer；首输入复用初始化读取。配置加载器保留；提示刷新不改变现有连接的准入结果。
 准入提示更新不计为会话活动；冷恢复和授权通知均不得改写 sessions-index 活动时间。
+
+## node_repl 结果追加裸引用提醒（2026-11-24）
+
+`mcp__node_repl__js` 两处改动，针对模型在新 kernel 里引用别的调用才有的句柄（`tab is not defined`）：
+
+- tool description 在 “Bootstrap the requested official capability in every call.” 后补一句“绑定不跨调用”的事实，
+  长度 955 → 1114 字符。server instructions 不改，仍以 “Every `js` call starts fresh.” 结尾：新 kernel 预置了
+  `nodeRepl`、`require`、`console` 等全局，不能写成“没有预置全局”。
+- `toMcpRunResult`：`run.error` 是 `ReferenceError`、消息为 `<标识符> is not defined`，且标识符是 `agent`、`tab`、
+  `browser`、`app` 之一时，在错误消息后追加固定常量 `BARE_REFERENCE_REMINDER`（267 字符）。不认 `TypeError`：它的消息只带
+  成员名，分不清“没 bootstrap”和“bootstrap 之后局部值为空”（例如没有匹配的 tab）；未 bootstrap 的
+  `agent.browsers.getForUrl(...)` 抛的本来就是 `ReferenceError`。文案能力中立：`js` 由 Browser Use 与 Computer Use
+  共用，未 bootstrap 的调用宿主分不出能力，所以只指向官方 skill，不写任何一方的 bootstrap 函数、句柄获取代码或
+  tab 选择步骤。
+
+链路：`tools/call(js)`（node-repl-host `server.ts`）→ Worker 结果 `run.error`（`normalizeReplError` 保留 `name` 与
+`message`）→ `toMcpRunResult` 多追加一段文本 → 通用 MCP bridge 按 `isError` 投影（既有逻辑）。schema、权限、超时、
+取消、`isError`、图片顺序、事件、`_meta`（账本可信事实）、V4 与 UI 投影不变，只有错误文本多一行；成功结果和其他错误
+不追加，不按 turn 计数。tools 段字节变化，升级后第一个请求缓存失效一次。宿主行为变化（`js` 结果文本），node-repl-host
+升到 0.7.2（package、manifest、seed 定义、SEA 清单、serverInfo）。规则见根目录 `docs/mcp-stateless-node-repl.md`
+「裸引用提醒」。回归：`node-repl-host/test/mcp-server.test.ts` 的 “keeps Browser Use and Computer Use usage rules in
+their skills”、“appends the bare-handle reminder when a js call references a handle it never created”、“does not append
+the bare-handle reminder for undefined locals or unrelated errors”（后两段用真实 kernel 执行）。
 
 ## node_repl 描述只留跨 skill 契约（2026-11-09）
 
@@ -1264,6 +1482,8 @@ canonical 载荷、工具输入/输出、权限审批与主子 Agent 身份不�
 
 2026-10-19：额度停止（`stopped(provider)`，kind `quota`）带重置时刻时由宿主到点自动续跑（bootstrap `dynamic-workflow-quota-resume.ts`，见 execution-engine.md「Resuming after a quota reset」）；重置时刻在 Retry-After 缺席时从 provider 原文读出。`ResumeWorkflowRun` 的描述与终态通知改为「不要在重置前恢复」。不改工具 schema 与协议。回归：adapters 原文解析、bootstrap 自动续跑模块与 run service 集成用例、core 终态通知。
 
+2026-12-01：`world.run` 的授权从「只在编译期」改为「编译期记录 + 引擎执行前核验」，覆盖共用同一车内的 `EvalWorkflowSnippet`、`CreateWorkflow`、`AmendWorkflow`、`FillWorkflowHole`。根因：workflow 脚本是任意 TypeScript，cell 不是安全边界，代码可以不经过 lowering 直接拿到宿主桥（`globalThis.__host`，或对 lowered 函数 `__host` 形参的直接 `eval`）发 `run` 请求；工具侧确认门只认编译期扫到的 `world.run` 字面量，没有该调用的 snippet 按只读静默放行，运行期又无复验，结果是没被批准的命令以用户身份执行。改动：引擎在一条 `run` 请求落 journal、进 driver 之前核验命令在脚本声明的命令集里——就是 `collectWorldRunCommands().commands`，确认窗展示的那一份；它随编译产物经 `runWorkflowScript` / `fillHole` 进引擎，补全时换成有效脚本的命令集；不在集合里则整个 run 以新错误码 `UndeclaredWorldRun` 失败。授权对象是命令集，不比参数：这是决定（产品负责人与安全负责人在 MR !4003 确认，2026-12-01），规则见 `authoring.md`「Running commands」。工具 schema、入参、权限声明与确认门的裁决（带 `world.run` 才 ask）都不变。回归：dynamic-workflow 的 `world-run-authorization.test.ts`，dynamic-workflow-runtime 的 `world-run-authorization.test.ts`（真 cell），bootstrap `dynamic-workflow-snippet-service.test.ts` 的绕过用例；桌面 E2E `conversation-session-dynamic-workflow-gray-always-on-snippet-undeclared-run.test.ts`（DWY-06、DWY-07，在修复前的代码上失败）。
+
 2026-10-19：动态工作流 facade 新增值 `run`（`{ id, resumedFrom? }`，两个 facade 都含），与 `args` 同一条标识符级 lowering 与沙箱注入（spawn payload 的 `run` 字段，冻结后挂 `__host.run`）；resume 时 launch 把 journal 里的 lineage 指针递给 harness，脚本两世读到同值。不改工具 schema、协议与 UI；SKILL §16.2 标记块与 `FACADE_DTS` 同步。回归：`facade-dts.test.ts` 降级、`run-identity.test.ts` 沙箱、run service 的 amend → cancel → resume 用例。
 
 2026-10-19：`EvalWorkflowSnippet` 的 `resolveInput` 对内联与 `path` 两条来源都回填 `script`（恒等于归一化后的 `code`），PreToolUse hook、项目权限规则与另外三个工作流工具读同一个字段名。运行时 schema 加 `script`，模型面 JSON schema 不列它（与 `CreateWorkflow.script_line_offset` 同姿态）；`code` 保留给 UI 与已有 hook。回归：`eval-workflow-snippet-tool.test.ts` 的归一化与 executor 级 hook 用例。
@@ -1487,10 +1707,11 @@ MCP 动态 tool 还需要额外确认：
 - 模型结果序列化：文件变更成功时只返回短确认文本；完整内容、diff 和 patch 留给内部 output、事件、UI projection 或 artifact。
 - Read 模型可见序列化：文本读取结果必须用专用 `formatModelContent` 输出 cat-n 风格行号文本，不得回退到 JSON 字符串化，否则 tab、换行等会被转义并污染后续 `Edit.old_string` 精确匹配。
 - 路径边界策略：当前版本只负责把相对路径按 session cwd 解析并规范化为绝对路径，不在 core `path-policy` 层硬拒绝 workspace 外路径；读写审批、deny/ask 规则和 adapter 能力边界后续统一收敛到 filesystem permission adapter。
-- Memory 文件例外必须走同一最终权限边界：project Memory 与 custom-agent Memory 只对各自
-  root 内、不包含既有敏感 path segment 的严格小写 `.md` Write/Edit 自动授权，并保留既有
-  显式 tool/path deny、project ask 与 hook ask。不得因此补 Read、改变普通 Bash 权限，或让
-  child runtime 继承 Main 的 Recall/Extraction/Dream 状态。
+- Memory 文件前台写入不享有按路径免审批例外：project Memory 与 custom-agent Memory 的前台
+  `Write`/`Edit` 统一服从 `PermissionService`（默认 `build` 确认、`plan` 拒绝），且
+  `PermissionRequest` hook 改写 `updatedInput` 指向 memory 目录时仍重新进入 permission broker；
+  后台 Extraction/Dream 继续由独立 `yolo` 执行器 + `evaluateMemoryAgentToolPolicy` 约束。不得因此
+  补 Read、改变普通 Bash 权限，或让 child runtime 继承 Main 的 Recall/Extraction/Dream 状态。
 - UI/ZCode app-server/Debug 投影：diff preview、权限请求、tool result、trace 和日志应消费结构化 output，不反向解析模型可见文本。
 - TUI `Edit` 文件 diff 投影必须保持审计信息紧凑：生命周期标题使用动作名加文件路径；路径在当前 workspace 内显示相对路径，workspace 外保留绝对路径；输入字段中的 `file_path` / `replace_all`、diff 标题行和 hunk header 不作为默认结果行重复展示；正文 diff 消费结构化 hunk，由 TUI 内部按终端宽度渲染 unified 或 split。语法高亮使用 Shiki tokenization，再转换为 OpenTUI `StyledText`，语言从文件路径推断；Shiki 不支持、加载失败或超过本地预算时必须降级为纯文本 diff，不能影响 tool result 展示。
 - TUI 侧边栏的 current-session modified-file 统计只能消费
@@ -1574,7 +1795,9 @@ Browser use 虽由 `js` REPL 驱动，但其 capability manifest、模型文档�
   CDP 都让受控 tab 在同一进程/session 内跨 turn 保留；`tabs.finalize()` / handoff / deliverable 只在
   backend 真实支持时表达状态，不赋予 omission 删除语义。IAB `closeSession` 释放可见 tab 给用户，
   CLI managed CDP `closeSession` 因没有用户可见 surface 而关闭该 session context/page，并在没有剩余
-  context 时回收自己启动的 Chromium。该差异必须由 descriptor capability/override 准确裁剪。
+  context 时回收自己启动的 Chromium。Desktop 的 extension backend（用户的 Chrome / Edge）回合结束只解除
+  调试、保留 tab 归属；`closeSession` 解除调试并忘记会话，`closeTabs: true` 时只关闭 ZCode 打开的 tab，
+  认领的用户 tab 只交还不关闭。该差异必须由 descriptor capability/override 准确裁剪。
 - CLI headless Browser Use 只能由显式 `--browser-use=headless` 启用，descriptor 必须在真实 Chromium
   launch + CDP handshake 后以 `type: "cdp"` 返回；`headless` 是 launch mode，不是第四种 backend。
   browser-use plugin 禁用、executable 缺失、handshake 失败时不得返回 stub，也不得启动后静默降级。
@@ -2846,6 +3069,9 @@ Agent/SendMessage/旧 Workflow/动态 workflow 均保留工具 schema、权限�
 
 Agent / Workflow 的执行结果不被浏览器等释放异常覆盖。所属 owner 持有未释放的 child，
 正常后台工作结束后自动释放，主动关闭取消并等待；最终关闭依据当前资源释放结果，不重放模型执行。
+子代理（Agent）例外：运行结束时就 `close()` child runtime，停止它的后台工作（2026-11-18）；执行结果不等关闭，关闭的
+promise 记在子代理的 agentId 名下，SendMessage 恢复和 owner 关闭等它（2026-11-21，见 07-subagent.md「子代理自己的后台
+工作」）；释放失败时照旧保留句柄，由 owner 最终关闭时重试。
 MCP 调用取消归 session，物理共享连接归 pool；详见 [生命周期](../session-runtime-lifecycle.md#关闭契约收口review-修订)。
 
 ### 草稿 MCP UI 会话清理
@@ -3018,3 +3244,67 @@ Activity 冷恢复补充：合成结算显式标识来源，不预占真实 jour
 Activity 实时物化补充：live、严格回放与批量回放统一按 delta 的实际输入判断是否重建子代理投影。文本、推理和非子代理工具行不触发完整 child outcome 对账；子代理行变化、删除、相关权限或后台执行状态变化仍触发；合法 child 启动/停止即使没有可见 delta，也需更新身份校验与停止控制。未变化的 child 状态及结束时间不重复写入事务索引。用真实 publisher 的 continuous/replayable 路径验证万级历史下普通流无全表迭代和 outcome 写入。
 
 审批物化成本约束（2026-11-19）：pendingInteractions 变化仅在 child 等待身份集合改变时触发 child 物化，与 Bash 受阻集合使用相同依赖口径。主代理审批申请／解除不访问完整 child outcome 索引；同一 child 多个审批只在第一次进入等待、最后一次解除时更新其摘要，两种 delivery profile 均回归。
+
+### 每轮文件修改事实与 Changes（2026-11-19）
+
+Write、Edit、ApplyPatch 的已完成修改进入同一 workspace checkpoint 契约，按
+sessionId + stable user messageId 归属产品轮次；不得按 Git dirty list 归因。
+ApplyPatch 必须保留逐文件 before/after，包括删除与移动；模型结果仍为短确认。
+删除（含移动源）以 `afterContent: null` 表示文件不存在，空字符串只表示存在的空文件；artifact schema 同步允许 null，缺字段的旧记录继续按 patch 恢复，不猜测旧空字符串是否删除。撤销预览用不存在状态校验删除记录，外部重新创建（即使空文件）仍阻止整轮回退。空文件删除必须进入摘要和 checkpoint。在线与冷摘要保留 null 的存在性边界，只在计算 Diff 行数时转为空字符串；同路径删除后重建可连续合并，外部写入仍标记不连续。回归覆盖混合 Write/删除/移动、空文件、覆盖已有移动目标、外部重新创建、冷聚合与旧格式兼容。
+成功写入后的记录收尾不能被 Stop 丢弃；部分执行失败只记录已实际完成的副作用。
+已完成副作用先进入当前轮摘要，再保存 checkpoint；保存成功后发布实时摘要，版本随写入递增，支持文件数/行数相同的修改。
+checkpoint artifact 或事件保存的非取消错误只记录 `checkpoint.create.failed` 警告，不把成功工具改为失败，也不单独中断整轮；最终 ModelComplete 仍携带真实 fileChanges。取消前先标记缺口，再交给既有批次收尾处理。
+这只是 checkpoint 附加存储的降级：未保存的 checkpoint 不可用于回退；若后续 ModelComplete 等必要存储也失败，仍按原错误路径处理，不保证冷恢复完整。回归分别注入 artifact 写入失败和 checkpoint 事件保存失败，并验证摘要、工具成功、警告及无可用回退点。
+连续 before/after 可合并；中间出现外部修改时只保留 Agent 逐次 patch，不跨越合并。
+Bash / 任意外部工具的完整写入归因不在本次范围。子 Agent 在自己的 session 内统计。
+
+## Activity 当前批次计数（2026-11-19）
+
+工具输入输出、权限和事件不变；V4 completedActivityCount 改为当前批次独立 child/Workflow 成功数，复用 activityAvatarDismissed 排除历史；空轮保留，首次新活动开始才切换。UI 合并本批 Bash 成功和失败显示已结束数；停止只在详情。完整索引及冷恢复保证预览裁剪不改变成功数；边界与计数同事务发布，详见 docs/ui/chat-summary-panel.md。
+
+SendMessage 恢复活动的冷路径读取持久化的成功 resumed_background 回执（固定工具输出契约）；排队、steered、失败和仅开始调用均不推进批次。原因：SubagentSpawned 是仅内存事件，重启或编辑重建不能依赖它。
+
+### 部分 checkpoint 保存失败的一致性
+
+实际文件修改仍由 runtime 当前轮记录拥有；checkpoint 保存失败后，该路径标记为缺少完整回退记录。下一条成功持久化记录必须携带缺失路径的真实摘要；最终摘要版本较新时替换旧 checkpoint 汇总。冷恢复和详情合并相同的缺失路径事实，对缺失路径不提供不完整 patch。撤销预览将缺失路径列为 checkpoint_unreadable，整轮禁止 apply，不能仅回退可读子集并报告成功。无任何后续持久化成功时不保证恢复完整摘要，但新 checkpoint 缺少收尾证明时必须禁止撤销。兼容旧记录，不新增数据库表。
+
+回归先注入 artifact/事件保存失败，覆盖先成功后失败、先失败后成功、同路径重复修改；断言实时/冷摘要与详情一致、preview/apply 拒绝且文件未变化。
+
+缺口终态以 runtime/file_change_summary 写入既有 session_entry，并以 workspace_file_change_summary 专用事件恢复；它不是模型调用，不改变正文、usage 或完成状态。每个有实际修改的轮次新增轻量收尾记录；后续成功 checkpoint 的可选 fileChanges.items 携带缺口路径摘要。
+
+### checkpoint 收尾与失败隔离
+
+- 每个新 checkpoint 标记需要轮次收尾证明。runtime 在释放当前轮之前，按稳定 messageId 从唯一的 currentTurnFileChanges 生成完整摘要，并持久化为既有 workspace_file_change_summary 记录；成功、停止、模型失败走同一收尾路径，不依赖 ModelComplete。
+- 已发生的文件副作用先标记 checkpoint 缺口，再判断取消。辅助摘要保存失败只记录结构化警告，不改变模型完成结果，不阻断完成事件发布。
+- 冷恢复的新 checkpoint 必须找到同轮、同 messageId、版本不低于 checkpoint 的收尾摘要；没有证明时 preview/apply 均拒绝整轮撤销。任何缺口仍禁止部分写回。旧 checkpoint 无此标记，保持旧协议兼容。
+- 内部 checkpointMissing 只用于摘要恢复和撤销校验；文件详情 RPC 显式选择公开字段，缺口路径无 patch，正常路径保留 patch，结果必须通过严格传输 schema。
+- 回归覆盖 artifact/事件/持久化失败后的 Stop、模型报错、正常结束，以及辅助摘要写失败；使用实际内存文件系统和全新 runtime 验证 preview/apply 拒绝且文件不变。完整成功轮冷恢复仍可撤销。
+
+### 整批结算与在线收尾摘要
+
+- Runtime 收到 executor 的 batch_complete 结果时，在 ToolBatchComplete 事件及任意异步结果持久化之前，同步登记整批已发生的文件副作用。tool part、usage、附件或恢复锚点保存中途失败时，尚未完成 checkpoint 收尾的路径全部标为缺口；同一路径之前已有缺口时不能被后续成功清除。登记不依赖 tool part 保存成功，每次真实写入只累计一次。同批结果已经全部落盘，因此该批首个 checkpoint 的摘要即包含整批实际修改，后续 checkpoint 可携带相同版本；版本代表实际写入次数，而非已保存 checkpoint 数。
+- checkpoint 与最终收尾共享当前轮修改记录；中途异常仍由既有错误路径处理，不把持久化错误伪装成工具成功。收尾证明不得遗漏同批已写文件。
+- 在线投影同时消费 CheckpointCreated 和 WorkspaceFileChangeSummary，按稳定消息找到原产品轮，以版本单调更新同一 header 和 latestFileChanges。保留该行既有成功、失败、停止及文件已撤销状态，不借当前 runtime 轮次挂到后续排队消息。旧消息、已删除消息、其他 session 和低版本事件不能抢占最新引用。
+- desktop-continuous 与 web-remote-replayable 使用相同 delta；Stop、模型失败、全部 checkpoint 失败时，在线摘要、详情查询和冷恢复的计数必须一致。
+- 回归：同批 A/B 实际写入后，只拒绝指定完成态 savePart，允许收尾保存；在线/全新 runtime 的 preview/apply 都拒绝，A/B 均保持写入结果。投影覆盖两种 delivery、停止/失败、部分/全部 checkpoint 失败及迟到收尾、空轮保留和撤销状态。
+
+### 辅助摘要故障边界
+
+- 批次事件保存失败仍保留已写文件登记，尚未完成 checkpoint 的路径标记缺口；多批和同路径重复写入均只登记一次。在线与冷恢复的整轮 preview/apply 必须拒绝，不能回写成功子集。
+- 冷恢复中辅助摘要查询失败只记录结构化警告，继续恢复 transcript 与 checkpoint；没有同轮完整性证明时拒绝撤销，允许继续新消息。
+- 每条收尾摘要的计算和发布共享错误边界；摘要故障不改变成功或停止终态。轮次锁、active turn、配额和取消监听释放不依赖辅助结算成功。
+- 回归注入第二批 ToolBatchComplete 保存失败、仅摘要类型查询失败、成功及停止收尾计算异常；检查磁盘内容、新轮准入和原有终态。
+
+### 在途文件 IO 与原始格式恢复
+
+- 文件工具在调用写入或删除端口前登记该次在途操作。Stop/timeout 仍取消工具，但 executor 必须等待已进入 IO 的操作确认完成或失败，再结束该工具和释放本轮；取消后禁止开始下一笔 IO。不用超时猜测磁盘是否写入，也不让迟到结果进入下一轮。
+- 成功副作用直接交给当前模型步的 runtime 登记，再发布工具完成/错误事件；事件保存失败不能使副作用消失。并行批次中一个工具失败，仍等待同批其他工具完成收尾。未完成 checkpoint 的登记维持缺口，在线与冷恢复均拒绝部分回退。
+- `stale_write` 表示 revision 校验在写入前拒绝：直接传播错误，不读回并归属外部内容。其他 IO 错误读回时，只有内容等于本工具预期结果且确有变化才登记；内容未变则不登记，其他结果或读回失败保留 `checkpointMissing`，拒绝整轮撤销。编码变化不能单独证明修改归属。在线与冷恢复均不得覆盖外部写入。
+- 新 checkpoint 可选保存每个文件修改前的 encoding、lineEndings；删除、移动源、覆盖的移动目标分别保存各自真实格式。回退写入与失败补偿均使用该文件对应时点的格式，不沿用移动源格式覆盖目标。旧 checkpoint 缺少格式时保持旧行为。
+- 验证：可控 IO 中先 Stop 再放行写入，工具完成和错误事件同时保存失败，以及未写入的 IO 失败；断言原轮登记与冷恢复安全性、下一轮无串入。真实 Node 文件适配器覆盖 UTF-8/CRLF 与 GBK 文本的删除、移动、覆盖目标，以及第二次回退写失败后的字节级补偿。
+
+## Bash uniq 只读权限收口（2026-11-27）
+
+- 根因：`READONLY_COMMAND_POLICIES` 中 `uniq` 原配 `allowAnyArgs: true`，但 `uniq [INPUT [OUTPUT]]` 的第二个位置参数会直接创建或覆盖输出文件，导致 Build 免审批写盘并在 Plan 下放行。
+- 链路不变：AST 解析 → `bash-readonly-policy`（`UNIQ_SAFE_FLAGS` + `uniqCommandIsDangerous` + `GLOB_SENSITIVE_READONLY_COMMANDS` + `hasKnownBashWriteOption`）→ `isRuntimeReadOnlyBashCommand` / `isSearchOrReadBashCommand` → 运行时 capability（`readOnly`/`needsApproval`）→ `PermissionService`、前缀授权省略与 Memory Agent。
+- 影响面：带输出文件参数、首个位置参数后仍有参数、非法/未知选项或未引用通配符的 `uniq` 统一按非只读处理（Build 审批、Plan 拒绝、复合命令不能被其他段前缀授权顺带放行、展示层不再归类为纯读）；`uniq`、`uniq -c <file>`、`sort <file> | uniq -c` 等纯读形态保持免审批与 Plan 放行。工具 schema、描述、事件类型与 UI 不变；CMD 只读策略原本不含 `uniq`，不受影响。规则见 [04-bash.md](04-bash.md#read-only-bash-allowlist) 与 [AST 权限语义](../../../bash-tool-ast-permission-semantics.md)。

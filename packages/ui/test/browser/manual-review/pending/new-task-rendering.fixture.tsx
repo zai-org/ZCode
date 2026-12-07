@@ -18,7 +18,11 @@ import {
 } from "@/project-sidebar/index.js";
 import { useRootWorkspaceActions } from "@/root/useRootWorkspaceActions.js";
 import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
-import type { ProjectTree, ProjectSidebarProps } from "@/project-sidebar/contract.js";
+import type {
+  ProjectTree,
+  ProjectSidebarProps,
+  TaskGroupStructure,
+} from "@/project-sidebar/contract.js";
 import type { IServiceAccessor } from "@zcode/services";
 import { attachTaskListRowActivity } from "@/v4/taskListRowActivity.js";
 import "@/styles.css";
@@ -31,6 +35,8 @@ const expansion = params.get("expansion") === "1";
 const boundaries = params.get("boundaries") === "1";
 const tooltips = params.get("tooltips") === "1";
 const sessionSwitch = params.get("sessionSwitch") === "1";
+const reveal = params.get("reveal") === "1";
+const revealGrouped = params.get("revealGrouped") === "1";
 document.documentElement.className = `${theme} theme-zai-${theme}`;
 const noop = () => {};
 const activate = () => true;
@@ -99,15 +105,50 @@ if (sessionSwitch)
       archived: false,
     })),
   );
-if (boundaries)
+if (boundaries || reveal)
   tree.tasks.push(
-    ...Array.from({ length: 8 }, (_, index) => ({
+    ...Array.from({ length: reveal ? 4 : 8 }, (_, index) => ({
       ...tree.tasks[0]!,
       taskId: `unrelated-${index}`,
       title: `Unrelated ${index}`,
       projectId: null,
     })),
   );
+if (revealGrouped) {
+  tree.tasks.push(
+    ...Array.from({ length: 100 }, (_, index) => ({
+      taskId: `member-${index}`,
+      traceId: `member-${index}`,
+      mode: "build" as const,
+      workspacePath: "/example",
+      hostId: "local",
+      projectId: null,
+      title: `Member ${index}`,
+      createdAt: index + 1,
+      updatedAt: index + 1,
+      pinned: false,
+      archived: false,
+    })),
+  );
+}
+const groupStructure = {
+  groups: [
+    { id: "reveal-group", title: "Reveal group", color: "gray", createdAt: 1, updatedAt: 1 },
+  ],
+  members: tree.tasks
+    .filter((task) => task.taskId.startsWith("member-"))
+    .map((task, index) => ({
+      groupId: "reveal-group",
+      workspaceKey: task.workspacePath,
+      workspacePath: task.workspacePath,
+      taskId: task.taskId,
+      sortOrder: index,
+      addedAt: 1,
+      createdAt: 1,
+      updatedAt: 1,
+    })),
+  order: [{ type: "group", key: "reveal-group", sortOrder: 0 }],
+} as TaskGroupStructure;
 let activitySnapshot = {
   items: activity
     ? [
@@ -140,7 +181,11 @@ const activityStore = {
   },
 };
 const tabState = {
-  tabs: [],
+  tabs:
+    reveal || revealGrouped
+      ? [{ id: "fixture-tab", kind: "workspace", workspacePath: "/example" }]
+      : [],
+  activeTabId: reveal || revealGrouped ? "fixture-tab" : null,
   activeWorkspacePath: "/example",
   activeWorkspaceIdentity: null,
   openSettingsTab: noop,
@@ -180,6 +225,14 @@ const services = {
       expansion ? structuredClone(remoteDirectory) : { hosts: [], entries: [] },
   },
   broadcastService: { onMessage: dispose },
+  ...(revealGrouped
+    ? {
+        taskGroupService: {
+          read: async () => structuredClone(groupStructure),
+          admit: async () => {},
+        },
+      }
+    : {}),
   zcodeTaskService: {
     onDynamicWorkspaceEvent: () => dispose,
     getTaskSessionFilePath: async () => ({ path: null, exists: false }),
@@ -244,6 +297,39 @@ function Controls() {
   )?.__zcodeSessionActivity;
   return (
     <>
+      {(reveal || revealGrouped) && (
+        <>
+          <button
+            data-testid="request-reveal"
+            onClick={() => {
+              useZCodeSessionStore.getState().setActiveTaskId("/example", "running-task");
+              directory.revealTask(
+                { workspacePath: "/example", taskId: "running-task" },
+                revealGrouped ? "reveal-group" : undefined,
+              );
+            }}
+          >
+            Reveal
+          </button>
+          <output data-testid="reveal-pending">
+            {directory.revealRequest ? "pending" : "idle"}
+          </output>
+          <button
+            data-testid="publish-group"
+            onClick={async () => {
+              groupStructure.members.push({
+                ...groupStructure.members[0]!,
+                taskId: "running-task",
+                sortOrder: 100,
+              });
+              await directory.groups.refresh();
+              setRefreshes((value) => value + 1);
+            }}
+          >
+            Publish group
+          </button>
+        </>
+      )}
       {activity && (
         <>
           <ChatLoading

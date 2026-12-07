@@ -50,8 +50,6 @@ type Props = Pick<
     onEdit(value: { project: VirtualProject }): void;
     onViewFiles(project: VirtualProject, rootPath: string): Promise<void>;
     remoteActions(project: VirtualProject): ProjectRowAction[];
-    /** 仅本机桌面且 Host 提供受管 worktree 服务时传入（docs/git/worktree.md §3.6）。 */
-    onOpenWorktrees?(project: VirtualProject): void;
   };
 
 // Bug 根因：任务活动每秒更新目录，父组件随之重建所有项目的菜单与回调，穿透内容层 memo。
@@ -70,7 +68,6 @@ export const ProjectSidebarNode = memo(
     onEdit,
     onViewFiles,
     remoteActions,
-    onOpenWorktrees,
     ...display
   }: Props) {
     const { intl } = useZCodeIntl();
@@ -84,6 +81,16 @@ export const ProjectSidebarNode = memo(
       false,
     );
     const { refresh, availability } = display;
+    // 新建任务与"创建 worktree 中"行共用：远程项目先连接设备，再在项目 workspace 中打开草稿。
+    const openProjectDraft = (onComplete?: () => void) =>
+      runProjectAction(async () => {
+        onCreateTask({
+          projectId: project.id,
+          taskGroupId: null,
+          ...(isWebRemoteControl || remoteHost ? { hostId: project.hostId } : {}),
+          ...(onComplete ? { onComplete } : {}),
+        });
+      });
     return (
       <ProjectNode
         {...display}
@@ -108,14 +115,28 @@ export const ProjectSidebarNode = memo(
         }
         additionalActions={[
           ...remoteActions(project),
-          // worktree 只由本机 Host 管理；远程项目与手机远控不显示入口。
-          ...(onOpenWorktrees && !remoteHost && project.hostId === "local"
+          // 设置 › Worktrees 按设备管理，并预选项目所在设备与该项目（docs/git/worktree.md §3.10）。
+          // 只在桌面显示；远程项目需要能定位到设备（Source Server 项目）。
+          ...(isDesktop && !isWebRemoteControl && (project.hostId === "local" || sourceServerId)
             ? [
                 {
                   id: "worktrees",
                   label: msg("worktrees"),
                   icon: FolderGit2,
-                  run: () => onOpenWorktrees(project),
+                  run: () => {
+                    setPendingSettingsSectionIntent("worktrees", {
+                      worktreesTarget: {
+                        projectId: project.id,
+                        projectName: project.name,
+                        workspacePath:
+                          project.roots.find((root) => root.isPrimary)?.rootPath ??
+                          project.roots[0]?.rootPath ??
+                          "",
+                        ...(project.hostId !== "local" && sourceServerId ? { sourceServerId } : {}),
+                      },
+                    });
+                    tabStore.getState().openSettingsTab();
+                  },
                 },
               ]
             : []),
@@ -153,15 +174,8 @@ export const ProjectSidebarNode = memo(
             await refresh();
           })
         }
-        onCreate={() =>
-          runProjectAction(async () => {
-            onCreateTask({
-              projectId: project.id,
-              taskGroupId: null,
-              ...(isWebRemoteControl || remoteHost ? { hostId: project.hostId } : {}),
-            });
-          })
-        }
+        onCreate={() => openProjectDraft()}
+        onOpenProjectDraft={openProjectDraft}
         onEdit={() => onEdit({ project })}
         onViewFiles={(rootPath) => runProjectAction(() => onViewFiles(project, rootPath))}
         onDelete={() =>

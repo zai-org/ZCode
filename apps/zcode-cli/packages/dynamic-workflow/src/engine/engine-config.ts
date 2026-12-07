@@ -26,6 +26,15 @@ export interface EngineConfig {
    * helper、首个标记之前的调用、老编译产物）才退回脚本最近经过的标记。缺席等于空表。
    */
   sitePhases?: ReadonlyMap<string, string>;
+  /**
+   * 脚本声明的 world.run 命令集：就是 `collectWorldRunCommands().commands`，确认窗展示、用户批准的那一份。
+   * 引擎在一条 `run` 请求落 journal、进 driver **之前**核验命令在集合里，不在即 `UndeclaredWorldRun`。
+   *
+   * 修 bug（2026-12-01）：之前运行期没有这道核验，授权只靠编译期，而 cell 不是安全边界，脚本能绕过
+   * lowering 直接拿宿主桥发 `run`，编译期扫不到。**缺席等于空集**——不带命令集的 run 一条命令也不能跑。
+   * 可变：`fillHole` 把它换成有效脚本的命令集（与 `askSpecs` / `sitePhases` 同一步）。
+   */
+  worldRunCommands?: ReadonlySet<string>;
   /** run 元数据（落 dwf_run，仅在本次 createRun 时写入；resume 时不覆写记录）。 */
   scriptText?: string;
   /**

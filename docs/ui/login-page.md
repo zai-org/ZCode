@@ -61,6 +61,8 @@ API Key 登录表单在输入框为空时于右侧展示 `Get API Key` 外链入
 
 首次进入 API Key 登录表单时，provider 默认值只根据当前 App 已解析的 `locale` 决定：简体中文（`zh-CN`）默认选择 BigModel，英文（`en-US`）默认选择 Z.ai。`locale` 已包含“跟随系统”语言偏好的解析结果，因此表单不再单独读取系统语言或 provider 历史配置。该规则只负责表单初始化；用户手动切换 provider 后，不得因语言广播覆盖当前选择。
 
+OAuth 登录页的区域只有国内、海外两个，默认值只看操作系统首选语言，与 ZCode 界面语言无关（`resolveLoginRegionForSystemLanguage`）：所有简体中文系统默认国内：主语言是 `zh`，且不是繁体（没有 `Hant` 书写子标签，地区不是 `TW` / `HK` / `MO`），例如 `zh`、`zh-CN`、`zh-Hans-*`、`zh-SG`、`zh-MY`；其余系统语言默认海外，繁体中文（`zh-Hant-*`、`zh-TW`、`zh-HK`、`zh-MO`）也算海外。系统语言由桌面主进程读取（`getSystemLanguageTag`，优先 `app.getPreferredSystemLanguages()`，因为 macOS 上 `app.getLocale()` 可能不准），Web 端用 `navigator.language`。桌面端在主进程返回系统语言之前，登录按钮保持不可点，避免按 renderer 初值启动错误区域的登录。之后区域只由页面上的「切换到海外 / 切换到中国」按钮改变：点切换按钮不改界面语言，改界面语言也不改区域；不记住上次选的区域，也不按 IP 判断。回归用例：`packages/desktop/test/e2e/settings/general/manual-review/pending/login-region-locale-default.test.ts`（LRD-01 各系统语言的默认区域、LRD-02 切换区域不改语言）。
+
 外链必须通过 `IPlatformService.openExternal()` 打开，保持桌面端 shell 和 Web 端 `window.open` 行为一致。输入框仍保留密码类型和回车提交能力，链接按钮只负责跳转获取密钥，不参与保存流程。
 
 API Key 登录表单的取消按钮底部展示“跳过”链接按钮。跳过只写入当前选择 provider 对应的 `providerFamilyDomain`、`providerFamilyDomainUpdatedAt` 和 `providerFamilyDomainMigrated`，用于确认 Z.ai / BigModel 运行域；它不保存 API Key、不触发 API Key 登录成功事件，也不修改 `modelProviderFamilyModes`。跳过写入的运行域只是登录前的选择：之后 OAuth 登录的账号用不了该 family、且该 family 没有保存过连接选择时（例如跳过选 Z.ai 后用国内入口登录），登录完成和启动恢复会改为账号可用的 family，规则见 [登录方案](../zcode-login-rework.md) 中“当前账号用不了、且没有保存过连接选择的 `providerFamilyDomain`”一条。

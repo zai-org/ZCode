@@ -183,7 +183,50 @@ describe("设置页 UI polish E2E", () => {
         const style = getComputedStyle(frame);
         return { radius: style.borderTopLeftRadius, clipPath: style.clipPath };
       });
-      expect(shellChrome).toEqual({ radius: "16px", clipPath: "inset(0px round 16px)" });
+      // 静止时只靠 overflow 圆角；clip-path 只在拖动 / 缩放期间临时加上（DesktopWindowFrame），
+      // 常驻的话外壳成为层叠上下文，模型菜单的透明层会盖住 Composer。
+      expect(shellChrome).toEqual({ radius: "16px", clipPath: "none" });
+
+      // 缩放期间临时加同半径 clip-path 兜底圆角，停下来之后撤掉；最大化的窗口不加。
+      // 连续缩放约 1.2 秒，让「正在缩放」的状态在采样期间一直开着，再恢复原尺寸。
+      const readShellClip = () =>
+        browser.execute(
+          () =>
+            getComputedStyle(
+              document.querySelector<HTMLElement>('[data-desktop-window-frame="true"]')!,
+            ).clipPath,
+        );
+      const maximized = await browser.electron.execute((electron) => {
+        const win = electron.BrowserWindow.getAllWindows().find(
+          (candidate) => !candidate.isDestroyed() && candidate.isVisible(),
+        );
+        if (!win) throw new Error("没有可见的 Electron 窗口");
+        const [width = 0, height = 0] = win.getContentSize();
+        let step = 0;
+        const timer = setInterval(() => {
+          step += 1;
+          win.setContentSize(width - (step % 2) * 8, height);
+          if (step >= 12) {
+            clearInterval(timer);
+            win.setContentSize(width, height);
+          }
+        }, 100);
+        return win.isMaximized();
+      });
+      if (maximized) {
+        await browser.pause(600);
+        expect(await readShellClip()).toBe("none");
+      } else {
+        await browser.waitUntil(async () => (await readShellClip()) === "inset(0px round 16px)", {
+          timeout: 5000,
+          interval: 50,
+          timeoutMsg: "缩放期间外壳没有加 clip-path",
+        });
+        await browser.waitUntil(async () => (await readShellClip()) === "none", {
+          timeout: 5000,
+          timeoutMsg: "缩放结束后外壳的 clip-path 没有撤掉",
+        });
+      }
     }
 
     // 圆角规范：独立菜单外壳 lg，选项 md；读取计算样式以覆盖实际 CSS 和业务覆盖。

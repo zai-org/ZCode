@@ -1153,6 +1153,15 @@ export class TaskIndexRepo {
           workspaceKey(params),
           params.taskId,
         );
+        // Bug 根因：自动归档判据只看 CLI 最后活动时间，取消归档不改它（I6），超期任务被手动
+        // 取消归档后，下一轮扫描（5 分钟 / 设置补扫 / 重启）立刻又写回 archived=1。
+        // 修法：把真实的 1→0 取消归档记为一次用户活动，自动归档同时要求它早于保留期。
+        if (params.patch.archived === false && row.archived === 1)
+          db.prepare("UPDATE tasks SET unarchived_at=? WHERE workspace_key=? AND task_id=?").run(
+            Date.now(),
+            workspaceKey(params),
+            params.taskId,
+          );
         const result = rowToMeta(this.getTaskRow(params)!);
         // 归档是一次性暂停事件；重复请求不能覆盖用户在归档后手动开启的选择。
         if (params.patch.archived === true && row.archived !== 1)

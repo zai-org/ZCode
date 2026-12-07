@@ -6,13 +6,14 @@ import {
 } from "@zcode/shared";
 
 // Coding Plan 官网页 preload：
-// - 在官网页主世界挂 window.zcodeBridge，暴露三个能力：
+// - 在官网页主世界挂 window.zcodeBridge，暴露购买页所需能力：
 //   1) notifyPurchaseComplete：购买完成后通过 sendToHost 通知 host renderer；
 //   2) getLang / onLangChange：读取 App 当前 locale 并订阅运行时切换；
 //   3) getReportContext：读取 App 注入的购买来源上下文；
 //   4) openExternal：用系统默认浏览器打开外链。webview 内 <a target="_blank">
 //      默认会被 setWindowOpenHandler 路由到内部 Browser tab，但官网侧希望
 //      条款/管理等外链直接拉起系统浏览器，由官网脚本拦截后调此方法转发。
+//   5) close：取消/返回时只关闭当前官网容器，不代表支付成功。
 // - getLang 读 main world 的 window.__zcodeLang__（由 App executeJavaScript 注入）；
 //   onLangChange 在 main world 监听 zcode-coding-plan-lang-change CustomEvent
 //   （同样由 App executeJavaScript 在 locale 变化时派发）。
@@ -68,6 +69,7 @@ interface NotifyPurchaseCompletePayload {
 type CodingPlanReportContext = Record<string, string>;
 
 interface CodingPlanNativeBridge {
+  close(): void;
   notifyPurchaseComplete(payload: NotifyPurchaseCompletePayload): void;
   openExternal(url: string): void;
 }
@@ -76,6 +78,9 @@ interface CodingPlanNativeBridge {
 // bridge 只允许暴露给可信官网购买页，避免第三方授权页继承 App 通信能力。
 if (isTrustedCodingPlanBridgeLocation()) {
   contextBridge.exposeInMainWorld(NATIVE_BRIDGE_KEY, {
+    close() {
+      ipcRenderer.sendToHost(CodingPlanWebviewChannels.Close);
+    },
     notifyPurchaseComplete(payload: NotifyPurchaseCompletePayload) {
       try {
         ipcRenderer.sendToHost(CodingPlanWebviewChannels.PurchaseComplete, {
@@ -114,6 +119,9 @@ if (isTrustedCodingPlanBridgeLocation()) {
       )[nativeBridgeKey];
       if (!nativeBridge) return;
       const bridge = {
+        close() {
+          nativeBridge.close();
+        },
         notifyPurchaseComplete(payload: NotifyPurchaseCompletePayload) {
           if (payload?.provider !== "zai" && payload?.provider !== "bigmodel") {
             return;

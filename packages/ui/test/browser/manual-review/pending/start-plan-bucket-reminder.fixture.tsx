@@ -1,15 +1,52 @@
 import { StrictMode, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { IUsageStatsService } from "@zcode/services";
+import type {
+  IProviderSettingsService,
+  IUsageStatsService,
+  ProviderSettingsView,
+} from "@zcode/services";
 import { BUILTIN_MODEL_PROVIDER_IDS, type UsageEntitlementSnapshot } from "@zcode/shared";
 import { ZCodeIntlProvider } from "@/i18n/IntlProvider.js";
 import { useUsageEntitlementWithService } from "@/hooks/useUsageEntitlement.js";
+import { connectProviderSettingsSnapshot } from "@/lib/providerSettingsSnapshot.js";
+import { buildStartPlanEntitlementOptions } from "@/lib/startPlanEntitlementOptions.js";
 import { useV4SessionQuotaBanner } from "@/v4/useV4SessionQuotaBanner.js";
 import { ConversationQuotaBanner } from "@/v4/ConversationQuotaBanner.js";
+import { ChatErrorBanner } from "@/ChatErrorBanner.js";
 import "@/styles.css";
 
 const query = new URLSearchParams(location.search);
 const providerId = BUILTIN_MODEL_PROVIDER_IDS.bigmodelStartPlan;
+const concurrentProviders = new Map([
+  ["start", providerId],
+  ["personal", BUILTIN_MODEL_PROVIDER_IDS.bigmodelIndividualCodingPlan],
+  ["team", BUILTIN_MODEL_PROVIDER_IDS.bigmodelTeamCodingPlan],
+  ["custom", "custom:fixture"],
+]);
+const concurrentProviderId = concurrentProviders.get(query.get("concurrent") ?? "");
+const startPlanView = {
+  revision: 1,
+  providers: [
+    {
+      providerId,
+      effectiveConfig: {
+        access: {
+          type: "zhipu-account",
+          accountType: "bigmodel",
+          mode: "start-plan",
+          entitled: true,
+        },
+      },
+    },
+  ],
+} as ProviderSettingsView;
+if (!concurrentProviderId) {
+  // 额度横幅和测试刷新都通过 Registry 的当前账号读取同一个权益快照。
+  void connectProviderSettingsSnapshot({
+    getView: async () => startPlanView,
+    onDidChange: () => ({ dispose() {} }),
+  } as IProviderSettingsService).ready;
+}
 document.documentElement.className =
   query.get("theme") === "light" ? "light theme-zai-light" : "dark theme-zai-dark";
 const end = 4_102_444_800_000;
@@ -85,6 +122,8 @@ function Pane({ service, session }: { service: IUsageStatsService; session: stri
       {banner.state.visible && !banner.dismissed ? (
         <ConversationQuotaBanner
           state={banner.state}
+          creditsRolloutEnabled={banner.creditsRolloutEnabled}
+          canOpenCreditsPurchase={banner.canOpenCreditsPurchase}
           onShown={banner.markShown}
           onDismiss={banner.dismiss}
           onUpgrade={() => {
@@ -111,12 +150,7 @@ function Fixture() {
     [],
   );
   const entitlement = useUsageEntitlementWithService(service, {
-    preferredProviderId: providerId,
-    enabled: true,
-    includeSubscription: false,
-    allowDisabledPreferredProvider: true,
-    requirePreferredProvider: true,
-    allowEnvApiKey: false,
+    ...buildStartPlanEntitlementOptions(startPlanView, providerId),
     refreshOnMount: true,
   });
   async function refresh() {
@@ -160,8 +194,54 @@ function Fixture() {
     </ZCodeIntlProvider>
   );
 }
+function ConcurrentQuotaFixture({ provider }: { provider: string }) {
+  const [modelErrorDismissed, setModelErrorDismissed] = useState(false);
+  const error = {
+    code: "unknown_error",
+    message: "model concurrency limit exceeded",
+    at: 1,
+    recoverable: true,
+    source: "provider",
+  } as const;
+  const banner = useV4SessionQuotaBanner({
+    sessionId: "concurrent-mcp",
+    error,
+    errorKey: "concurrent-model-error",
+    phase: "idle",
+    providerId: provider,
+    modelId: "glm-flash",
+    mcpUnavailableNotice: {
+      code: "quota_exceeded",
+      serverName: "Fixture MCP",
+      toolName: "test_tool",
+      rowId: 7,
+    },
+  });
+  const showModelError = !modelErrorDismissed && !banner.takesOverError;
+  return (
+    <ZCodeIntlProvider initialLocale={query.get("locale") === "zh-CN" ? "zh-CN" : "en-US"}>
+      <main className="min-h-screen bg-background p-4 text-ui-base text-foreground">
+        <output data-testid="kind">{banner.state.kind ?? "none"}</output>
+        {showModelError && (
+          <ChatErrorBanner error={error} onDismiss={() => setModelErrorDismissed(true)} />
+        )}
+        <ConversationQuotaBanner
+          state={banner.state}
+          visible={!showModelError && !banner.dismissed}
+          creditsRolloutEnabled={banner.creditsRolloutEnabled}
+          canOpenCreditsPurchase={banner.canOpenCreditsPurchase}
+          onDismiss={banner.dismiss}
+        />
+      </main>
+    </ZCodeIntlProvider>
+  );
+}
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <Fixture />
+    {concurrentProviderId ? (
+      <ConcurrentQuotaFixture provider={concurrentProviderId} />
+    ) : (
+      <Fixture />
+    )}
   </StrictMode>,
 );

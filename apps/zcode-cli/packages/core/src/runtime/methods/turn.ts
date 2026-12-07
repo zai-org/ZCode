@@ -1,3 +1,4 @@
+import { settleTurnFileChanges } from "./workspace-checkpoint-persistence.js";
 import {
   PLUGIN_DISCOVERY_INPUT,
   beginLocalTurnPreparation,
@@ -171,8 +172,12 @@ export async function executeTurnCommand(
       )
     : undefined;
   const admittedOutputStyle = this.config.outputStyle;
-  const compactInstructions = parseCompactCommand(input);
-  const rewindCommand = parseRewindCommand(input);
+  // Only an already-resolved text intent suppresses legacy slash parsing. The standalone
+  // CLI also adds a sendText intent to freeze its model, before raw slash interpretation.
+  const typedText =
+    options?.intent?.inputSyntax === "resolved" && options.intent.kind === "sendText";
+  const compactInstructions = typedText ? null : parseCompactCommand(input);
+  const rewindCommand = typedText ? null : parseRewindCommand(input);
   const turnId = startReservation?.turnId ?? createTurnId();
   const queryId = options?.queryId ?? (options?.inputId as QueryId | undefined) ?? createQueryId();
   const displayInput = options?.displayInput ?? input;
@@ -661,6 +666,8 @@ export async function executeTurnCommand(
           artifactStore: this.artifactStore,
           fileSystemPort: this.fileSystemPort,
           imageProcessorPort: this.imageProcessorPort,
+          logger: this.logger,
+          pdfDocumentPort: this.pdfDocumentPort,
           sessionId: this.sessionId,
           traceContext: turnTraceContext,
           turnId,
@@ -1164,6 +1171,16 @@ export async function executeTurnCommand(
     );
 
   return turnTelemetry.run(execute).finally(async () => {
+    try {
+      await settleTurnFileChanges(this, turnTraceContext);
+    } catch (error) {
+      // 辅助结算异常不能阻断轮次锁、配额和取消监听释放，也不能覆盖原有终态。
+      this.logger?.warn("File change settlement failed during turn cleanup", {
+        event: "file_change_summary.cleanup.failed",
+        turnId: String(turnId),
+        errorMessage: error instanceof Error ? error.message : String(error),
+      });
+    }
     disposeProjectMemoryRecallPrefetch(this);
     if (targetRunHeartbeat) {
       clearInterval(targetRunHeartbeat);

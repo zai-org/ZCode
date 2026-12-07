@@ -12,6 +12,7 @@ import {
   OversizedInlineImageAttachmentError,
   OversizedInlinePdfAttachmentError,
   OversizedInlineVideoAttachmentError,
+  UnreadableAttachmentError,
 } from "@/lib/chatAttachmentErrors.js";
 import {
   basenameFromPath,
@@ -27,6 +28,8 @@ export {
   OversizedInlineImageAttachmentError,
   OversizedInlinePdfAttachmentError,
   OversizedInlineVideoAttachmentError,
+  UnreadableAttachmentError,
+  type UnreadableAttachmentReason,
 } from "@/lib/chatAttachmentErrors.js";
 export {
   countClipboardTextLines,
@@ -34,7 +37,7 @@ export {
   shouldPreferSpreadsheetClipboardText,
 } from "@/lib/chatAttachmentMetadata.js";
 
-export const MAX_CHAT_ATTACHMENTS = 8;
+export const MAX_CHAT_ATTACHMENTS = 10;
 export const LONG_PASTE_TEXT_ATTACHMENT_CHAR_THRESHOLD = 15 * 1024;
 const INLINE_IMAGE_ATTACHMENT_MAX_BYTES = 20 * 1024 * 1024;
 const INLINE_VIDEO_ATTACHMENT_MAX_BYTES = Math.min(
@@ -61,9 +64,18 @@ export interface ChatComposerAttachment {
 
 const PDF_MIME_TYPE = "application/pdf";
 
-function normalizeComposerMimeType(mimeType: string): string {
+// Bug 原因：TypeScript 源码扩展名 .ts/.mts/.cts 与 MPEG-TS 视频同名，Chromium 按系统类型表给出
+// File.type=video/mp2t 等 video/*（Windows 4.0.0 报障），附件随后被各处按 video 显示和发送。
+// 修法：这三个扩展名遇到 video/* 时丢弃浏览器类型、按扩展名推断，与 .tsx 走同一条文件附件路径。
+const TYPESCRIPT_SOURCE_EXTENSION = /\.[cm]?ts$/iu;
+
+function normalizeComposerMimeType(mimeType: string, filename: string): string {
   const normalized = mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-  return normalized === PDF_MIME_TYPE ? PDF_MIME_TYPE : mimeType;
+  if (normalized === PDF_MIME_TYPE) return PDF_MIME_TYPE;
+  if (normalized.startsWith("video/") && TYPESCRIPT_SOURCE_EXTENSION.test(filename)) {
+    return inferAttachmentMimeType(filename);
+  }
+  return mimeType;
 }
 
 function readFileAsDataUrl(file: File): Promise<string> {
@@ -74,10 +86,17 @@ function readFileAsDataUrl(file: File): Promise<string> {
         resolve(reader.result);
         return;
       }
-      reject(new Error("读取附件失败"));
+      reject(new UnreadableAttachmentError({ reason: "readFailed", filename: file.name }));
     };
     reader.onerror = () => {
-      reject(reader.error ?? new Error("读取附件失败"));
+      // 浏览器的 DOMException 文案不跟随应用 locale，只作为 cause 留给日志。
+      reject(
+        new UnreadableAttachmentError({
+          reason: "readFailed",
+          filename: file.name,
+          cause: reader.error,
+        }),
+      );
     };
     reader.readAsDataURL(file);
   });
@@ -87,7 +106,10 @@ export function createChatComposerAttachment(
   file: File,
   localPath?: string,
 ): ChatComposerAttachment {
-  const mimeType = normalizeComposerMimeType(file.type || inferAttachmentMimeType(file.name));
+  const mimeType = normalizeComposerMimeType(
+    file.type || inferAttachmentMimeType(file.name),
+    file.name,
+  );
   return {
     id: nanoid(),
     file,
@@ -167,6 +189,7 @@ export function restoreChatComposerAttachment(
 ): ChatComposerAttachment {
   const mimeType = normalizeComposerMimeType(
     attachment.mimeType || inferAttachmentMimeType(attachment.filename),
+    attachment.filename,
   );
   const sizeBytes = "sizeBytes" in attachment ? (attachment.sizeBytes ?? 0) : 0;
 
@@ -312,6 +335,7 @@ export async function serializeChatComposerAttachment(
 ): Promise<ZCodePromptAttachment> {
   const mimeType = normalizeComposerMimeType(
     attachment.mimeType || inferAttachmentMimeType(attachment.filename),
+    attachment.filename,
   );
   if (mimeType.startsWith("image/")) {
     if (!attachment.localPath && attachment.sizeBytes > INLINE_IMAGE_ATTACHMENT_MAX_BYTES) {
@@ -440,12 +464,18 @@ export async function serializeChatComposerAttachment(
 
 async function readAttachmentBase64(attachment: ChatComposerAttachment): Promise<string> {
   if (!attachment.file) {
-    throw new Error("附件缺少可读取内容");
+    throw new UnreadableAttachmentError({
+      reason: "missingContent",
+      filename: attachment.filename,
+    });
   }
   const dataUrl = await readFileAsDataUrl(attachment.file);
   const base64MarkerIndex = dataUrl.indexOf(",");
   if (base64MarkerIndex === -1) {
-    throw new Error("附件数据格式不正确");
+    throw new UnreadableAttachmentError({
+      reason: "malformedData",
+      filename: attachment.filename,
+    });
   }
   return dataUrl.slice(base64MarkerIndex + 1);
 }

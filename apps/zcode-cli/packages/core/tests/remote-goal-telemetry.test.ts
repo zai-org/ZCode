@@ -80,6 +80,7 @@ it.each([
     runtimeCommandQueue: queue,
     config: {},
     executeTurnCommand,
+    workChanged: new Set(),
   } as unknown as AgentRuntimeInternal);
   const expectedOrigin = [first, second].includes("mobile") ? "mobile" : "desktop";
   expect(executeTurnCommand).toHaveBeenCalledOnce();

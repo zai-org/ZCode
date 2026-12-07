@@ -10,7 +10,7 @@ import {
 } from "@zcode/shared/test-ids";
 import { Button } from "@/components/ui/button.js";
 import { toast } from "@/components/ui/toast.js";
-import { useServices } from "@/hooks/useServices.js";
+import { useOptionalBaseWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { logger } from "@/logger.js";
 import { ConversationUserInputBubble } from "@/v4/ConversationUserInputBubble.js";
@@ -21,14 +21,18 @@ type CreationAction = "retryCreation" | "continueWithoutWorktree" | "dismissCrea
 
 export function ManagedWorktreeCreationView({ creation }: { creation: ManagedWorktreeCreation }) {
   const { intl } = useZCodeIntl();
-  const { managedWorktreeService } = useServices();
+  // 操作经 base router 按记录所属设备转发；远程 workspace 的服务集合不提供 managed-worktrees（§6.1）。
+  const managedWorktreeService = useOptionalBaseWorkspaceServices()?.managedWorktreeService;
   const [pendingAction, setPendingAction] = useState<CreationAction | null>(null);
 
   const runAction = useCallback(
-    (action: CreationAction) => {
+    (action: CreationAction, initializeBranch?: string) => {
       if (!managedWorktreeService) return;
       setPendingAction(action);
-      void managedWorktreeService[action]({ creationId: creation.id })
+      void managedWorktreeService[action]({
+        creationId: creation.id,
+        ...(initializeBranch ? { initializeBranch } : {}),
+      })
         .catch((error: unknown) => {
           logger.warn("[worktree] 创建记录操作失败", { action, error });
           toast(formatManagedWorktreeError(intl, error));
@@ -88,9 +92,21 @@ export function ManagedWorktreeCreationView({ creation }: { creation: ManagedWor
                   size="sm"
                   disabled={busy}
                   data-testid={TID_WORKTREE_CREATION_RETRY}
-                  onClick={() => runAction("retryCreation")}
+                  onClick={() =>
+                    runAction(
+                      "retryCreation",
+                      creation.error?.code === "unborn-head"
+                        ? creation.error.unbornBranch
+                        : undefined,
+                    )
+                  }
                 >
-                  {intl.formatMessage({ id: "git.managedWorktree.creation.retry" })}
+                  {intl.formatMessage({
+                    id:
+                      creation.error?.code === "unborn-head"
+                        ? "git.managedWorktree.creation.initialize"
+                        : "git.managedWorktree.creation.retry",
+                  })}
                 </Button>
                 {creation.kind === "new-task" ? (
                   <Button

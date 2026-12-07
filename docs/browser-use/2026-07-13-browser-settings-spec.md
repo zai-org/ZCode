@@ -4,8 +4,8 @@
 
 设置页在“索引库”之后新增“浏览器”分区，集中承载 Browser Use 的可用性和本机浏览器数据管理：
 
-1. “内置浏览器控制”直接读写官方插件 `browser-use@zcode-plugins-official` 的启用状态，不新增第二份开关。
-2. “导入 Chrome 登录状态”与“开启内置浏览器控制”同属“浏览器控制”分组的同一张卡片，作为开启控制后的第一步配套动作；“浏览器数据”分组只保留清除类的破坏性操作。文案以用户收益为主语（AI 直接打开已登录网站），不以内部数据结构（Cookie / LocalStorage / Profile）作为面向用户的说明主体。
+1. “启用浏览器控制”（2026-11-24 前叫“开启内置浏览器控制”）直接读写官方插件 `browser-use@zcode-plugins-official` 的启用状态，不新增第二份开关。桌面端在开关下方紧跟“默认浏览器”下拉与选 Chrome / Edge 时的扩展连接行，规则见 [Chrome 扩展 backend 规格](2026-11-18-chrome-extension-backend-spec.md) §8。
+2. “导入 Chrome 登录状态”放在“浏览器数据”分组的第一行，排在清除类操作之前；“浏览器控制”卡片只放开关与桌面端的默认浏览器设置（2026-11-24 用户确认从“浏览器控制”卡片移回）。文案以用户收益为主语（AI 直接打开已登录网站），不以内部数据结构（Cookie / LocalStorage / Profile）作为面向用户的说明主体。
 3. macOS/Linux 的“导入 Chrome 登录状态”先确认本机存在可执行的 Chrome/Chromium，再发现 Profile；未安装时立即返回 `chrome_executable_not_found` 并显示“Chrome 未找到”，不得访问 Profile 或修改内置浏览器数据。可执行文件发现依次覆盖显式环境变量、运行中进程、系统注册位置（macOS Spotlight 应用注册、Linux XDG desktop entry/PATH）和标准目录，从而兼容非默认安装目录；不做全盘扫描。确认安装后，按 `Local State.profile.last_used` → `Default` → 唯一可用 Profile 的顺序选择源，一次点击完成 Cookie 与 LocalStorage 的一次性导入，不提供 Profile 选择器和持续同步，也不读取密码库。Windows 桌面端暂时不渲染导入行，但继续保留清缓存和清全部数据；既有 App-Bound `v20` 原生导入实现、手动构建脚本及测试保留，待入口恢复后仍遵循显式 UAC、一次性 `LocalSystem` 服务和 fail-closed 边界。默认 Windows 开发、CI 和发布构建不得编译、签名或打包该 helper；只有显式设置 `ZCODE_ENABLE_WINDOWS_BROWSER_IMPORT=1` 时才恢复 helper 资产链路，该构建开关本身不恢复 UI 入口。macOS 请求 Chrome Safe Storage 钥匙串访问时，用户明确拒绝或取消授权必须终止整次导入，不写入 Cookie，也不再启动 LocalStorage 导入，并显示未授权提示。Linux `v11` Cookie 由同品牌 Chrome/Chromium helper 通过当前桌面会话的 Libsecret/KWallet 解密；ZCode 不直接读取密钥环。导入不主动刷新已打开的页面，用户手动刷新或新开 tab 后读取新数据；Chrome 中可恢复的 session Cookie 在内置持久化分区中保持可恢复，避免 ZCode 重启后立即丢失登录态。
 4. “清除浏览器缓存”清理内置浏览器分区的 HTTP cache、Cache Storage、Service Worker 和 shader cache，保留 Cookie、LocalStorage 与 IndexedDB。
 5. “清除全部浏览器数据”作为次级危险操作，二次确认后清理内置浏览器分区的全部站点数据。
@@ -17,7 +17,7 @@
 
 | 问题                     | 用户确认                          | 固定边界                                                                                      |
 | ------------------------ | --------------------------------- | --------------------------------------------------------------------------------------------- |
-| 导入行归属分组           | 与内置浏览器控制同组              | “导入 Chrome 登录状态”排在“开启内置浏览器控制”之后、同属一张卡片；“浏览器数据”分组只留清除类操作 |
+| 导入行归属分组           | 浏览器数据分组（2026-11-24 改）   | “导入 Chrome 登录状态”是“浏览器数据”分组第一行，排在清缓存、清全部数据之前；“浏览器控制”卡片不放导入行 |
 | 导入行文案取向           | 讲用户收益，不讲数据结构          | 标题“导入 Chrome 登录状态”；描述只说明 AI 可直接打开已登录网站，不把 Cookie/LocalStorage/Profile 作为面向用户的说明主体 |
 | 开关是否新增独立配置     | 开关行为同步 Browser Use 插件行为 | 直接复用官方 browser-use plugin enabled 状态；不写 `AppSettings` 或 localStorage              |
 | 关闭如何生效             | 与当前插件逻辑一致                | 沿用插件能力刷新和草稿 session 失效逻辑；运行中 session 不强制改写 runtime                    |
@@ -200,10 +200,10 @@ Windows App-Bound 授权与导入顺序：
 | BS-C33 | 对 macOS/Linux 做全盘 Chrome 搜索         | pruned   | 成本、权限和隐私边界不可控；安全来源不足时由环境变量显式指定                 |
 | BS-C34 | Chrome 未安装时继续扫描 Profile           | pruned   | 安装探测必须先于 Profile 访问，返回“Chrome 未找到”且不产生目标 mutation      |
 | BS-C35 | 默认 Windows 构建编译或打包导入 helper    | pruned   | Windows 导入入口已隐藏；默认流程不得继续承担原生编译、签名和包体成本，源码/测试与显式 opt-in 链路保留 |
-| BS-C36 | 导入行继续留在“浏览器数据”分组            | pruned   | 导入是开启内置浏览器控制后的配套动作，与清除类破坏性操作不同语义；同组展示才能让用户按顺序完成配置 |
+| BS-C36 | 导入行放在“浏览器控制”卡片、紧跟开关      | pruned   | 2026-08-21 至 2026-11-24 曾采用；用户确认移回“浏览器数据”分组，让“浏览器控制”卡片只放控制相关设置 |
 | BS-C37 | 面向用户的描述继续以 Cookie/LocalStorage 为主语 | pruned | 用户只关心“AI 能不能直接用已登录的网站”；数据结构细节留在 spec、日志和错误码，不进入设置页主描述 |
 
-当前没有未决产品语义。本功能读取 Chrome Cookie 数据库与 `Local Storage` 快照，不发现、不打开、不复制 `Login Data`，平台返回值和界面也不包含密码字段。2026-07-16 用户确认：只实现 Windows App-Bound Cookie；保留现有 LocalStorage；不导入密码；每次显式确认并触发 UAC；使用后删除临时服务；继续兼容 Stable/Beta/Dev/Canary/Chromium。2026-07-17 用户确认：helper 细分失败原因只写本地日志，不展示给用户、不扩展 IPC 或公共错误类型。2026-07-20 用户确认：Windows 暂时隐藏 Chrome 导入入口；macOS/Linux 导入前先发现 Chrome，可通过系统注册信息覆盖非默认安装目录，未安装时提示“Chrome 未找到”。同日再次确认：Windows 原生实现后续可能恢复使用，因此不删除源码和测试；默认开发、CI、签名与打包流程停用 helper，仅保留 `ZCODE_ENABLE_WINDOWS_BROWSER_IMPORT=1` 显式资产开关。2026-08-21 用户确认：导入行从“浏览器数据”移到“浏览器控制”分组，与“开启内置浏览器控制”同一张卡片、排在开关之后；标题改为“导入 Chrome 登录状态”，描述改为面向用户收益的表述（一次性带过登录状态，AI 可直接打开已登录网站），不再以 Cookie/LocalStorage/Profile 作为主描述。功能边界、错误码、导入范围和 Windows 隐藏策略均不随本次调整改变。
+当前没有未决产品语义。本功能读取 Chrome Cookie 数据库与 `Local Storage` 快照，不发现、不打开、不复制 `Login Data`，平台返回值和界面也不包含密码字段。2026-07-16 用户确认：只实现 Windows App-Bound Cookie；保留现有 LocalStorage；不导入密码；每次显式确认并触发 UAC；使用后删除临时服务；继续兼容 Stable/Beta/Dev/Canary/Chromium。2026-07-17 用户确认：helper 细分失败原因只写本地日志，不展示给用户、不扩展 IPC 或公共错误类型。2026-07-20 用户确认：Windows 暂时隐藏 Chrome 导入入口；macOS/Linux 导入前先发现 Chrome，可通过系统注册信息覆盖非默认安装目录，未安装时提示“Chrome 未找到”。同日再次确认：Windows 原生实现后续可能恢复使用，因此不删除源码和测试；默认开发、CI、签名与打包流程停用 helper，仅保留 `ZCODE_ENABLE_WINDOWS_BROWSER_IMPORT=1` 显式资产开关。2026-08-21 用户确认：导入行从“浏览器数据”移到“浏览器控制”分组，与“开启内置浏览器控制”同一张卡片、排在开关之后；标题改为“导入 Chrome 登录状态”，描述改为面向用户收益的表述（一次性带过登录状态，AI 可直接打开已登录网站），不再以 Cookie/LocalStorage/Profile 作为主描述。功能边界、错误码、导入范围和 Windows 隐藏策略均不随本次调整改变。2026-11-24 用户确认：开关改名“启用浏览器控制”；原“使用其他浏览器”分区取消，“默认浏览器”下拉与扩展连接行并入本卡片、紧跟开关；同日确认“导入 Chrome 登录状态”移回“浏览器数据”分组，排在清除类操作之前。
 
 ## 已接受验收用例
 
@@ -245,7 +245,7 @@ Windows App-Bound 授权与导入顺序：
 | BS-034 | macOS/Linux 未找到任何 Chrome/Chromium 可执行文件                                           | 点击一键导入               | 在 Profile 发现前返回 `chrome_executable_not_found`；显示“Chrome 未找到”；目标 Cookie/LocalStorage 不变                               | discovery/import unit；UI component；session spy                       |
 | BS-035 | Windows 默认开发或发布构建，未设置 `ZCODE_ENABLE_WINDOWS_BROWSER_IMPORT`                    | 准备 runtime assets 并打包 | 不编译、不要求、不复制、不签名 helper；Browser 设置仍无导入行；清缓存和清全部数据保持可用                                             | build source contract；bundle config；UI component                     |
 | BS-036 | Desktop/Web 打开 Browser 设置页                                                     | 查看导入、清缓存、清全部数据按钮 | 三个操作按钮均使用设置页 `lg` 控件尺寸（`32px` 高、`rounded-lg`），与 Terminal font 操作控件一致                                       | UI component class contract                                            |
-| BS-037 | macOS/Linux desktop 打开 Browser 设置页                                             | 查看分区信息结构                 | “导入 Chrome 登录状态”与“开启内置浏览器控制”在“浏览器控制”分组的同一张卡片内，且排在开关之后；“浏览器数据”分组只剩清缓存与清全部数据 | UI component DOM 顺序契约                                              |
+| BS-037 | macOS/Linux desktop 打开 Browser 设置页                                             | 查看分区信息结构                 | “导入 Chrome 登录状态”是“浏览器数据”分组第一行，与清缓存、清全部数据同一张卡片且排在它们之前；“浏览器控制”卡片里没有导入行 | 桌面 E2E BU-E2E-029 的布局断言（macOS）                                |
 
 ## 覆盖矩阵
 
@@ -276,7 +276,7 @@ Windows App-Bound 授权与导入顺序：
 | BS-034         | executable preflight 在 Profile discovery 前终止 | “Chrome 未找到”文案                   | 无目标 partition mutation             | unit + component automated                  |
 | BS-035         | 默认关闭与显式 opt-in build gate contract         | 复用 BS-031 隐藏入口                  | Windows 默认 bundle 不含 helper       | build source contract planned               |
 | BS-036         | 无额外 service unit                               | Browser 操作按钮 `lg` 尺寸 class contract | desktop/web responsive smoke          | component automated                         |
-| BS-037         | 无额外 service unit                               | 导入行与控制开关同卡片、顺序在后的 DOM 契约 | desktop/web settings smoke            | component automated                         |
+| BS-037         | 无额外 service unit                               | 导入行在浏览器数据卡片第一行的 DOM 顺序 | desktop/web settings smoke            | component automated                         |
 
 ## E2E 交接说明
 

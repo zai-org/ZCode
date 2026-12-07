@@ -107,3 +107,10 @@ CREATE TABLE IF NOT EXISTS session_creation_commands (
 export const TASK_WORKTREE_ROOT_SQL = `
 ALTER TABLE tasks ADD COLUMN worktree_root TEXT;
 CREATE INDEX IF NOT EXISTS idx_tasks_host_worktree ON tasks(host_id, worktree_root) WHERE worktree_root IS NOT NULL;`;
+
+/**
+ * 最后一次手动取消归档的时间（Host 组织态，docs/superpowers/specs/2026-09-09-virtual-project-design.md
+ * 「取消归档后不被自动归档拉回」）。只由 updateTaskState 在 archived 1→0 时写入，只供自动归档判据使用；
+ * 不进排序，不是 CLI 事实镜像。旧行为 NULL，不需要回填。
+ */
+export const TASK_UNARCHIVED_AT_SQL = `ALTER TABLE tasks ADD COLUMN unarchived_at INTEGER;`;

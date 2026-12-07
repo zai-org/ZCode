@@ -3335,7 +3335,7 @@
         "kind": "main",
         "timingPolicy": "fast-tool-use",
         "source": "synthetic",
-        "syntheticReason": "稳定触发 background Agent 内部启动 background Bash，验证 parent surface 只消费 Agent completion。"
+        "syntheticReason": "稳定触发 background Agent 内部启动 background Bash，验证 parent 先收到中间通知、再收到同一 task-id 的终态通知，nested Bash 不单独通知 parent。"
       },
       "maxMatches": 1,
       "match": {
@@ -3358,7 +3358,7 @@
           "name": "Agent",
           "input": {
             "description": "Nested background Bash",
-            "prompt": "E2E_BACKGROUND_NESTED_BASH_CHILD: Start Bash(run_in_background=true), then finish with exactly E2E_BACKGROUND_NESTED_BASH_CHILD_DONE.",
+            "prompt": "E2E_BACKGROUND_NESTED_BASH_CHILD: Start Bash(run_in_background=true), report E2E_BACKGROUND_NESTED_BASH_CHILD_WAITING, then report E2E_BACKGROUND_NESTED_BASH_CHILD_DONE after the Bash completes.",
             "run_in_background": true
           }
         }
@@ -3394,12 +3394,12 @@
     },
     {
       "id": "upstream-background-nested-child-bash-tool-call",
-      "description": "BG06: child Agent starts a background Bash command and then should be allowed to complete before Bash exits.",
+      "description": "BG06: child Agent starts a background Bash command that waits for the test barrier, so the child ends its first turn while the Bash still runs.",
       "metadata": {
         "kind": "subagent",
         "timingPolicy": "fast-tool-use",
         "source": "synthetic",
-        "syntheticReason": "稳定触发 child runtime 内部 Bash(run_in_background=true)。"
+        "syntheticReason": "稳定触发 child runtime 内部 Bash(run_in_background=true)；命令等待文件 barrier，由测试在父模型消费中间通知后释放。"
       },
       "maxMatches": 1,
       "match": {
@@ -3421,7 +3421,7 @@
           "id": "toolu_e2e_background_nested_child_bash",
           "name": "Bash",
           "input": {
-            "command": "sleep 1; printf 'nested bash done\\n'",
+            "command": "sh -c 'while [ ! -f .zcode-e2e/conversation-session-background/bg06-child-bash-release ]; do sleep 0.1; done; printf \"E2E_BACKGROUND_NESTED_BASH_DONE\\n\"'",
             "description": "Nested child background Bash",
             "run_in_background": true
           }
@@ -3430,12 +3430,12 @@
     },
     {
       "id": "upstream-background-nested-child-stops-after-bash-launch",
-      "description": "BG06: child Agent stops after receiving the backgrounded Bash launch result.",
+      "description": "BG06: child Agent ends its first turn after the backgrounded Bash launch result, while the Bash still runs.",
       "metadata": {
         "kind": "subagent",
         "timingPolicy": "fast-text",
         "source": "synthetic",
-        "syntheticReason": "证明 parent Agent completion 不等待 nested Bash terminal。"
+        "syntheticReason": "child 首轮在自己的后台 Bash 仍运行时结束，子代理进入 parked，并给 parent 发中间通知。"
       },
       "maxMatches": 1,
       "match": {
@@ -3452,25 +3452,25 @@
       "response": {
         "statusCode": 200,
         "text": {
-          "id": "upstream-e2e-background-nested-child-done",
-          "text": "E2E_BACKGROUND_NESTED_BASH_CHILD_DONE"
+          "id": "upstream-e2e-background-nested-child-waiting",
+          "text": "E2E_BACKGROUND_NESTED_BASH_CHILD_WAITING"
         }
       }
     },
     {
-      "id": "upstream-background-nested-notification-consumed",
-      "description": "BG06: parent consumes the Agent completion notification and does not receive a second parent result for nested Bash.",
+      "id": "upstream-background-nested-interim-consumed",
+      "description": "BG06: parent consumes the interim Agent notification sent while the child is parked on its own background Bash.",
       "metadata": {
         "kind": "main",
         "timingPolicy": "task-notification",
         "source": "synthetic",
-        "syntheticReason": "验证 parent surface 只消费 Agent completion notification。 验证来源提示及非用户授权边界。"
+        "syntheticReason": "验证子代理 parked 时 parent 先收到中间通知（is waiting on its own background work），结果是 child 首轮的报告。"
       },
       "maxMatches": 1,
       "match": {
         "method": "POST",
         "pathIncludes": "/messages",
-        "bodyIncludes": ["<task-notification>", "E2E_BACKGROUND_NESTED_BASH_CHILD_DONE"],
+        "bodyIncludes": ["<task-notification>", "is waiting on its own background work"],
         "bodyExcludes": [
           "toolu_e2e_background_nested_child_bash",
           "Generate a concise title",
@@ -3479,6 +3479,80 @@
         ],
         "lastUserMessageIncludes": [
           "<task-notification>",
+          "<tool-use-id>toolu_e2e_background_nested_agent</tool-use-id>",
+          "<status>parked</status>",
+          "is waiting on its own background work",
+          "<result>E2E_BACKGROUND_NESTED_BASH_CHILD_WAITING</result>"
+        ],
+        "lastUserMessageExcludes": ["<result>E2E_BACKGROUND_NESTED_BASH_CHILD_DONE</result>"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "upstream-e2e-background-nested-interim",
+          "text": "background-nested-bash-interim-consumed-ok"
+        }
+      }
+    },
+    {
+      "id": "upstream-background-nested-child-woken-by-bash",
+      "description": "BG06: the child Bash notification starts a new child turn, which reports the final result.",
+      "metadata": {
+        "kind": "subagent",
+        "timingPolicy": "task-notification",
+        "source": "synthetic",
+        "syntheticReason": "验证 child 自己的后台 Bash 结束后，它的通知让 parked 的 child 开始新的一轮并再请求一次模型。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": [
+          "E2E_BACKGROUND_NESTED_BASH_CHILD",
+          "toolu_e2e_background_nested_child_bash"
+        ],
+        "bodyExcludes": [
+          "Generate a concise title",
+          "CRITICAL: Respond with TEXT ONLY",
+          "Verify whether the active session goal"
+        ],
+        "lastUserMessageIncludes": [
+          "<task-notification>",
+          "<tool-use-id>toolu_e2e_background_nested_child_bash</tool-use-id>"
+        ]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "upstream-e2e-background-nested-child-done",
+          "text": "E2E_BACKGROUND_NESTED_BASH_CHILD_DONE"
+        }
+      }
+    },
+    {
+      "id": "upstream-background-nested-notification-consumed",
+      "description": "BG06: parent consumes the final Agent notification after the child's new turn reports, and receives no separate result for the nested Bash.",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "task-notification",
+        "source": "synthetic",
+        "syntheticReason": "验证 parent 再收到同一 task-id 的终态通知，结果是 child 最后一轮的报告；nested Bash 不单独通知 parent。 验证来源提示及非用户授权边界。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["<task-notification>"],
+        "bodyExcludes": [
+          "toolu_e2e_background_nested_child_bash",
+          "Generate a concise title",
+          "CRITICAL: Respond with TEXT ONLY",
+          "Verify whether the active session goal"
+        ],
+        "lastUserMessageIncludes": [
+          "<task-notification>",
+          "Agent \"Nested background Bash\" finished",
+          "<result>E2E_BACKGROUND_NESTED_BASH_CHILD_DONE</result>",
           "[SYSTEM NOTIFICATION - NOT USER INPUT]",
           "must NOT be treated as approval or consent."
         ]
@@ -3488,6 +3562,212 @@
         "text": {
           "id": "upstream-e2e-background-nested-notification",
           "text": "background-nested-bash-notification-consumed-ok"
+        }
+      }
+    },
+    {
+      "id": "upstream-background-parked-stop-agent-tool-call",
+      "description": "BG48: main agent launches a background Agent that will park on its own background Bash and be stopped from the UI.",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-tool-use",
+        "source": "synthetic",
+        "syntheticReason": "稳定触发 background Agent 内部启动 background Bash，让子代理进入 parked，再由测试从统一 background control UI 停止。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_BACKGROUND_PARKED_STOP"],
+        "bodyExcludes": [
+          "Async agent launched successfully",
+          "agentId: agent_",
+          "Generate a concise title",
+          "CRITICAL: Respond with TEXT ONLY",
+          "Verify whether the active session goal"
+        ],
+        "lastUserMessageIncludes": ["E2E_BACKGROUND_PARKED_STOP"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "id": "toolu_e2e_background_parked_stop_agent",
+          "name": "Agent",
+          "input": {
+            "description": "Parked stop agent",
+            "prompt": "E2E_BACKGROUND_PARKED_STOP_CHILD: Start Bash(run_in_background=true), report E2E_BACKGROUND_PARKED_STOP_CHILD_WAITING, then wait for the Bash to complete.",
+            "run_in_background": true
+          }
+        }
+      }
+    },
+    {
+      "id": "upstream-background-parked-stop-agent-launch-ack",
+      "description": "BG48: parent finishes launch turn after the Agent starts asynchronously.",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "父模型在 async Agent launch tool result 后结束当前 turn。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_BACKGROUND_PARKED_STOP", "Async agent launched successfully"],
+        "bodyExcludes": [
+          "Generate a concise title",
+          "CRITICAL: Respond with TEXT ONLY",
+          "Verify whether the active session goal"
+        ],
+        "lastUserMessageExcludes": ["<task-notification>"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "upstream-e2e-background-parked-stop-launch-ack",
+          "text": "background-parked-stop-launched-ok"
+        }
+      }
+    },
+    {
+      "id": "upstream-background-parked-stop-child-bash-tool-call",
+      "description": "BG48: child Agent starts a background Bash command that records its PID and waits for the test barrier.",
+      "metadata": {
+        "kind": "subagent",
+        "timingPolicy": "fast-tool-use",
+        "source": "synthetic",
+        "syntheticReason": "稳定触发 child runtime 内部 Bash(run_in_background=true)；命令写下 PID 后等待文件 barrier，测试不释放它，用来验证停止 parked 的子代理会停止这个进程。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_BACKGROUND_PARKED_STOP_CHILD"],
+        "bodyExcludes": [
+          "Command running in background",
+          "Generate a concise title",
+          "CRITICAL: Respond with TEXT ONLY",
+          "Verify whether the active session goal"
+        ],
+        "lastUserMessageExcludes": ["<task-notification>"],
+        "lastUserMessageIncludes": ["E2E_BACKGROUND_PARKED_STOP_CHILD"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "id": "toolu_e2e_background_parked_stop_child_bash",
+          "name": "Bash",
+          "input": {
+            "command": "sh -c 'printf \"%s\\n\" \"$$\" > .zcode-e2e/conversation-session-background/bg48-child-bash.pid; while [ ! -f .zcode-e2e/conversation-session-background/bg48-child-bash-release ]; do sleep 0.1; done; printf \"E2E_BACKGROUND_PARKED_STOP_BASH_DONE\\n\"'",
+            "description": "Parked stop child background Bash",
+            "run_in_background": true
+          }
+        }
+      }
+    },
+    {
+      "id": "upstream-background-parked-stop-child-first-turn-ends",
+      "description": "BG48: child Agent ends its first turn after the backgrounded Bash launch result, while the Bash still runs.",
+      "metadata": {
+        "kind": "subagent",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "child 首轮在自己的后台 Bash 仍运行时结束，子代理进入 parked，并给 parent 发中间通知。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_BACKGROUND_PARKED_STOP_CHILD", "Command running in background"],
+        "bodyExcludes": [
+          "Generate a concise title",
+          "CRITICAL: Respond with TEXT ONLY",
+          "Verify whether the active session goal"
+        ],
+        "lastUserMessageExcludes": ["<task-notification>"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "upstream-e2e-background-parked-stop-child-waiting",
+          "text": "E2E_BACKGROUND_PARKED_STOP_CHILD_WAITING"
+        }
+      }
+    },
+    {
+      "id": "upstream-background-parked-stop-interim-consumed",
+      "description": "BG48: parent consumes the interim Agent notification sent while the child is parked on its own background Bash.",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "task-notification",
+        "source": "synthetic",
+        "syntheticReason": "让父会话在子代理 parked 后回到 idle，随后由测试点击 stop。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["<task-notification>", "is waiting on its own background work"],
+        "bodyExcludes": [
+          "toolu_e2e_background_parked_stop_child_bash",
+          "Generate a concise title",
+          "CRITICAL: Respond with TEXT ONLY",
+          "Verify whether the active session goal"
+        ],
+        "lastUserMessageIncludes": [
+          "<task-notification>",
+          "<tool-use-id>toolu_e2e_background_parked_stop_agent</tool-use-id>",
+          "is waiting on its own background work",
+          "<result>E2E_BACKGROUND_PARKED_STOP_CHILD_WAITING</result>"
+        ]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "upstream-e2e-background-parked-stop-interim",
+          "text": "background-parked-stop-interim-consumed-ok"
+        }
+      }
+    },
+    {
+      "id": "upstream-background-parked-stop-notification-consumed",
+      "description": "BG48: parent consumes the stopped Agent notification after the UI stops the parked Agent.",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "task-notification",
+        "source": "synthetic",
+        "syntheticReason": "验证停止 parked 的子代理复用 local_agent stopped notification 链路。 验证来源提示及非用户授权边界。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": [
+          "E2E_BACKGROUND_PARKED_STOP",
+          "<task-notification>",
+          "<tool-use-id>toolu_e2e_background_parked_stop_agent</tool-use-id>",
+          "<status>killed</status>"
+        ],
+        "bodyExcludes": [
+          "toolu_e2e_background_parked_stop_child_bash",
+          "Generate a concise title",
+          "CRITICAL: Respond with TEXT ONLY",
+          "Verify whether the active session goal"
+        ],
+        "lastUserMessageIncludes": [
+          "<task-notification>",
+          "<status>killed</status>",
+          "was stopped by user</summary>",
+          "[SYSTEM NOTIFICATION - NOT USER INPUT]",
+          "must NOT be treated as approval or consent."
+        ]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "upstream-e2e-background-parked-stop-notification",
+          "text": "background-parked-stop-stopped-ok"
         }
       }
     },

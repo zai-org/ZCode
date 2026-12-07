@@ -166,6 +166,64 @@ interface ModelRequestMetricsFact {
 - App 侧经 `IZCodeAgentService.onDynamicModelRequestMetrics(target)` 订阅；不接 renderer reporter，
   不产生网络上报。
 
+### 失败轮归因（`turn.failure`，2026-11-30）
+
+给 `message_completion` 拆分失败原因。以前失败轮只上报 `error_type`：模型失败常是笼统的
+`model_request_failed` / `MODEL_ERROR`，`error_msg` 又统一脱敏，数仓分不出是网络、HTTP 状态还是
+供应商业务码。这些信息 CLI 在 TurnError 的 `error.attribution` 里已经算出，只是没有进 fact。
+
+```ts
+interface TurnFailureTelemetry {
+  version: 1;
+  kind: "turn.failure";
+  eventId: string; // 与同一 TurnError 产生的 turn.terminal 相同
+  eventSeq: number;
+  occurredAt: number;
+  sessionId: string;
+  turnId?: string;
+  sourceCommandId?: string; // TurnError.inputId，缺失时取轮次映射
+  errorReason?: string; // attribution.reason：取错误各层 context 的 reason，开放集合，如 network_error、empty_model_response
+  errorStatusCode?: number; // attribution.statusCode，100–599
+  providerErrorCode?: string; // attribution.providerErrorCode，如 1113、1302
+}
+```
+
+```text
+CLI TurnError(error.attribution)
+ → normalizeTurnFailure（在 normalize 之前；normalize 会清掉轮次映射）
+ → 独立通知 v4/telemetry/turn-failure
+ → 原版 turn.terminal（同一有序通知连接，同一 eventId）
+ → App 合流为 ConversationTelemetryInput → 引擎记到当前轮 → 失败终态写入 completion
+```
+
+- 只在 TurnError 且至少有一个合规字段时发送。CLI 只放行低基数形状：reason 为小写字母、数字、下划线，
+  状态码为 100–599 的整数，供应商码为 1–64 位 `[A-Za-z0-9_.:-]`；不合规的字段直接不带。
+  不带错误原文、header、URL 或正文。schema 是 strict。
+- **不扩展 strict 的 `turn.terminal`**：旧 App 解析到未知字段会丢掉整条终态事实，连 completion 都不报。
+  与 `turn.admission` 相同走独立通知，旧 App 忽略未知方法。
+- CLI 在 gateway 里**先发归因、再发终态**，单独 try：归因失败只记诊断，不影响终态事实。
+- 引擎去重键要区分通知类别：归因与终态共用 eventId，若与普通 fact 同通道，先到的归因会让终态被当成
+  重复丢掉。早于 `turn.started` 到达时进同一个有界 pendingFacts 缓冲。同一轮多次到达以最后一次为准。
+- completion 只在失败终态（`status=fail`）写入归因；同一轮先收到 `turn.failure`、随后以用户中断或成功收口时仍为空串。
+- completion 新增 `error_reason`、`error_status_code`、`error_provider_code` 三个字符串字段，
+  见[业务质量监控](./business-monitoring.md#message_completion)。成功、用户中断、没有归因的失败为空串；
+  新 App + 旧 CLI 也是空串；旧 App 没有这三个键。出网前再按同样的形状兜底，不合规写 `other`。
+- 远控执行侧与桌面共用同一个 App 服务入口，按既有 `collectRemoteConversationFact` 分流，不新增 reporter。
+
+### 中断来源（`interrupt_source`，2026-12-04）
+
+不是 live fact：打断意图只有 App 知道（点了哪个按钮），所以不经过 CLI，也就不受 strict fact 的旧版本兼容约束。
+`SessionPane` 在发出 `stop`、带 `requestedDelivery=startNow` 的 `sendText`、`sendQueuedNow`、`editUserQuery`
+之前调用 `ConversationTelemetryEngine.noteInterruptIntent({ sessionId, source })`，标记记在该 session 当前
+active 的 PromptLifecycle 上（没有 active 轮时忽略；按发出顺序排，结算取最后一条）。必须在派发前记：
+这一轮的 terminal 可能先于 ACK 到达。`noteInterruptIntent` 返回撤销函数，调用点在 ACK 不是
+`accepted` / `duplicate` 时撤销，只移除本次那一条，之后的意图和已换的轮不受影响。`turn.terminal` 收口时
+`finalizePromptTelemetry` 只在 `status=user_interrupt` 写出 `interrupt_source`（没有标记写 `unknown`），
+其余终态为空串。取值和触发点见 [business-monitoring.md](./business-monitoring.md) 的 `message_completion` 节。
+
+已知边界：IM 机器人话题、扫码远控执行侧的停止不经过 `SessionPane`，记 `unknown`；
+远控执行侧引擎（`remoteConversationTelemetry.ts`）不调用 `noteInterruptIntent`。
+
 ## 界面模式归属
 
 `send_btn`、`message_completion`、`agent_step` 增加 `ui_mode`，发送时冻结并沿既有 seed/父子

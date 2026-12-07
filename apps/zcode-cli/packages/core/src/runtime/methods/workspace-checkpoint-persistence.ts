@@ -1,3 +1,4 @@
+import { SESSION_ENTRY_FILE_CHANGE_SUMMARY, turnFileChangeSummarySchema } from "@zcode/contracts";
 import {
   SESSION_ENTRY_WORKSPACE_CHECKPOINT,
   SESSION_ENTRY_WORKSPACE_FILE_REWIND,
@@ -8,13 +9,8 @@ import {
   parseRewindTriggeredPayload,
   traceContextToLogContext,
 } from "../deps.js";
-import type {
-  SessionEntryInfo,
-  SessionEvent,
-  TraceContext,
-  TraceId,
-  TurnId,
-} from "../deps.js";
+import type { SessionEntryInfo, SessionEvent, TraceContext, TraceId, TurnId } from "../deps.js";
+import { buildTurnFileChangeSummary } from "../helpers/turn-file-changes.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 
 interface PersistedWorkspaceEvent {
@@ -23,6 +19,63 @@ interface PersistedWorkspaceEvent {
   sequenceNumber: number;
   traceId: string;
   turnId?: string;
+}
+
+export async function persistFileChangeSummaryEntry(
+  runtime: AgentRuntimeInternal,
+  event: SessionEvent,
+): Promise<void> {
+  if (!runtime.sessionStore?.saveSessionEntry) return;
+  // 收尾证明覆盖成功、失败和停止；保存失败不能阻断正常完成事件。
+  try {
+    await runtime.sessionStore.saveSessionEntry({
+      id: `file-change-summary:${String(event.id)}`,
+      sessionID: event.sessionId,
+      type: SESSION_ENTRY_FILE_CHANGE_SUMMARY,
+      time: { created: event.timestamp.getTime(), updated: event.timestamp.getTime() },
+      data: {
+        eventId: String(event.id),
+        payload: turnFileChangeSummarySchema.parse(event.payload),
+        sequenceNumber: event.sequenceNumber,
+        traceId: String(event.traceId),
+        ...(event.turnId ? { turnId: String(event.turnId) } : {}),
+      } satisfies PersistedWorkspaceEvent,
+    });
+  } catch (error) {
+    runtime.logger?.warn("Failed to persist file change settlement", {
+      event: "file_change_summary.persist.failed",
+      sessionId: String(event.sessionId),
+      turnId: String(event.turnId),
+      errorMessage: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+export async function settleTurnFileChanges(
+  runtime: AgentRuntimeInternal,
+  traceContext: TraceContext,
+): Promise<void> {
+  // 唯一事实源在释放轮次前完成收尾；不得依赖后续 ModelComplete 或下一轮。
+  const messageIds = new Set(
+    [...runtime.currentTurnFileChanges.values()].map((item) => item.messageId),
+  );
+  for (const messageId of messageIds) {
+    try {
+      // 计算也可能抛错；辅助摘要不能覆盖主轮终态或跳过资源释放。
+      const summary = buildTurnFileChangeSummary(runtime.currentTurnFileChanges, messageId);
+      if (!summary) continue;
+      await runtime.appendEvent(
+        runtime.createEvent(SessionEventType.WorkspaceFileChangeSummary, summary, traceContext),
+        traceContext,
+      );
+    } catch (error) {
+      runtime.logger?.warn("Failed to publish file change settlement", {
+        ...traceContextToLogContext(traceContext),
+        event: "file_change_summary.publish.failed",
+        errorMessage: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
 }
 
 export async function persistWorkspaceCheckpointEntry(
@@ -57,6 +110,7 @@ export async function persistWorkspaceCheckpointEntry(
       module: "core.runtime",
       status: "failed",
     });
+    throw error;
   }
 }
 
@@ -119,6 +173,42 @@ export async function restoreWorkspaceCheckpointEntries(
       status: "failed",
     });
     return;
+  }
+
+  let summaryEntries: SessionEntryInfo[] = [];
+  try {
+    summaryEntries = await runtime.sessionStore.sessionEntries({
+      sessionID: runtime.sessionId,
+      type: SESSION_ENTRY_FILE_CHANGE_SUMMARY,
+    });
+  } catch (error) {
+    // 摘要是辅助证据，读取失败不能阻断 transcript/checkpoint 恢复；缺少证明仍拒绝撤销。
+    runtime.logger?.warn("Failed to read file change settlements", {
+      ...traceContextToLogContext(traceContext),
+      event: "file_change_summary.restore.read_failed",
+      errorMessage: error instanceof Error ? error.message : String(error),
+    });
+  }
+  const existingEvents = await runtime.eventStore.getEvents(runtime.sessionId);
+  for (const entry of summaryEntries) {
+    const data = readPersistedWorkspaceEvent(entry.data);
+    if (!data || existingEvents.some((event) => String(event.id) === data.eventId)) continue;
+    const parsed = turnFileChangeSummarySchema.safeParse(data.payload);
+    if (!parsed.success) continue;
+    // 恢复摘要不是一次模型调用，不能伪造 ModelComplete 重置 context usage 或正文。
+    const event = createSessionEvent(
+      SessionEventType.WorkspaceFileChangeSummary,
+      runtime.sessionId,
+      parsed.data,
+      {
+        traceId: data.traceId as TraceId,
+        ...(data.turnId ? { turnId: data.turnId as TurnId } : {}),
+      },
+    );
+    event.id = data.eventId as typeof event.id;
+    event.sequenceNumber = data.sequenceNumber;
+    event.timestamp = new Date(entry.time.created);
+    await runtime.eventStore.append(event);
   }
 
   const existingCheckpointIds = new Set(

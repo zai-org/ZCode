@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "caseName": "settings-subagent-create-edit-persistence",
+  "spec": "./test/e2e/settings/agent/settings-subagent-create-edit-persistence.test.ts",
+  "fixtures": []
+}

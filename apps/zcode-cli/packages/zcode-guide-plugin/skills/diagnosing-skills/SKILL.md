@@ -1,6 +1,6 @@
 ---
 name: diagnosing-skills
-description: Use to diagnose and fix ZCode skill configuration problems in the ZCode client. Applies when a skill is not discovered, is installed but does not trigger automatically, is shadowed by a higher-precedence skill of the same name, is disabled by configuration, has a SKILL.md frontmatter error, fails to load because its description is too long, or disappears because the plugin providing it is disabled. Provides the discovery order, how to inspect skills in the client, common pitfalls, and a step-by-step localization and repair workflow.
+description: Use to diagnose and fix ZCode skill configuration problems in the ZCode client. Applies when a skill is not discovered, is installed but does not trigger automatically, is shadowed by a higher-precedence skill of the same name, is disabled by configuration, has a SKILL.md frontmatter error, has a truncated description, or disappears because the plugin providing it is disabled. Provides the discovery order, how to inspect skills in the client, common pitfalls, and a step-by-step localization and repair workflow.
 ---
 
 # Diagnosing Skill Configuration
@@ -24,9 +24,9 @@ Within a level, `.zcode` is scanned before `.agents`. A skill's identity is its 
 
 A skill is a directory containing a `SKILL.md`. Frontmatter is a `---`-delimited block of flat `key: value` lines (indented keys are ignored; use `>` or `|` for multi-line values). The recognized keys are `name`, `description`, `when_to_use`, `license`, and `metadata`.
 
-**Fails to load (the skill is dropped)**: frontmatter is present but `name` is missing, `description` is missing, or `description` exceeds 1024 characters.
+**Fails to load (the skill is dropped)**: frontmatter is present but `name` is missing or `description` is missing.
 
-**Loads but may not trigger**: no frontmatter at all — `name` defaults to the directory name and `description` is empty, leaving the model nothing to match on; a malformed line is skipped.
+**Loads with truncation or weak metadata**: if `description` exceeds 1024 characters, the skill still loads — its `description` is truncated to 1024 characters with a `skill_description_too_long` warning diagnostic. If there is no frontmatter at all, `name` defaults to the directory name and `description` is empty, leaving the model nothing to match on; a malformed line is skipped.
 
 **Triggering**: a skill's `name`, `description` (truncated to ~250 characters), and `when_to_use` are presented to the model, which decides on its own whether to invoke the skill. There is no keyword matcher — **a description that clearly states "when to use this" is what makes a skill discoverable to the model.**
 
@@ -44,7 +44,7 @@ A skill is a directory containing a `SKILL.md`. Frontmatter is a `---`-delimited
 5. **Disabled by configuration** — a known-good skill disappears entirely. The configuration disables it by absolute path. → In `~/.zcode/cli/config.json` (or the workspace `.zcode/config.json`), set that path's `enable` to `true` or remove the override.
 6. **Frontmatter parse error or wrong shape** — `name`/`description` missing or garbled. The parser reads only top-level scalars; indented keys are ignored, and multi-line values need `>` or `|`. → Keep `name`/`description` as top-level scalars and use `description: >` with an indented continuation for long text.
 7. **Missing SKILL.md** — the directory exists but the skill never appears. → Ensure the file is named exactly `SKILL.md`.
-8. **Description too long (over 1024 characters)** — the skill is dropped. → Trim `description` under 1024 characters and move detail into the body.
+8. **Description too long (over 1024 characters)** — the skill still loads, but `description` is truncated to 1024 characters (with a warning diagnostic) and further truncated to ~250 characters when presented to the model. → Trim `description` under 1024 characters, front-load trigger phrases in the first ~250 characters, and move detail into the body.
 9. **An `.agents` copy is shadowed by a same-named `.zcode` copy** — it is discovered but the `.zcode` copy is what loads, because `.zcode` is scanned first within a level. → Remove the `.zcode` duplicate or rename one.
 10. **A plugin skill disappears because the plugin is disabled or suppressed** — a disabled plugin contributes no skill roots. → Enable the plugin in **Settings → Plugin Management**, or remove it from the suppressed-built-ins list.
 11. **Path-versus-name confusion** — a skill is invoked by `name` or `plugin:skill`, not by file path and not with a leading `/`. → Reference the exact name.
@@ -54,8 +54,8 @@ A skill is a directory containing a `SKILL.md`. Frontmatter is a `---`-delimited
 
 1. **Is the subsystem on?** In `~/.zcode/cli/config.json` (and the workspace file) confirm the skill feature and `skills.enabled`; either being false disables discovery — pitfall 12.
 2. **Is it discovered at all?** Check **Settings → Skills**, and read the skill files from the **same working directory the session runs in** (discovery is relative to it). Absent entirely → pitfalls 1, 2, 5, 7, 10, or 12.
-3. **Check for load failures.** A skill present on disk but not listed usually has a frontmatter problem: missing `name`/`description`, an over-long `description`, or a malformed frontmatter line — pitfalls 6 and 8.
+3. **Check for load failures.** A skill present on disk but not listed usually has a frontmatter problem: missing `name`/`description` or a malformed frontmatter line — pitfall 6.
 4. **Which file actually wins?** Walk the discovery order for the name and compare the first matching `SKILL.md` to the file you edited. A mismatch means shadowing — pitfalls 4 and 9.
 5. **Is it disabled?** Look in both configuration files for the skill's absolute path with `enable: false`.
 6. **A plugin skill?** If the name is `plugin:skill`, confirm the plugin is enabled and not suppressed.
-7. **Discovered but will not trigger?** Inspect the `description`/`when_to_use`; empty or overly long/truncated → pitfall 3.
+7. **Discovered but will not trigger?** Inspect the `description`/`when_to_use`; empty or overly long/truncated → pitfalls 3 and 8.

@@ -50,7 +50,10 @@ Section
     !ifdef SELF_MANIFEST
       FileWrite $0 ".zcode-install-manifest$\r$\n"
     !endif
-    FileWrite $0 "..\user-data.txt$\r$\n"
+    !ifdef UNTERMINATED_MANIFEST
+      ; 真实卸载夹具使用 fixture.exe；最后一条坏记录不能被兼容处理悄悄丢弃。
+      FileWrite $0 "fixture.exe$\r$\nxx"
+    !endif
     FileClose $0
   !endif
   !ifdef FAIL_DELETE
@@ -85,7 +88,11 @@ Section
     FileWrite $8 "$ZCodeCleanupBackup"
     FileClose $8
     OneMoreAttempt:
-    ExecWait '"$PLUGINSDIR\old-cleanup.exe" /S /D=$INSTDIR' $R0
+    !ifdef UNTERMINATED_MANIFEST
+      ExecWait '"$PLUGINSDIR\old-cleanup.exe" /S --updated _?=$INSTDIR' $R0
+    !else
+      ExecWait '"$PLUGINSDIR\old-cleanup.exe" /S /D=$INSTDIR' $R0
+    !endif
     !ifdef RESTORE_FAILURE
       ; 同名目录阻止恢复主程序，必须保留备份，不能误报恢复成功。
       CreateDirectory "$INSTDIR\ZCode.exe"

@@ -1,0 +1,247 @@
+{
+  "version": 1,
+  "caseName": "conversation-session-assistant-code-comment-streaming",
+  "spec": "./test/e2e/conversation-session/presentation/conversation-session-assistant-code-comment-streaming.test.ts",
+  "fixtures": [
+    {
+      "id": "acc04-code-comment-stream-complete",
+      "description": "ACC04 complete：两个受控边界后正常结束。",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "controlled-stream",
+        "syntheticReason": "在单冒号半截 directive 与三冒号名称前缀两个流式边界停住，确定性观察正文不闪现协议原文、流式期间不出卡。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ACC04_CODE_COMMENT_STREAM_COMPLETE"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "statusMessage": "OK",
+        "headers": {
+          "cache-control": "no-cache",
+          "content-type": "text/event-stream; charset=utf-8"
+        },
+        "chunks": [
+          {
+            "text": "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"acc04-code-comment-stream-complete\", \"type\": \"message\", \"role\": \"assistant\", \"model\": \"deepseek-v4-flash\", \"content\": [], \"stop_reason\": null, \"stop_sequence\": null, \"usage\": {\"input_tokens\": 120, \"output_tokens\": 0}}}\n\n",
+            "delayMs": 0
+          },
+          {
+            "text": "event: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"text\", \"text\": \"\"}}\n\n",
+            "delayMs": 0
+          },
+          {
+            "text": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"ACC04 前文\\n\\n:code-comment{title=\\\"[P1] 流式单冒号\\\" body=\\\"ACC04_STREAM_SINGLE_BODY\\\" file=\\\"code-comment-e2e/src/stream.ts\\\" priority=1 st\"}}\n\n",
+            "delayMs": 0
+          },
+          {
+            "text": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"art=1}\\n\\nACC04 中段\\n\\n:::code-com\"}}\n\n",
+            "delayMs": 0
+          },
+          {
+            "text": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"ment{title=\\\"[P2] 流式三冒号\\\" body=\\\"ACC04_STREAM_TRIPLE_BODY\\\" file=\\\"code-comment-e2e/src/stream.ts\\\" start=2 priority=2}\\n\\nE2E_ACC04_CODE_COMMENT_STREAM_COMPLETE_DONE\"}}\n\n",
+            "delayMs": 0
+          },
+          {
+            "text": "event: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 0}\n\n",
+            "delayMs": 0
+          },
+          {
+            "text": "event: message_delta\ndata: {\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"end_turn\", \"stop_sequence\": null}, \"usage\": {\"input_tokens\": 120, \"output_tokens\": 60}}\n\n",
+            "delayMs": 0
+          },
+          {
+            "text": "event: message_stop\ndata: {\"type\": \"message_stop\"}\n\n",
+            "delayMs": 0
+          }
+        ],
+        "releaseAfterChunks": [3, 4]
+      }
+    },
+    {
+      "id": "acc04-code-comment-stream-interrupt",
+      "description": "ACC04 interrupted：闭合 directive 后停住等待 Stop。",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "controlled-stream",
+        "syntheticReason": "在已闭合的弯引号 directive 之后停住，由测试 Stop 产生 interrupted 终态。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ACC04_CODE_COMMENT_STREAM_INTERRUPT"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "statusMessage": "OK",
+        "headers": {
+          "cache-control": "no-cache",
+          "content-type": "text/event-stream; charset=utf-8"
+        },
+        "chunks": [
+          {
+            "text": "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"acc04-code-comment-stream-interrupt\", \"type\": \"message\", \"role\": \"assistant\", \"model\": \"deepseek-v4-flash\", \"content\": [], \"stop_reason\": null, \"stop_sequence\": null, \"usage\": {\"input_tokens\": 120, \"output_tokens\": 0}}}\n\n",
+            "delayMs": 0
+          },
+          {
+            "text": "event: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"text\", \"text\": \"\"}}\n\n",
+            "delayMs": 0
+          },
+          {
+            "text": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"ACC04 中断前文\\n\\n:code-comment{title=“[P1] 中断弯引号” body=“ACC04_INTERRUPT_BODY” file=“code-comment-e2e/src/stream.ts” start=1 priority=1}\\n\\nACC04 中断标记\\n\\n\"}}\n\n",
+            "delayMs": 0
+          },
+          {
+            "text": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"这段在 Stop 之后才会发送，不应出现。\"}}\n\n",
+            "delayMs": 0
+          },
+          {
+            "text": "event: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 0}\n\n",
+            "delayMs": 0
+          },
+          {
+            "text": "event: message_delta\ndata: {\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"end_turn\", \"stop_sequence\": null}, \"usage\": {\"input_tokens\": 120, \"output_tokens\": 60}}\n\n",
+            "delayMs": 0
+          },
+          {
+            "text": "event: message_stop\ndata: {\"type\": \"message_stop\"}\n\n",
+            "delayMs": 0
+          }
+        ],
+        "releaseAfterChunks": [3]
+      }
+    },
+    {
+      "id": "acc04-code-comment-stream-broken-quote",
+      "description": "ACC04 broken-quote：错位弯引号后停住，再正常结束。",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "controlled-stream",
+        "syntheticReason": "在错位弯引号 directive 与其后正文之后停住，确定性观察流式期间后文不被当作参数前缀隐藏。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ACC04_CODE_COMMENT_STREAM_BROKEN"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "statusMessage": "OK",
+        "headers": {
+          "cache-control": "no-cache",
+          "content-type": "text/event-stream; charset=utf-8"
+        },
+        "chunks": [
+          {
+            "text": "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"acc04-code-comment-stream-broken-quote\", \"type\": \"message\", \"role\": \"assistant\", \"model\": \"deepseek-v4-flash\", \"content\": [], \"stop_reason\": null, \"stop_sequence\": null, \"usage\": {\"input_tokens\": 120, \"output_tokens\": 0}}}\n\n",
+            "delayMs": 0
+          },
+          {
+            "text": "event: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"text\", \"text\": \"\"}}\n\n",
+            "delayMs": 0
+          },
+          {
+            "text": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"ACC04 断引号前文\\n\\n:code-comment{title=“[P1] 断引号评论\\\" body=\\\"ACC04_BROKEN_BODY\\\" file=\\\"code-comment-e2e/src/stream.ts\\\"}\\n\\nACC04 断引号后文\"}}\n\n",
+            "delayMs": 0
+          },
+          {
+            "text": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"\\n\\nE2E_ACC04_CODE_COMMENT_STREAM_BROKEN_DONE\"}}\n\n",
+            "delayMs": 0
+          },
+          {
+            "text": "event: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 0}\n\n",
+            "delayMs": 0
+          },
+          {
+            "text": "event: message_delta\ndata: {\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"end_turn\", \"stop_sequence\": null}, \"usage\": {\"input_tokens\": 120, \"output_tokens\": 60}}\n\n",
+            "delayMs": 0
+          },
+          {
+            "text": "event: message_stop\ndata: {\"type\": \"message_stop\"}\n\n",
+            "delayMs": 0
+          }
+        ],
+        "releaseAfterChunks": [3]
+      }
+    },
+    {
+      "id": "acc04-code-comment-stream-failed",
+      "description": "ACC04 failed：输出已闭合的弯引号 directive 与正文后，流内返回不可重试的 400 error 事件。",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "controlled-stream",
+        "syntheticReason": "正文已输出后上游以不可重试错误结束本轮，确定性制造 turn failed。断连类故障会被自动重连 10 次，不适合作为终态触发；正文与 error 同包到达时 adapter 可能来不及提交正文，因此在 error 前设受控关卡，等正文可见后再放行。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ACC04_CODE_COMMENT_STREAM_FAILED"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-type": "text/event-stream; charset=utf-8"
+        },
+        "chunks": [
+          {
+            "text": "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"acc04-code-comment-stream-failed\", \"type\": \"message\", \"role\": \"assistant\", \"model\": \"deepseek-v4-flash\", \"content\": [], \"stop_reason\": null, \"stop_sequence\": null, \"usage\": {\"input_tokens\": 120, \"output_tokens\": 0}}}\n\n",
+            "delayMs": 0
+          },
+          {
+            "text": "event: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"text\", \"text\": \"\"}}\n\n",
+            "delayMs": 0
+          },
+          {
+            "text": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"ACC04 失败前文\\n\\n:code-comment{title=“[P1] 失败弯引号” body=“ACC04_FAILED_BODY” file=“code-comment-e2e/src/stream.ts” start=1 priority=1}\\n\\nACC04 失败标记\\n\\n\"}}\n\n",
+            "delayMs": 0
+          },
+          {
+            "text": "event: error\ndata: {\"type\": \"error\", \"error\": {\"type\": \"invalid_request_error\", \"code\": 400, \"message\": \"ACC04 synthetic non-retryable failure\"}}\n\n",
+            "delayMs": 0
+          }
+        ],
+        "releaseAfterChunks": [3]
+      }
+    },
+    {
+      "id": "acc04-code-comment-stream-title",
+      "description": "ACC04 标题 sidecar 固定响应。",
+      "metadata": {
+        "kind": "common",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "标题不属于 code-comment 流式投影语义，只需避免 sidecar 请求误命中业务 fixture。"
+      },
+      "maxMatches": 20,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["Generate a concise title", "E2E_ACC04_CODE_COMMENT_STREAM"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "acc04-code-comment-stream-title",
+          "inputTokens": 64,
+          "outputTokens": 8,
+          "text": "{\"title\":\"Code Comment Stream E2E\"}"
+        }
+      }
+    }
+  ]
+}

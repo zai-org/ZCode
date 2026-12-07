@@ -18,7 +18,8 @@ import { Button } from "@/components/ui/button.js";
 import { toast } from "@/components/ui/toast.js";
 import { cn } from "@/components/lib/utils.js";
 import type { FileBinaryPreview, FileMediaPreview, FileTextSlice } from "@zcode/shared";
-import { TID_PREVIEW_PANE } from "@zcode/shared/test-ids";
+import type { IFileService, IMediaPreviewService } from "@zcode/services";
+import { TID_PREVIEW_PANE, TID_PREVIEW_PANE_PARTIAL_HINT } from "@zcode/shared/test-ids";
 import { useWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { usePptxFileWatch } from "@/hooks/usePptxFileWatch.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
@@ -201,23 +202,28 @@ export function readPreviewPaneScrollMetrics(
 export function resolvePreviewPaneTextFileResult(result: FileTextSlice): {
   filePreview: FileTextSlice | null;
   fileTooLarge: boolean;
+  /** 文件超过上限，只显示从 offset 0 开始的前部分完整行；顶栏据此提示。 */
+  filePartial: boolean;
 } {
-  if (result.isBinary) {
-    return {
-      filePreview: result,
-      fileTooLarge: false,
-    };
+  if (result.isBinary || !result.truncated) {
+    return { filePreview: result, fileTooLarge: false, filePartial: false };
   }
 
-  return result.truncated
-    ? {
-        filePreview: null,
-        fileTooLarge: true,
-      }
-    : {
-        filePreview: result,
-        fileTooLarge: false,
-      };
+  // 07-28 的 7a920f57c2 去掉过局部展示：当时把多个传输分块拼起来渲染，分块会切在 UTF-8
+  // 字符中间产生乱码，且每块行号从 1 重置。现在只展示从 offset 0 开始的单段，并截到最后一个
+  // '\n'（含）为止：行号自然从 1 连续；'\n' 是单字节 ASCII，不会落在多字节字符中间。
+  // service 用 utf-8 解码，末尾被上限切开的多字节字符会变成 U+FFFD，但它一定在最后一个
+  // 换行符之后，一并截掉。
+  const lastNewline = result.content.lastIndexOf("\n");
+  if (lastNewline < 0) {
+    // 前部分没有换行符（单行巨型文件）：无法按完整行截断，沿用整页过大提示，不展示内容。
+    return { filePreview: null, fileTooLarge: true, filePartial: false };
+  }
+  return {
+    filePreview: { ...result, content: result.content.slice(0, lastNewline + 1) },
+    fileTooLarge: false,
+    filePartial: true,
+  };
 }
 
 function isSvgFilePath(path?: string): boolean {
@@ -228,6 +234,9 @@ function getFileImageMediaType(path?: string): string | null {
   const mediaType = inferImageMediaType(path);
   return mediaType && mediaType !== "image/svg+xml" ? mediaType : null;
 }
+
+// 面包屑内容区左右各 px-3（12px），文件名段保留宽度时一并算上。
+const BREADCRUMB_FILE_LABEL_PADDING_PX = 24;
 
 // 与 service 层 readFileRange 的默认分段大小对齐，一次 range 请求对应一次 RPC 调用。
 const PDF_RANGE_CHUNK_BYTES = 256 * 1024;
@@ -460,7 +469,13 @@ function buildCodeViewerBreadcrumb(
 
   const sourceSegments = normalizeBreadcrumbPathSegments(normalizedSourcePath);
   return {
-    rootLabel: sourcePath.startsWith("/") ? "/" : (sourceSegments[0] ?? null),
+    // 只有文件名的相对路径（如无本地路径的附件）没有根目录；过去把文件名同时当成根和文件，
+    // 面包屑显示成「a.md > a.md」。
+    rootLabel: sourcePath.startsWith("/")
+      ? "/"
+      : sourceSegments.length > 1
+        ? (sourceSegments[0] ?? null)
+        : null,
     parentSegments: sourcePath.startsWith("/")
       ? sourceSegments.slice(0, -1)
       : sourceSegments.slice(1, -1),
@@ -498,6 +513,20 @@ export function resolvePreviewPaneImageFileReference(
   };
 }
 
+/**
+ * PreviewPane 的文件读取来源（docs/ui/preview-pane.md「读取来源」）。
+ * 缺省为当前 workspace 的服务：工作区文件、远程工作区都走这里，行为不变。
+ * 附件预览等不在 workspace 里的内容注入自己的实现；注入后按只读快照处理：
+ * 不显示文件动作（打开方式、在文件夹中显示）、不能加代码评论、不监听文件变化。
+ */
+export interface PreviewPaneReadSource {
+  fileService: Pick<
+    IFileService,
+    "stat" | "readTextFile" | "readFileRange" | "readMediaPreview" | "readBinaryPreview"
+  >;
+  mediaPreviewService: IMediaPreviewService | null;
+}
+
 export function PreviewPane({
   source: rawSource,
   workspacePath,
@@ -508,6 +537,8 @@ export function PreviewPane({
   markdownSelectionTarget,
   appliedFocusRequestId,
   onFocusRequestApplied,
+  readSource,
+  defaultMarkdownViewMode = "preview",
 }: {
   source: CodeViewerSource | null;
   onClose: () => void;
@@ -522,6 +553,10 @@ export function PreviewPane({
   appliedFocusRequestId?: string;
   /** 文件链接定位成功后回报请求 id，由侧边面板状态记到 tab 上。 */
   onFocusRequestApplied?: (requestId: string) => void;
+  /** 外部读取来源；缺省用当前 workspace 的服务。需保持引用稳定，变化会触发重新读取。 */
+  readSource?: PreviewPaneReadSource;
+  /** Markdown 打开时的默认视图；附件预览传 code（先看原文），工作区文件保持 preview。 */
+  defaultMarkdownViewMode?: "preview" | "code";
 }) {
   const { intl } = useZCodeIntl();
   const theme = useZCodeStore((state) => state.theme);
@@ -533,18 +568,22 @@ export function PreviewPane({
   const sourceWorkspacePath = source?.workspacePath ?? workspacePath;
   const imageFileReference = useMemo(
     () =>
-      resolvePreviewPaneImageFileReference(
-        source,
-        workspacePath,
-        markdownSelectionTarget?.workspaceKey,
-      ),
-    [source, workspacePath, markdownSelectionTarget?.workspaceKey],
+      readSource
+        ? undefined
+        : resolvePreviewPaneImageFileReference(
+            source,
+            workspacePath,
+            markdownSelectionTarget?.workspaceKey,
+          ),
+    [readSource, source, workspacePath, markdownSelectionTarget?.workspaceKey],
   );
-  const { fileService, fileWatcherService, mediaPreviewService } = useWorkspaceServices(
+  const workspaceServices = useWorkspaceServices(
     sourceWorkspacePath,
     source?.workspaceRemoteSessionId,
     source?.workspaceIdentity,
   );
+  const fileWatcherService = workspaceServices.fileWatcherService;
+  const { fileService, mediaPreviewService } = readSource ?? workspaceServices;
   const sourceFilePath = source?.path;
   const loadImageDownloadSource = useCallback(async () => {
     if (!sourceFilePath) throw new Error("Image source path is unavailable");
@@ -554,6 +593,7 @@ export function PreviewPane({
   }, [fileService, sourceFilePath]);
   const [filePreview, setFilePreview] = useState<FileTextSlice | null>(null);
   const [fileTooLarge, setFileTooLarge] = useState(false);
+  const [filePartial, setFilePartial] = useState(false);
   const [loadingInitial, setLoadingInitial] = useState(false);
   const [loadingImagePreview, setLoadingImagePreview] = useState(false);
   const [imagePreview, setImagePreview] = useState<FileMediaPreview | null>(null);
@@ -579,7 +619,9 @@ export function PreviewPane({
   const [validatedPptxReferenceNavigationRequestId, setValidatedPptxReferenceNavigationRequestId] =
     useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [markdownViewMode, setMarkdownViewMode] = useState<"preview" | "code">("preview");
+  const [markdownViewMode, setMarkdownViewMode] = useState<"preview" | "code">(
+    defaultMarkdownViewMode,
+  );
   const [svgViewMode, setSvgViewMode] = useState<"preview" | "code">("preview");
   const [wrapLongLinesOverride, setWrapLongLinesOverride] = useState<boolean | null>(null);
   const [breadcrumbMaskState, setBreadcrumbMaskState] = useState<BreadcrumbMaskState>("none");
@@ -605,10 +647,13 @@ export function PreviewPane({
   const showDocumentHeaderDivider = shouldShowPreviewPaneHeaderDivider(source);
   const pptxSourcePath = pptxSource?.path ?? null;
   const pptxReferenceNavigation = pptxSource?.referenceNavigation ?? null;
-  const { ready: pptxFileWatchReady, reloadGeneration: pptxReloadGeneration } = usePptxFileWatch({
-    filePath: pptxSourcePath,
+  const pptxFileWatch = usePptxFileWatch({
+    // 外部读取来源是只读快照，不监听 workspace 文件变化。
+    filePath: readSource ? null : pptxSourcePath,
     fileWatcherService,
   });
+  const pptxFileWatchReady = readSource ? true : pptxFileWatch.ready;
+  const pptxReloadGeneration = pptxFileWatch.reloadGeneration;
   const diffFilePreviewSource = useMemo(
     () =>
       source?.type === "patch" || source?.type === "multi-file-diff"
@@ -627,14 +672,14 @@ export function PreviewPane({
       : null;
   const codeCommentBucket = useMemo(
     () =>
-      source?.type !== "code-review" && source?.path && sourceWorkspacePath
+      !readSource && source?.type !== "code-review" && source?.path && sourceWorkspacePath
         ? {
             workspacePath: sourceWorkspacePath,
             workspaceIdentity: source.workspaceIdentity,
             sourcePath: source.path,
           }
         : null,
-    [source, sourceWorkspacePath],
+    [readSource, source, sourceWorkspacePath],
   );
   const codeComments = useCodeCommentPreviewStore((state) =>
     // code-review 不读取 Composer 评论 store，但这里每次 selector 求值都不能返回新的 []，
@@ -650,7 +695,7 @@ export function PreviewPane({
   const canOpenDiffFilePreview = Boolean(diffFilePreviewSource && onOpenCodeViewer);
   const wrapLongLines = wrapLongLinesOverride ?? codePreviewSettings.wrapLongLines;
   const canCreateCodeComment = Boolean(
-    source?.type !== "code-review" && source?.path && sourceWorkspacePath,
+    !readSource && source?.type !== "code-review" && source?.path && sourceWorkspacePath,
   );
   const displayOptions = useMemo(
     () =>
@@ -662,6 +707,23 @@ export function PreviewPane({
   );
   const { canToggleCodeWrap, canToggleMarkdownView, canToggleSvgView, hasMoreMenu } =
     displayOptions;
+  // 超过上限的 SVG 在渲染预览模式下不能用前部分：截断的 XML 拼成 data URL 后 <img> 解析失败，
+  // 只会显示破图。渲染模式沿用整页过大提示（与 512KB 改动前一致），切到代码视图才显示前部分。
+  // 判定条件与 PreviewPaneContent 中进入 SvgPreviewContent 的分支保持一致。
+  const partialSvgRenderBlocked =
+    filePartial &&
+    source?.type !== "code-review" &&
+    isSvgFilePath(source?.path) &&
+    svgViewMode === "preview";
+  const showPartialHint = filePartial && !partialSvgRenderBlocked;
+  // 顶栏「打开」主按钮的动作，由 OpenSplitButton 回报；按钮没渲染或不可用（Web、手机远控、只读外部来源）
+  // 时为 null。部分显示横条只用这一个来源决定是否显示「打开」，并直接调用它，不另写打开逻辑。
+  const [headerOpenAction, setHeaderOpenAction] = useState<(() => void) | null>(null);
+  // 函数不能直接交给 setState（会被当成 updater 调用），包一层。
+  const handleHeaderOpenActionChange = useCallback(
+    (action: (() => void) | null) => setHeaderOpenAction(() => action),
+    [],
+  );
   const codeCommentLabels = useMemo(
     () => ({
       addComment: intl.formatMessage({ id: "codeViewer.comment.add" }),
@@ -691,7 +753,7 @@ export function PreviewPane({
 
     setMarkdownViewMode(
       source.type !== "code-review" && (isMarkdownSource(source) || isMarkdownFilePath(source.path))
-        ? "preview"
+        ? defaultMarkdownViewMode
         : "code",
     );
     setSvgViewMode(
@@ -700,7 +762,7 @@ export function PreviewPane({
         : "code",
     );
     setWrapLongLinesOverride(null);
-  }, [source]);
+  }, [defaultMarkdownViewMode, source]);
 
   const handleSubmitCodeComment = useCallback(
     (params: { range: CodeCommentRange; selectedText: string; comment: string }) => {
@@ -809,6 +871,12 @@ export function PreviewPane({
     }
 
     const updateMaskState = () => {
+      // 面包屑会把父级目录滚出左侧，但至少保留末段文件名的宽度（上限为顶栏一半，保证「打开」
+      // 按钮放得下）。这样顶栏空间不够时，先收缩、省略的是部分显示提示，而不是文件名。
+      const fileLabel = content.lastElementChild;
+      if (fileLabel instanceof HTMLElement) {
+        viewport.style.minWidth = `min(${fileLabel.offsetWidth + BREADCRUMB_FILE_LABEL_PADDING_PX}px, 50%)`;
+      }
       const maxScrollLeft = viewport.scrollWidth - viewport.clientWidth;
       if (maxScrollLeft <= 1) {
         setBreadcrumbMaskState("none");
@@ -828,9 +896,23 @@ export function PreviewPane({
       );
     };
 
+    // Bugfix：面包屑变窄（面板缩窄、部分显示提示出现）时 scrollLeft 不变，末段文件名会被挤出右侧。
+    // 用户没有主动往左滚时保持贴住最右侧；用户滚开后不再强行回弹。
+    let pinnedToEnd = true;
+    const handleScroll = () => {
+      pinnedToEnd = viewport.scrollLeft >= viewport.scrollWidth - viewport.clientWidth - 1;
+      updateMaskState();
+    };
+    const handleResize = () => {
+      if (pinnedToEnd) {
+        viewport.scrollLeft = Math.max(0, viewport.scrollWidth - viewport.clientWidth);
+      }
+      updateMaskState();
+    };
+
     // RAF-based debounce to coalesce resize events
     let rafId: number | null = null;
-    let latestCallback = updateMaskState;
+    let latestCallback = handleResize;
     const debouncedUpdate = () => {
       if (rafId !== null) return;
       rafId = requestAnimationFrame(() => {
@@ -840,19 +922,19 @@ export function PreviewPane({
     };
 
     updateMaskState();
-    viewport.addEventListener("scroll", updateMaskState, { passive: true });
+    viewport.addEventListener("scroll", handleScroll, { passive: true });
 
     if (typeof ResizeObserver === "undefined") {
       window.addEventListener("resize", debouncedUpdate);
       return () => {
-        viewport.removeEventListener("scroll", updateMaskState);
+        viewport.removeEventListener("scroll", handleScroll);
         window.removeEventListener("resize", debouncedUpdate);
         if (rafId !== null) cancelAnimationFrame(rafId);
       };
     }
 
     const resizeObserver = new ResizeObserver(() => {
-      latestCallback = updateMaskState;
+      latestCallback = handleResize;
       debouncedUpdate();
     });
     resizeObserver.observe(viewport);
@@ -860,7 +942,7 @@ export function PreviewPane({
     window.addEventListener("resize", debouncedUpdate);
 
     return () => {
-      viewport.removeEventListener("scroll", updateMaskState);
+      viewport.removeEventListener("scroll", handleScroll);
       resizeObserver.disconnect();
       window.removeEventListener("resize", debouncedUpdate);
       if (rafId !== null) cancelAnimationFrame(rafId);
@@ -876,6 +958,7 @@ export function PreviewPane({
     };
     setFilePreview(null);
     setFileTooLarge(false);
+    setFilePartial(false);
     setError(null);
     setLoadingInitial(Boolean(fileSource));
     if (scrollContainerRef.current) {
@@ -889,8 +972,8 @@ export function PreviewPane({
     }
 
     // 把传输分块直接当成多个文档解码和渲染，会在 UTF-8 字符中间产生乱码，
-    // 同时让每块行号从 1 重置。文本预览现在只读取 service 允许的完整上限；
-    // 非二进制结果返回 truncated 时丢弃局部文本并提示文件过大，不再拼接分块。
+    // 同时让每块行号从 1 重置。文本预览只从 offset 0 读取 service 允许的上限这一段，不拼接分块；
+    // 超过上限时由 resolvePreviewPaneTextFileResult 截到完整行并标记为部分显示。
     void fileService
       .readTextFile({
         path: fileSource.path,
@@ -905,6 +988,7 @@ export function PreviewPane({
         const nextFileState = resolvePreviewPaneTextFileResult(result);
         setFilePreview(nextFileState.filePreview);
         setFileTooLarge(nextFileState.fileTooLarge);
+        setFilePartial(nextFileState.filePartial);
       })
       .catch((readError: unknown) => {
         if (disposed) {
@@ -1595,6 +1679,18 @@ export function PreviewPane({
         </div>
       </div>
 
+      {showPartialHint ? (
+        // 部分显示提示放在「打开」左边。面包屑最小宽度保住文件名（见 breadcrumb 宽度 effect），
+        // 右侧按钮组 shrink-0；空间不够时只剩这条提示收缩并省略。
+        <span
+          data-testid={TID_PREVIEW_PANE_PARTIAL_HINT}
+          className="min-w-0 truncate text-ui-sm text-warning"
+          title={intl.formatMessage({ id: "codeViewer.partialPreviewHint" })}
+        >
+          {intl.formatMessage({ id: "codeViewer.partialPreview" })}
+        </span>
+      ) : null}
+
       <div className="flex shrink-0 pr-1.5 items-center gap-2">
         {canOpenDiffFilePreview ? (
           <Button
@@ -1619,8 +1715,8 @@ export function PreviewPane({
             </span>
           </Button>
         ) : null}
-        {/* 无路径内容没有文件动作；保留唯一的视图入口。有路径文件统一收进 Open 下拉。 */}
-        {!source.path && viewMenuItems ? (
+        {/* 无路径内容和外部只读来源没有文件动作；保留唯一的视图入口。有路径文件统一收进 Open 下拉。 */}
+        {(!source.path || readSource) && viewMenuItems ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -1639,7 +1735,7 @@ export function PreviewPane({
             </DropdownMenuContent>
           </DropdownMenu>
         ) : null}
-        {source.path && (
+        {source.path && !readSource && (
           <OpenSplitButton
             openDefaultOnPrimary
             viewMenuItems={viewMenuItems}
@@ -1649,9 +1745,13 @@ export function PreviewPane({
               title: source.title,
               label: getPathLeaf(source.path),
               // 文件菜单沿用预览已解析的工作区，避免仅传入外层 workspacePath 时丢失来源。
-              previewSource: { ...source, workspacePath: sourceWorkspacePath },
+              previewSource:
+                source.type === "repository-review"
+                  ? source
+                  : { ...source, workspacePath: sourceWorkspacePath },
             }}
             onOpenCodeViewer={onOpenCodeViewer}
+            onPrimaryActionChange={handleHeaderOpenActionChange}
           />
         )}
       </div>
@@ -1669,7 +1769,9 @@ export function PreviewPane({
           <PreviewPaneContent
             source={pptxSource ?? imageSource ?? pdfSource ?? mediaSource ?? source}
             filePreview={filePreview}
-            fileTooLarge={fileTooLarge}
+            fileTooLarge={fileTooLarge || partialSvgRenderBlocked}
+            filePartial={showPartialHint}
+            onOpenPartialFile={headerOpenAction ?? undefined}
             loadingInitial={loadingInitial}
             loadingImagePreview={loadingImagePreview}
             imagePreview={imagePreview}

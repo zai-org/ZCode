@@ -1554,6 +1554,25 @@ Window Host 会话镜像 ──► onDidChangeInteractions ──► 插件     
   - 审计：授权行的 `grant` 仍只记一个最高档位（§17.8），同时授予会话与通知时记会话档位；通知开关的变化另记一行。
   - E2E：Main 的 `Notification.prototype.show` 换成记录，窗口焦点读数换成失焦，所以不会在测试机上弹真实通知；用记录的实例触发 `click` 验证打开视图。
 - **H10 `sendToSession` 的 `model`**（P3c-1）：`appSendToSessionInputSchema` 的端口 schema 多一个可选 `model`（与 `createSession` 的 `model` 同一个 `modelSchema`）；工具面 schema（`.tool`）不含它，模型看到的会话控制工具不变。`withSessionTarget` 因此多一个只进端口、不进工具面的字段组。app-control 只接受客户端类调用方带 `model`（会话类带了报 `invalid_input`），按 `createSession` 相同的规则解析成完整选择（`modelId` 或 `providerId/modelId` 必须唯一匹配、provider 不能隐藏、选项合法），作为 `sendText.modelSelection` 发出；不改 `mode` 与 `planEnabled`。不带 `model` 时行为不变（CLI admission 固定会话当前选择）。`model` 只作用于这一条输入，不改会话的常驻选择：时间线显示一次模型切换，之后不带 `model` 的输入回到会话原来的模型（PLM-EXT-P3C 的运行时证据）。要让之后每一轮都用所选模型，调用方每次发送都要带 `model`。
+  - **`$<level>` 选推理档位**（2026-11-24，App owner 的 `resolveModelSelection`）：`createSession` 和客户端 `sendToSession` 的 `model` 可以带档位后缀，写成 `providerId/modelId$level` 或 `modelId$level`。
+    - 两种读法：同一个字符串可以读成一个模型 id（模型 id 只校验非空，可以含 `$`），也可以读成「模型 id + `$<level>`」。切后缀的方法是从第一个 `/` 之后找第一个 `$`，把它后面的部分当作档位。`$` 在开头、紧跟 `/` 或在结尾都不算档位。模型匹配区分大小写，必须唯一，Provider 不能隐藏。
+    - 只有一种读法成立时用它。两种都成立时拒绝：例如同一 Provider 既有 `m` 又有 `m$high`，`p/m$high` 既是模型 `m$high`，又是 `m` 的 `high` 档，这时报 `invalid_input` 并说明两种读法。不替调用方选，因为选哪一种，它都会静默拿到另一个模型。
+    - 档位：必须是该模型 `reasoningLevel.values` 里的值，发出去的是目录里的拼写。先按目录原文匹配。去掉首尾空白并忽略大小写后只命中一档时才接受。命中多档时报 `invalid_input`，消息列出这几档，要求按目录原文填写。目录里列出的档位都可以选，包括 `disabled`、`none` 这类关闭思考的档位，与 `subagent_model` 同一规则。档位不在目录里时报 `invalid_input`，消息列出这个模型的全部档位。
+    - 不带档位时仍取该模型最高档，不给 `model` 时仍用偏好选择。这两个行为不变。
+    - 空白：`model` 沿用通用标识符规则，首尾不能有空白。工具面先校验并拒绝，例如 `p/m$low `。字段内部的空白不拦，例如 `p/m$ low`，解析器在比较档位时去掉。
+    - 适用范围：只在 App owner 生效。独立 CLI 位置的 `CreateSession` 不解析档位后缀，见 [后续 Issue](../issues/session-control-model-reference/01-cli-create-session-reasoning-level.md)。所以只有 App 变体的 `model` 字段说明写了 `$<level>`，两种位置共用的 `modelSchema` 说明不变。
+    - 失败边界：App 侧解析失败发生在 `command()` 之前，不产生会话、命令和回执。此前的 `prepareCreation` 对已有根目录的项目只读；对没有根目录的项目已经建好根目录，这是它原有的一次性行为。命令发出后，CLI 应用配置失败只打一条 warn（`v4 createSession config apply failed`），会话仍会创建并发出首条输入。因此 `creation: "created"` 不能证明档位已生效。
+    - 验收：断言新会话实际生效的档位（会话快照的 `modelSelection.options.reasoningLevel`），不能只看创建回执。运行时还可以看 CLI 的 model-io rollout（`~/.zcode/cli/rollout/model-io-<sessionId>.jsonl`）里该会话第一次模型请求的 `output_config.effort`。
+    - 验证（2026-11-24）：
+      - 默认路径的真实调用（2026-11-25，已安装版本）：`model` 不带档位后缀，回执是 `created` 和 `accepted`，新会话第一次模型请求带 `effort: "max"`，即该模型的最高档。这一轮随后因为该 Provider 的套餐过期而失败，与 `CreateSession` 和档位无关。修复没有改这条路径的逻辑。
+      - 修复前的真实调用：在已安装版本上调用 `CreateSession`，`model` 带 `$low`，返回 `Model selection is missing or ambiguous`。app 日志同一时刻有 `App control response failed`，没有建出任务。
+      - App 侧：临时脚本执行真实的 `createAppExecutionPorts`，只替换模型视图和发往 CLI 的通道。12 个场景通过：指定档位、大小写回填、不带后缀取最高档、模型 id 含 `$`、不给 `model`、未知档位、模型没有档位、`$` 在末尾、裸 `modelId` 有歧义、模型不存在、Provider 隐藏、客户端 `sendToSession`。失败场景都没有发出命令。同一脚本执行改动前的代码，第一个指定档位的场景就失败。
+      - CLI 侧：把 App 发出的 `createSession.config` 交给真实的 `applyRequestedSessionConfig`。它调用 `setThoughtLevel("low")` 并发布 `reasoningLevel: "low"`。新模型指定 `high` 时，`setModel` 之后仍设为 `high`。
+      - 工具面说明：App 的 `createSession` 和客户端 `sendToSession` 端口写明 `$<level>`，CLI 的 `createSession` 不变。
+      - 静态检查：`pnpm typecheck`、`pnpm lint`（0 错误）、`pnpm fmt:check`、`pnpm architecture:check --changed`、`pnpm docs:stale-phrases:check` 通过。`@zcode/session-control` 的 103 条测试和 CLI core 的 `session-control/tools.test.ts` 17 条通过。
+      - 桌面 E2E（2026-11-26，macOS 回放，隔离 HOME，受控模型）：新增 pending 用例 `app-control-create-session-reasoning-level.test.ts`（SCT09，见[会话用例目录](../conversation-session-case-catalog.md)）。Agent 先调 `ListModels`，再调 `CreateSession`。`$low` 创建的目标会话，第一次上游请求是 `effort: "low"`。不带后缀的目标是 `xhigh`，即该模型最高档。`$ultra` 返回 `is_error` 并列出四个档位，任务数不变。两个产品文件换回 `c0b1570a4a` 后，同一用例在 `$low` 创建处失败，真实回执是 `Model selection is missing or ambiguous`。
+      - 评审后的收口（2026-11-26）：临时探针复现了三处输入边界。其一，档位大小写冲突：模型同时声明 `low` 和 `LOW` 时，`p/m$LOW` 曾按目录顺序取第一个忽略大小写相等的档位，现在原文优先，模糊匹配必须唯一。其二，字面模型 id 与档位后缀都成立时，例如同一 Provider 既有 `m` 又有 `m$high`，`p/m$high` 曾选中字面模型，现在报 `invalid_input` 并说明两种读法。其三，`model` 首尾带空白时工具面本来就拒绝，规格原先写成了比较时去掉，现已改正。SCT09 扩展和 PLM-EXT-H10L 两条 macOS 回放通过，记录见[会话覆盖矩阵](../testing/conversation-session-e2e-coverage-matrix.md)与[插件覆盖矩阵](../testing/plugin-management-lifecycle-e2e-coverage-matrix.md)。已有创建回执时重试会重新解析，目录变化后会失败，原因与处理方向记在[后续 Issue](../issues/session-control-model-reference/01-cli-create-session-reasoning-level.md)。
+      - 临时脚本和临时用例不入库。未验证：真实远端模型上的带档位调用；E2E 的 Windows/Linux、容器准入和 live 模式；独立 CLI 位置。
 
 ### 18.2 GitLab
 

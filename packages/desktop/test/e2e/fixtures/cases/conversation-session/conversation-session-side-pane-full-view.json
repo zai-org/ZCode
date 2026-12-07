@@ -13,6 +13,13 @@
       "kind": "main",
       "source": "synthetic",
       "timingPolicy": "fast-text",
+      "syntheticReason": "真实 TodoWrite 创建已完成计划，验证浮窗隐藏与对话恢复不会清空状态。"
+    },
+    {
+      "id": "upstream-conversation-side-pane-full-view-first-final",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
       "syntheticReason": "只需要一个已完成的会话作为完整视图 owner，回复内容不参与断言。"
     },
     {

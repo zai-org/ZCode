@@ -11,6 +11,7 @@ it("保留注入命名空间，Host fallback 不混入磁盘配置", () => {
   expect(subagentProfilesFromSnapshot({ kind: "built-in-fallback" })).toEqual({
     profiles: [],
     builtInModelSelectionOverrides: {},
+    builtInModelInheritParent: [],
     pluginAgentModelSelectionOverrides: {},
   });
 });

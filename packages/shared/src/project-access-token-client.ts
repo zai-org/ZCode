@@ -293,7 +293,7 @@ export class ProjectAccessTokenClient {
               ? error.message
               : "project_token_request_failed";
       this.options.observe?.({ family: input.family, stage: "resolve", code });
-      throw new Error(code);
+      throw Object.assign(new Error(code), { code });
     }
   }
 

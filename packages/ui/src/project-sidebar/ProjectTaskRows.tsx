@@ -1,4 +1,5 @@
-import { Fragment, memo, useCallback, useContext, useMemo, useState } from "react";
+import { Fragment, memo, useCallback, useContext, useLayoutEffect, useMemo, useState } from "react";
+import { matchesRevealTask } from "@/project-sidebar/task-reveal.js";
 import type { ProjectTask, ProjectSidebarProps } from "@/project-sidebar/contract.js";
 import { TaskGroupTaskMenu } from "@/project-sidebar/TaskGroupTaskMenu.js";
 import { TaskList } from "@/TaskList.js";
@@ -108,6 +109,16 @@ export function ProjectTaskRows({
     () => [...tasks].sort((a, b) => compareProjectTaskRows(a, b, kind)),
     [tasks, kind],
   );
+  const reveal = useContext(ProjectTaskListContext).revealTask;
+  const revealIndex = reveal ? ordered.findIndex((task) => matchesRevealTask(task, reveal)) : -1;
+  useLayoutEffect(() => {
+    if (revealIndex < 0) return;
+    if (kind === "pinned") {
+      if (revealIndex >= 20) setShowAll(true);
+    } else if (revealIndex >= limit) {
+      setLimit(Math.ceil((revealIndex + 1) / pageSize) * pageSize);
+    }
+  }, [revealIndex, kind, limit, pageSize]);
   const visible =
     kind === "pinned" ? (showAll ? ordered : ordered.slice(0, 20)) : ordered.slice(0, limit);
   const hasMore = kind === "pinned" ? ordered.length > 20 : ordered.length > limit;

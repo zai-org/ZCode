@@ -232,7 +232,9 @@ export class WebAuthService {
     // 的位置都是 provider 特定的，token 请求也要用授权时的完整回调地址。
     const pendingLogin = this.repo.takePendingLogin(statePayload.nonce);
     if (!pendingLogin) {
-      throw new Error("OAuth CSRF 检测失败");
+      // 回调页的标题和说明已按语言显示，这里的 message 只作为页面上的技术细节，和同文件其它
+      // 报错一样用英文；原来是中文「OAuth CSRF 检测失败」，英文界面也会露出中文。
+      throw new Error("OAuth CSRF check failed: no pending login for this state");
     }
     const { provider, redirectUri, expectedSession } = pendingLogin;
     // 起点快照来自发起时；迟到callback不能重新领取当前会话的写入资格。

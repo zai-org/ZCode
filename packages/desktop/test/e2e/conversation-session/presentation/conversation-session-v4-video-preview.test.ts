@@ -1,13 +1,17 @@
-// VI06 + VI07 门禁：媒体卡片、共享 gallery、本地路径/分片预览、失败重开与 edit 原始索引。
+// VI06 + VI07 门禁：媒体卡片、视频右侧面板预览、本地路径/分片预览、失败重开与 edit 原始索引。
 // 证据层 L3：
 // 1) Composer 与 sent 消息都按原顺序渲染 image/video grid card，video 共享播放角标；
-// 2) 图片与视频进入同一个 gallery，并通过按钮/方向键首尾循环，图片工具与视频 controls 隔离；
+// 2) 桌面有右侧面板：视频在「附件预览」tab 打开，图片 gallery 只含图片（docs/ui/chat-file-attachments.md「附件预览落点」）；
 // 3) Desktop sent video 优先播放 artifact/local_ref 路径，非 fast-start MP4 也支持 seek，无可用路径时走 artifact 分片；
-// 4) 不可解码视频保留 gallery 导航/重开，edit 与完整进程重启后仍按持久化原始序号预览。
+// 4) 不可解码视频在 tab 内提示且可重开，edit 与完整进程重启后仍按持久化原始序号预览。
 import { mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { TID_V4_ATTACHMENT, TID_V4_ROW_ATTACHMENTS } from "@zcode/shared/test-ids";
+import {
+  TID_ATTACHMENT_PREVIEW_PANE,
+  TID_V4_ATTACHMENT,
+  TID_V4_ROW_ATTACHMENTS,
+} from "@zcode/shared/test-ids";
 import { PROTOCOL_V4_LIMITS } from "@zcode/shared/zcode-protocol-v4";
 import { DEFAULT_WORKSPACE, clearAppData } from "#e2e/helpers/desktop-app";
 import { restartIntoWorkspacePreservingProfile } from "#e2e/helpers/model-provider-restart";
@@ -44,6 +48,18 @@ type MediaCardState = {
   src: string;
   uploadStatus: string | null;
   width: number;
+};
+
+type PanePreviewState = {
+  alertText: string;
+  autoplay: boolean;
+  controls: boolean;
+  error: boolean;
+  filename: string;
+  kind: string | null;
+  playsInline: boolean;
+  readyState: number;
+  src: string;
 };
 
 type GalleryState = {
@@ -137,32 +153,28 @@ describe("v4 VI06/VI07：image/video 媒体 gallery 与 edit", () => {
     const composerCards = await waitForComposerMediaCards(MEDIA_KINDS);
     expect(composerCards.map(({ width }) => width)).toEqual([48, 48, 48, 48, 48]);
     expect(composerCards.map(({ height }) => height)).toEqual([48, 48, 48, 48, 48]);
+    // 文件选择器加入的视频只有本机路径；右侧附件预览按本机路径读取，所以也可点击（ASP01）。
     expect(composerCards.map(({ role }) => role)).toEqual([
       "button",
       "button",
       "button",
       "button",
-      null,
+      "button",
     ]);
     expect(composerCards.slice(0, 4).every(({ src }) => src.startsWith("blob:"))).toBe(true);
     // Bug 根因：视频 input File 仍采用本机路径预览；本用例不把路径视频改成 Blob 卡片。
     expect(composerCards[4]?.src.startsWith("blob:")).toBe(false);
 
+    // 视频在右侧面板 tab 打开；图片 gallery 不再包含视频，单张图片没有左右切换。
     await openComposerMedia(0);
     await waitForPlayableVideo(PLAYABLE_VIDEO_FILENAME);
-    await browser.keys(["ArrowRight"]);
-    await waitForGalleryImage(GALLERY_IMAGE_FILENAME);
-    await clickGalleryNavigation("next");
+    await openComposerMedia(2);
     await waitForUnsupportedVideo(UNSUPPORTED_VIDEO_FILENAME);
-    await clickGalleryNavigation("previous");
-    await waitForGalleryImage(GALLERY_IMAGE_FILENAME);
-    await browser.keys(["ArrowLeft"]);
-    await waitForPlayableVideo(PLAYABLE_VIDEO_FILENAME);
-    await browser.keys(["ArrowLeft"]);
+    await openComposerMedia(3);
     await waitForUnsupportedVideo(CHUNK_FALLBACK_VIDEO_FILENAME);
-    await closeMediaPreview();
+    await openComposerMedia(0);
+    await waitForPlayableVideo(PLAYABLE_VIDEO_FILENAME);
 
-    // 点击中间图片必须从其原始 gallery 位置打开，而不是每次都回到第一项。
     await openComposerMedia(1);
     await waitForGalleryImage(GALLERY_IMAGE_FILENAME);
     await closeMediaPreview();
@@ -212,20 +224,19 @@ describe("v4 VI06/VI07：image/video 媒体 gallery 与 edit", () => {
     await openSentMedia(4);
     await waitForPlayableVideo(LARGE_VIDEO_FILENAME, largeVideoThumbnailSrc);
     await seekPreviewVideo(LARGE_VIDEO_FILENAME);
-    await browser.keys(["ArrowRight"]);
+    await openSentMedia(0);
     await waitForPlayableVideo(PLAYABLE_VIDEO_FILENAME, sentCards[0]?.src);
-    await browser.keys(["ArrowRight"]);
+    await openSentMedia(1);
     await waitForGalleryImage(GALLERY_IMAGE_FILENAME);
-    await clickGalleryNavigation("next");
-    await waitForUnsupportedVideo(UNSUPPORTED_VIDEO_FILENAME);
     await closeMediaPreview();
+    await openSentMedia(2);
+    await waitForUnsupportedVideo(UNSUPPORTED_VIDEO_FILENAME);
 
-    // 分片 fallback 项关闭后仍能从原位置重开，并能继续导航到本地路径项。
+    // 分片 fallback 项与本地路径项都能再次切回。
     await openSentMedia(3);
     await waitForUnsupportedVideo(CHUNK_FALLBACK_VIDEO_FILENAME);
-    await clickGalleryNavigation("next");
+    await openSentMedia(4);
     await waitForPlayableVideo(LARGE_VIDEO_FILENAME, largeVideoThumbnailSrc);
-    await closeMediaPreview();
 
     // composer 编辑态载入原有序 refs，复用 composer 48px 媒体卡（AL13）。
     await beginFirstV4UserQueryEdit("");
@@ -236,7 +247,7 @@ describe("v4 VI06/VI07：image/video 媒体 gallery 与 edit", () => {
     // 删除原索引 0 后，大视频展示索引前移，但 preview query 仍必须携带持久化原索引 4。
     await openComposerMedia(3);
     await waitForPlayableVideo(LARGE_VIDEO_FILENAME, largeVideoThumbnailSrc);
-    await browser.keys(["ArrowRight"]);
+    await openComposerMedia(0);
     await waitForGalleryImage(GALLERY_IMAGE_FILENAME);
     await closeMediaPreview();
 
@@ -246,7 +257,6 @@ describe("v4 VI06/VI07：image/video 媒体 gallery 与 edit", () => {
     expect(editedSentCards[3]?.src.startsWith("zcode-media:")).toBe(true);
     await openSentMedia(3);
     await waitForPlayableVideo(LARGE_VIDEO_FILENAME, editedSentCards[3]?.src);
-    await closeMediaPreview();
 
     await restartIntoWorkspacePreservingProfile();
     await selectV4TaskById(sessionId, 60_000);
@@ -266,10 +276,8 @@ describe("v4 VI06/VI07：image/video 媒体 gallery 与 edit", () => {
     await openSentMedia(3);
     await waitForPlayableVideo(LARGE_VIDEO_FILENAME, coldCards[3]?.src);
     await seekPreviewVideo(LARGE_VIDEO_FILENAME);
-    await closeMediaPreview();
     await openSentMedia(2);
     await waitForUnsupportedVideo(CHUNK_FALLBACK_VIDEO_FILENAME);
-    await closeMediaPreview();
   }).timeout(360_000);
 });
 
@@ -442,27 +450,37 @@ async function openSentMedia(index: number) {
   await target.click();
 }
 
+/** 视频在右侧面板「附件预览」tab 里播放；只读当前可见的 tab（未激活的仍挂载但隐藏）。 */
 async function waitForPlayableVideo(filename: string, expectedSrc?: string) {
-  await browser.waitUntil(
-    async () => {
-      const state = await browser.execute(readGalleryStateFromDom);
-      return (
-        state.title === filename &&
-        state.kind === "video" &&
-        (expectedSrc ? state.src === expectedSrc : state.src.startsWith("blob:")) &&
-        state.readyState >= 1 &&
-        !state.error &&
-        state.controls &&
-        state.playsInline &&
-        !state.autoplay &&
-        state.hasNavigation &&
-        !state.hasImageTools
-      );
-    },
-    { timeout: 30_000, timeoutMsg: `${filename} 没有进入共享 gallery 的可播放 video` },
-  );
+  let last: PanePreviewState | null = null;
+  await browser
+    .waitUntil(
+      async () => {
+        last = await browser.execute(readPanePreviewStateFromDom, TID_ATTACHMENT_PREVIEW_PANE);
+        return Boolean(
+          last &&
+          last.filename === filename &&
+          last.kind === "video" &&
+          // 输入框视频：有本机路径（拖入、文件选择器）时 tab 按路径播放授权的 zcode-media URL，
+          // 没有路径（粘贴）时播放 tab 自己创建的 blob URL（ASP01）。
+          (expectedSrc
+            ? last.src === expectedSrc
+            : last.src.startsWith("blob:") || last.src.startsWith("zcode-media:")) &&
+          last.readyState >= 1 &&
+          !last.error &&
+          last.controls &&
+          last.playsInline &&
+          !last.autoplay,
+        );
+      },
+      { timeout: 30_000, timeoutMsg: `${filename} 没有在右侧面板 tab 里进入可播放 video` },
+    )
+    .catch((error) => {
+      throw new Error(`${filename} 视频 tab 状态异常: ${JSON.stringify(last)}`, { cause: error });
+    });
 }
 
+/** 图片 gallery 只含图片：单张图片没有左右切换，也不出现 video。 */
 async function waitForGalleryImage(filename: string) {
   await browser.waitUntil(
     async () => {
@@ -472,27 +490,30 @@ async function waitForGalleryImage(filename: string) {
         state.kind === "image" &&
         state.alt === filename &&
         state.src.startsWith("blob:") &&
-        state.hasNavigation &&
+        !state.hasNavigation &&
         state.hasImageTools
       );
     },
-    { timeout: 15_000, timeoutMsg: `${filename} 没有进入共享 gallery 的图片项` },
+    { timeout: 15_000, timeoutMsg: `${filename} 没有在图片预览里单独打开` },
   );
 }
 
 async function waitForUnsupportedVideo(filename: string) {
   await browser.waitUntil(
     async () => {
-      const state = await browser.execute(readGalleryStateFromDom);
+      const state = await browser.execute(readPanePreviewStateFromDom, TID_ATTACHMENT_PREVIEW_PANE);
+      // 附件 tab 复用文件预览 PreviewPane 的媒体显示，解不了时显示它的媒体错误文案。
       return (
-        state.title === filename &&
-        (state.alertText.includes("can still be sent") ||
-          state.alertText.includes("可以正常发送")) &&
-        state.hasNavigation &&
-        !state.hasImageTools
+        state?.filename === filename &&
+        [
+          "This environment cannot play this media format.",
+          "Media failed to load.",
+          "当前环境不支持播放这种媒体格式。",
+          "媒体加载失败",
+        ].some((text) => state.alertText.includes(text))
       );
     },
-    { timeout: 15_000, timeoutMsg: `${filename} 没有展示可导航的非阻断预览错误` },
+    { timeout: 15_000, timeoutMsg: `${filename} 没有在右侧面板 tab 里展示非阻断预览错误` },
   );
 }
 
@@ -551,22 +572,6 @@ async function restoreVideoBlobProbe() {
   });
 }
 
-async function clickGalleryNavigation(direction: "next" | "previous") {
-  const labels =
-    direction === "next" ? ["Next image", "下一张图片"] : ["Previous image", "上一张图片"];
-  for (const label of labels) {
-    const button = await $(`[role="dialog"] button[aria-label="${label}"]`);
-    if (!(await button.isExisting())) continue;
-    await button.waitForClickable({
-      timeout: 15_000,
-      timeoutMsg: `media gallery ${direction} 按钮不可点击`,
-    });
-    await button.click();
-    return;
-  }
-  throw new Error(`media gallery ${direction} 按钮不存在`);
-}
-
 async function closeMediaPreview() {
   await browser.keys(["Escape"]);
   await browser.waitUntil(() => browser.execute(() => !document.querySelector('[role="dialog"]')), {
@@ -615,32 +620,40 @@ async function expectUnauthorizedLocalMediaPathRejected(path: string) {
 }
 
 async function seekPreviewVideo(filename: string) {
-  const targetTime = await browser.execute((expectedTitle) => {
-    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
-    const title = dialog?.querySelector("h2")?.textContent?.trim();
-    const video = dialog?.querySelector<HTMLVideoElement>("video");
-    if (
-      title !== expectedTitle ||
-      !video ||
-      !Number.isFinite(video.duration) ||
-      video.duration <= 0
-    ) {
-      return null;
-    }
-    const target = Math.min(Math.max(video.duration / 2, 0.1), video.duration - 0.05);
-    video.currentTime = target;
-    return target;
-  }, filename);
+  const targetTime = await browser.execute(
+    (expectedTitle, paneTestId) => {
+      const pane = Array.from(
+        document.querySelectorAll<HTMLElement>(`[data-testid="${paneTestId}"]`),
+      ).find((element) => element.getClientRects().length > 0);
+      const title = pane?.getAttribute("data-attachment-preview-filename");
+      const video = pane?.querySelector<HTMLVideoElement>("video");
+      if (
+        title !== expectedTitle ||
+        !video ||
+        !Number.isFinite(video.duration) ||
+        video.duration <= 0
+      ) {
+        return null;
+      }
+      const target = Math.min(Math.max(video.duration / 2, 0.1), video.duration - 0.05);
+      video.currentTime = target;
+      return target;
+    },
+    filename,
+    TID_ATTACHMENT_PREVIEW_PANE as string,
+  );
   if (targetTime === null) throw new Error(`${filename} 不具备可 seek 的媒体元数据`);
   let lastState: Record<string, unknown> | null = null;
   await browser
     .waitUntil(
       async () => {
         const state = await browser.execute(
-          (expectedTitle, expectedTime) => {
-            const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
-            const title = dialog?.querySelector("h2")?.textContent?.trim();
-            const video = dialog?.querySelector<HTMLVideoElement>("video");
+          (expectedTitle, expectedTime, paneTestId) => {
+            const pane = Array.from(
+              document.querySelectorAll<HTMLElement>(`[data-testid="${paneTestId}"]`),
+            ).find((element) => element.getClientRects().length > 0);
+            const title = pane?.getAttribute("data-attachment-preview-filename");
+            const video = pane?.querySelector<HTMLVideoElement>("video");
             return {
               currentTime: video?.currentTime ?? null,
               duration: video?.duration ?? null,
@@ -664,6 +677,7 @@ async function seekPreviewVideo(filename: string) {
           },
           filename,
           targetTime,
+          TID_ATTACHMENT_PREVIEW_PANE as string,
         );
         lastState = state;
         return state.success;
@@ -746,5 +760,24 @@ function readGalleryStateFromDom(): GalleryState {
     readyState: video?.readyState ?? 0,
     src: video?.src ?? image?.src ?? "",
     title: dialog?.querySelector("h2")?.textContent?.trim() ?? "",
+  };
+}
+
+function readPanePreviewStateFromDom(paneTestId: string): PanePreviewState | null {
+  const pane = Array.from(
+    document.querySelectorAll<HTMLElement>(`[data-testid="${paneTestId}"]`),
+  ).find((element) => element.getClientRects().length > 0);
+  if (!pane) return null;
+  const video = pane.querySelector<HTMLVideoElement>("video");
+  return {
+    alertText: pane.querySelector<HTMLElement>('[role="alert"]')?.innerText ?? "",
+    autoplay: video?.autoplay ?? false,
+    controls: video?.controls ?? false,
+    error: Boolean(video?.error),
+    filename: pane.getAttribute("data-attachment-preview-filename") ?? "",
+    kind: pane.getAttribute("data-attachment-preview-kind"),
+    playsInline: video?.playsInline ?? false,
+    readyState: video?.readyState ?? 0,
+    src: video?.src ?? "",
   };
 }

@@ -405,3 +405,23 @@ Review carefully.`,
     expect(prompt).not.toContain("Grep");
   });
 });
+
+describe("内置 profile 的「跟随主模型」标记", () => {
+  it("builtInModelInheritParent 只给列出的内置 profile 打 inheritParentModel", () => {
+    const profiles = normalizeAgentProfiles([], { builtInModelInheritParent: ["Explore"] });
+    expect(profiles.find((profile) => profile.name === "Explore")?.inheritParentModel).toBe(true);
+    expect(
+      profiles.find((profile) => profile.name === "general-purpose")?.inheritParentModel,
+    ).toBeUndefined();
+  });
+
+  it("没有列表时内置 profile 不带标记；用户同名 profile 覆盖内置后以用户 profile 为准", () => {
+    expect(
+      normalizeAgentProfiles([]).every((profile) => profile.inheritParentModel === undefined),
+    ).toBe(true);
+    const custom = { ...createBuiltInExploreAgentProfile(), source: "user" as const };
+    const profiles = normalizeAgentProfiles([custom], { builtInModelInheritParent: ["Explore"] });
+    expect(profiles.find((profile) => profile.name === "Explore")).toBe(custom);
+    expect(custom).not.toHaveProperty("inheritParentModel");
+  });
+});

@@ -310,6 +310,8 @@ export function formatUnavailableRewindResponse(
       return `Message${messageTarget} is not a rewindable user prompt.`;
     case "conversation_rewind_requires_session_store":
       return "Conversation rewind is unavailable because session storage is not configured.";
+    case "goal_rewind_requires_atomic_target_restore":
+      return "Conversation rewind is unavailable because storage cannot restore the previous goal atomically.";
     case "artifact_store_not_configured":
       return "Workspace rewind is unavailable because artifact storage is not configured.";
     case "file_system_port_not_configured":

@@ -3,9 +3,9 @@
 // ============================================================
 
 import {
+  ModelErrorCode,
   ModelFailureReason,
   type ErrorAttribution,
-  type ModelErrorCode,
   type ModelId,
   type ModelUsage,
 } from "@zcode/contracts";
@@ -65,4 +65,29 @@ export class AiSdkModelAdapterError extends Error {
     Object.assign(this, { context });
     return this;
   }
+}
+
+/**
+ * 是否为请求发出前的本地 provider 配置错误（码为 provider_not_configured、runtime 归因）。
+ * 这类错误可能经 AI SDK 的 stream error chunk 回到 runner，不能被当成供应商业务码重建。
+ */
+export function isLocalProviderConfigurationError(error: unknown): error is AiSdkModelAdapterError {
+  return (
+    error instanceof AiSdkModelAdapterError &&
+    error.code === ModelErrorCode.ProviderNotConfigured &&
+    error.context?.reason === ModelFailureReason.ProviderNotConfigured &&
+    error.context.source === ModelErrorSource.Runtime
+  );
+}
+
+/** 沿 cause 链找第一个本地 provider 配置错误；判定与 isLocalProviderConfigurationError 相同。 */
+export function findLocalProviderConfigurationError(
+  error: unknown,
+  seen = new WeakSet<object>(),
+): AiSdkModelAdapterError | undefined {
+  if (isLocalProviderConfigurationError(error)) return error;
+  if (error === null || typeof error !== "object" || seen.has(error)) return undefined;
+  seen.add(error);
+  const cause = (error as { cause?: unknown }).cause;
+  return cause && cause !== error ? findLocalProviderConfigurationError(cause, seen) : undefined;
 }

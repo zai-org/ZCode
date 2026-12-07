@@ -148,9 +148,14 @@ terminal 但仍在收尾的 run。旧脚本 Workflow 统一管理工具入口及
 
 - Runtime 统一发布 shutdown signal，标题（含 goal 标题）、MCP 等辅助工作响应取消；已开始的写入须收尾。
   residency ledger 仍是唯一在途工作事实；取消由工作所属 owner 负责，不把 abort guard 的提前返回当作 drain。
-- child 创建后立即登记，恢复/持久化失败也进入收尾。正常执行的结果不被清理异常覆盖；正常结束后允许
-  已有后台工作自然结束，随后释放 runtime 并从 owner 移除。主动关闭则立即停止这些后台工作。
+- child 创建后立即登记，恢复/持久化失败也进入收尾。正常执行的结果不被清理异常覆盖；运行结束时关闭 child
+  runtime，停止它仍在运行的后台工作，随后从 owner 移除。前台启动的子代理在最终回复时结束；后台启动的子代理
+  还有后台工作时不结束，进入 parked，等后台工作结束后才结束（[07-subagent.md](tool/07-subagent.md)「子代理
+  自己的后台工作」）。主动关闭则立即停止这些后台工作。
   资源释放失败保留 child 句柄，owner 最终关闭时重试幂等释放；不保存不可消除的历史清理错误数组。
+- `onResidencyWorkChanged` 的回调在 registry 变化、写入事件、在途工作结束时调用，命令队列清空时（一轮跑完，
+  没有在跑或排队的一轮）也调用。回调方每次都自己重新读状态，多调用一次不改变结果。后台启动的子代理靠
+  命令队列清空时这一次调用判断一轮结束后是否还有后台工作。
 - MCP pool entry 拥有物理连接的信号；session lease 仅拥有自己的等待与调用。取消一个 waiter 不取消其他
   session 的共享连接；lease close 禁止新准入并结束其等待，迟到结果不能复活 lease。最后的 session 隔离
   lease 关闭等待实际资源关闭；workspace 共享连接仍由连接池管理。

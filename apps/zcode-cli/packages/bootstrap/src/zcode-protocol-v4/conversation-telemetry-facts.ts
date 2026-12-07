@@ -33,12 +33,19 @@ import {
   conversationTelemetryFactSchema,
   modelRequestMetricsFactSchema,
   turnAdmissionTelemetrySchema,
+  turnFailureTelemetrySchema,
   type TurnAdmissionTelemetry,
+  type TurnFailureTelemetry,
   type ConversationTelemetryFact,
   type ModelRequestMetricsFact,
 } from "@zcode/shared/zcode-protocol-v4";
 
 const MAX_TRACKED_LIFECYCLE_KEYS = 2_000;
+// 失败归因只放行低基数的结构化值；不合规的值直接不带，避免 strict schema 失败或原文出网。
+const FAILURE_REASON_PATTERN = /^[a-z][a-z0-9_]{0,63}$/u;
+const PROVIDER_ERROR_CODE_PATTERN = /^[A-Za-z0-9_.:-]{1,64}$/u;
+const MIN_HTTP_STATUS = 100;
+const MAX_HTTP_STATUS = 599;
 
 class BoundedKeySet {
   private readonly keys = new Set<string>();
@@ -398,6 +405,47 @@ export class ConversationTelemetryFactNormalizer {
       ...(sourceCommandId ? { sourceCommandId } : {}),
       ...(payload.isFirstMessage === undefined ? {} : { isFirstMessage: payload.isFirstMessage }),
       ...(sendMode ? { sendMode } : {}),
+    });
+  }
+
+  /**
+   * 失败轮的归因（reason / HTTP 状态码 / 供应商错误码）。必须在 normalize 之前调用：
+   * normalize 处理 TurnError 时会清掉轮次映射；发送顺序也必须早于同源 turn.terminal。
+   * 没有任何可上报的归因时返回 null。
+   */
+  normalizeTurnFailure(sessionId: string, event: SessionEvent): TurnFailureTelemetry | null {
+    if (event.type !== SessionEventType.TurnError) return null;
+    const payload = event.payload as TurnErrorPayload;
+    const attribution = payload.error.attribution;
+    const errorReason =
+      attribution?.reason && FAILURE_REASON_PATTERN.test(attribution.reason)
+        ? attribution.reason
+        : undefined;
+    const statusCode = attribution?.statusCode;
+    const errorStatusCode =
+      statusCode !== undefined &&
+      Number.isInteger(statusCode) &&
+      statusCode >= MIN_HTTP_STATUS &&
+      statusCode <= MAX_HTTP_STATUS
+        ? statusCode
+        : undefined;
+    const providerErrorCode =
+      attribution?.providerErrorCode &&
+      PROVIDER_ERROR_CODE_PATTERN.test(attribution.providerErrorCode)
+        ? attribution.providerErrorCode
+        : undefined;
+    if (!errorReason && errorStatusCode === undefined && !providerErrorCode) return null;
+    const { base, turnKey } = factBase(sessionId, event, undefined);
+    const sourceCommandId =
+      optionalString(payload.inputId) ??
+      (turnKey ? this.sourceCommandByTurn.get(turnKey) : undefined);
+    return turnFailureTelemetrySchema.parse({
+      ...base,
+      kind: "turn.failure",
+      ...(sourceCommandId ? { sourceCommandId } : {}),
+      ...(errorReason ? { errorReason } : {}),
+      ...(errorStatusCode !== undefined ? { errorStatusCode } : {}),
+      ...(providerErrorCode ? { providerErrorCode } : {}),
     });
   }
 

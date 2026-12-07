@@ -90,13 +90,28 @@ Memory Agent 能执行什么、前缀授权哪些段可以省略，所以每个�
   写入检查对 git 只看子命令之前的全局参数区：子命令之后的 `-c`/`-C`（`git grep -c` 计数、
   `git diff -C` 找复制）由子命令参数表判定。`git -C`、`cd && git` 仍拒绝。
 
-通配符：策略只看得到 shell 展开前的 argv。`tar`、`unzip`（含 `unzip -Z`）、`zipinfo`、`iconv`、`xxd`
+通配符：策略只看得到 shell 展开前的 argv。`tar`、`unzip`（含 `unzip -Z`）、`zipinfo`、`iconv`、`xxd`、`uniq`
 的只读结论依赖参数的形态和个数，任何一个词带未引用的通配符（`*`、`?`、`[...]`）就不算只读。
 原因是展开后的文件名可能变成选项（`--checkpoint-action=exec=...` 让 tar 执行程序，`-o` 让 iconv 写文件），
-也可能多出一个位置参数，被 xxd 当成输出文件。引号里的模式（如 `tar -tf a.tar '*.md'`）不受影响；
+也可能多出一个位置参数，被 xxd 或 uniq 当成输出文件。引号里的模式（如 `tar -tf a.tar '*.md'`、`uniq 'a*.txt'`）不受影响；
 brace 展开在解析层已按动态词拒绝。2026-11-14 用 GNU tar 1.35 复现过 `tar -tf - *` 执行程序、
 `xxd *.bin` 覆盖第二个文件。`findstr`、`where`、`dir`、`whereis`、`command -v` 没有写入或执行类参数，
 不受此限制。
+
+### `uniq` 输出参数收口（2026-11-27）
+
+`uniq` 接受 `[INPUT [OUTPUT]]` 两个位置参数，第二个位置参数会直接创建或覆盖输出文件；原先在只读名单中配置为
+`allowAnyArgs: true`，导致 `uniq src dst` 在 Build 下免审批执行并在 Plan 下放行。现改为 `safeFlags` 加位置参数回调：
+
+- 选项白名单：无值选项 `-c`/`--count`、`-d`/`--repeated`、`-D`、`-i`/`--ignore-case`、`-u`/`--unique`、
+  `-z`/`--zero-terminated`、`--help`、`--version`；非负整数参数选项 `-f`/`--skip-fields`、`-s`/`--skip-chars`、
+  `-w`/`--check-chars`（支持 `-f1`、`-f 1`、`--skip-fields=1`、`--skip-fields 1`）；可选值长选项 `--all-repeated`、
+  `--group`（只接受本身或 `=METHOD`，绝不把下一个独立词当作选项值跳过）。不放行历史 `-N`/`+N` 选项写法及未知选项。
+- 位置参数限制：最多允许 1 个位置参数（含 `-` 表示标准输入），且出现首个位置参数后不再允许任何后续参数
+  （BSD/POSIX 在首个位置参数后停止解析选项，`uniq a.txt -c` 会创建名为 `-c` 的输出文件；GNU 会重排后置选项，
+  `uniq a.txt -c b.txt` 会写入 `b.txt`）。`--` 之后最多允许 1 个参数。
+- 通配符与展示语义：`uniq` 加入未引用通配符敏感集合，并同步接入 `hasKnownBashWriteOption`，避免带输出参数的
+  `uniq` 仍被展示层归类为纯读命令。管道与常见只读形态（如 `uniq`、`uniq -c a.txt`、`sort a.txt | uniq -c`）继续自动放行。
 
 `tar` 和 `command` 的参数语法无法用 safe flag 表表达，与 `find`、`printf` 一样放在 direct argv 分支，
 不改通用参数解析器。运行时选择 `cmd`/`legacy-shell` 时不使用本名单，改由 CMD 只读策略按 CMD 语法判定（见 04-bash.md）；

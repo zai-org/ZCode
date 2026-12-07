@@ -1,7 +1,7 @@
 // Composer 编辑态状态条（docs/ui/composer-edit-mode.md）：渲染在输入框卡片内顶部，
-// 说明正在编辑哪条消息，并提供「对话 + 文件重置」（仅编辑最后一条消息）与「取消」。
+// 说明正在编辑哪条消息，并提供「同时重置文件」（仅编辑最后一条消息）与「取消」。
 // 发送按钮、Enter 与工具栏都保持原样，不在这里重复。
-import { FileClockIcon, PencilIcon } from "lucide-react";
+import { PencilIcon } from "lucide-react";
 import {
   TID_V4_COMPOSER_EDIT_BAR,
   TID_V4_COMPOSER_EDIT_CANCEL,
@@ -9,6 +9,7 @@ import {
   testId,
 } from "@zcode/shared/test-ids";
 import { Button } from "@/components/ui/button.js";
+import { Checkbox } from "@/components/ui/checkbox.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import type {
@@ -22,7 +23,8 @@ export interface ComposerEditBarProps {
   invalidReason: ComposerEditInvalidReason | null;
   workspaceRewind?: ComposerEditWorkspaceRewind;
   submitting: boolean;
-  onRewindWorkspace: () => void;
+  rewindSelected: boolean;
+  onRewindChange: (checked: boolean) => void;
   onCancel: () => void;
 }
 
@@ -31,7 +33,8 @@ export function ComposerEditBar({
   invalidReason,
   workspaceRewind,
   submitting,
-  onRewindWorkspace,
+  rewindSelected,
+  onRewindChange,
   onCancel,
 }: ComposerEditBarProps) {
   const { intl } = useZCodeIntl();
@@ -47,19 +50,6 @@ export function ComposerEditBar({
   const showRewind = target.kind === "userQuery" && invalidReason === null;
   const rewindDisabled = submitting || workspaceRewind?.enabled !== true;
   const rewindLabel = intl.formatMessage({ id: "chat.edit.resetConversationAndFiles" });
-  const rewindButton = (
-    <Button
-      type="button"
-      variant="ghost"
-      size="xs"
-      disabled={rewindDisabled}
-      data-testid={testId(TID_V4_EDIT_REWIND_WORKSPACE, targetId)}
-      onClick={onRewindWorkspace}
-    >
-      <FileClockIcon />
-      <span className="text-ui-sm">{rewindLabel}</span>
-    </Button>
-  );
   return (
     <div
       data-testid={TID_V4_COMPOSER_EDIT_BAR}
@@ -84,14 +74,17 @@ export function ComposerEditBar({
                 })
           }
         >
-          {rewindDisabled ? (
-            // Button disabled 会应用 pointer-events-none；外层 span 承接 hover 才能看到不可用原因。
-            <span className="inline-flex" data-disabled-tooltip-trigger="true">
-              {rewindButton}
-            </span>
-          ) : (
-            rewindButton
-          )}
+          <label className="inline-flex items-center gap-1.5 py-1 text-ui-sm has-[:disabled]:text-foreground-subtle">
+            <Checkbox
+              className="disabled:pointer-events-none"
+              disabled={rewindDisabled}
+              checked={workspaceRewind?.enabled === true && rewindSelected}
+              onCheckedChange={(value) => onRewindChange(value === true)}
+              data-testid={testId(TID_V4_EDIT_REWIND_WORKSPACE, targetId)}
+              aria-label={rewindLabel}
+            />
+            {rewindLabel}
+          </label>
         </ControlHintTooltip>
       ) : null}
       <Button

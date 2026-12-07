@@ -17,7 +17,7 @@ import {
   shouldPersistWorkspaceEditorSelection,
 } from "@/lib/workspaceEditorSelection.js";
 import { useIsOfficeMode } from "@/hooks/useInterfaceMode.js";
-import { isFileManagerOpenTarget } from "@/lib/openWithEditors.js";
+import { getEditorDisplayName, isFileManagerOpenTarget } from "@/lib/openWithEditors.js";
 import { logger } from "@/logger.js";
 
 export function WorkspaceEditorButtonGroup({
@@ -127,6 +127,7 @@ export function WorkspaceEditorButtonGroup({
   if (!selectedEditor || remoteTarget?.kind === "server") {
     return null;
   }
+  const selectedEditorName = getEditorDisplayName(selectedEditor, intl);
 
   return (
     <div className="flex items-center h-7 rounded-lg border border-border bg-input overflow-hidden p-0 hover:border-border-hover">
@@ -139,16 +140,16 @@ export function WorkspaceEditorButtonGroup({
         onClick={() => handleOpenEditor(selectedEditor)}
         aria-label={intl.formatMessage(
           { id: "appHeader.openInEditor" },
-          { editor: selectedEditor.name },
+          { editor: selectedEditorName },
         )}
         title={
           disabledReason ??
-          intl.formatMessage({ id: "appHeader.openInEditor" }, { editor: selectedEditor.name })
+          intl.formatMessage({ id: "appHeader.openInEditor" }, { editor: selectedEditorName })
         }
       >
         <img
           src={selectedEditor.iconDataUrl}
-          alt={selectedEditor.name}
+          alt={selectedEditorName}
           className={editorIconClassName}
         />
       </Button>
@@ -184,10 +185,10 @@ export function WorkspaceEditorButtonGroup({
               <DropdownMenuRadioItem key={editor.id} value={editor.id}>
                 <img
                   src={editor.iconDataUrl}
-                  alt={editor.name}
+                  alt={getEditorDisplayName(editor, intl)}
                   className={editorMenuIconClassName}
                 />
-                {editor.name}
+                {getEditorDisplayName(editor, intl)}
               </DropdownMenuRadioItem>
             ))}
           </DropdownMenuRadioGroup>

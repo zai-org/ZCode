@@ -207,3 +207,18 @@ snapshot 永远包含完整历史。当前 UI 对超长历史的完整 `loadOlde
 这是一项明确限制，而不是由客户端扫描 legacy message 补齐的理由。
 
 审批物化成本约束（2026-11-19）：pendingInteractions 变化仅在 child 等待身份集合改变时触发 child 物化，与 Bash 受阻集合使用相同依赖口径。主代理审批申请／解除不访问完整 child outcome 索引；同一 child 多个审批只在第一次进入等待、最后一次解除时更新其摘要，两种 delivery profile 均回归。
+
+### 最近有文件修改的轮次（2026-11-19）
+
+`latestFileChanges` 为 additive、可缺席的 snapshot/state patch 字段，值为最近有修改的
+turnHeader（轻量摘要，不含文件内容或 patch）或 null。归约按产品轮次的顺序选择，迟到旧轮
+修改不得抢占新轮。checkpoint 更新、撤销、终态和历史截断与该字段原子发布。
+完整历史冷物化重建引用后才裁剪传输窗口；客户端不扫描可见行恢复该字段。
+文件摘要带修改版本用于明细失效，既有 fileChanges 查询保留 revision/logEpoch 校验和
+稳定 row/entity 解析。桌面 continuous 与手机 replayable 共享投影，不新增同步 owner。
+
+## Activity 当前批次计数（2026-11-19）
+
+工具输入输出、权限和事件不变；V4 completedActivityCount 改为当前批次独立 child/Workflow 成功数，复用 activityAvatarDismissed 排除历史；空轮保留，首次新活动开始才切换。UI 合并本批 Bash 成功和失败显示已结束数；停止只在详情。完整索引及冷恢复保证预览裁剪不改变成功数；边界与计数同事务发布，详见 docs/ui/chat-summary-panel.md。
+
+Workflow 完整冷种子携带 journal 的最后 run-settled 时间；晚于回放补齐的预览外历史，也按批次时间归档，不能因只回放八条详细 run 而混入当前数字。没有增加数据库字段，只读取现有事件时间。

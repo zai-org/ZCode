@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "caseName": "conversation-session-google-interactions-signature-replay",
+  "spec": "./test/e2e/conversation-session/models/conversation-session-google-interactions-signature-replay.test.ts",
+  "providerFixtures": [
+    "./test/e2e/fixtures/upstream/common.json",
+    "./test/e2e/fixtures/upstream/conversation-session/conversation-session-google-interactions-signature-replay.json"
+  ],
+  "fileFixtures": [],
+  "requests": [
+    {
+      "id": "google-interactions-title",
+      "kind": "common",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "标题 sidecar 只需稳定返回 JSON 标题，避免严格 case-local replay 依赖其他 case。"
+    },
+    {
+      "id": "google-interactions-tool-call-main",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "核心断言在 store=false、thinking_level 映射和第二轮 thought signature 回传；首轮事件按 SDK 3.0.152 的 Interactions SSE 合同构造。"
+    },
+    {
+      "id": "google-interactions-final-main",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "抓包产物按密钥规则脱敏 signature 字段，签名回传改由 matcher 在原始请求体上校验；响应只需稳定完成。"
+    }
+  ]
+}

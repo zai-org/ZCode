@@ -4,6 +4,7 @@ import type {
   CSSProperties,
   HTMLAttributes,
   KeyboardEvent as ReactKeyboardEvent,
+  ReactNode,
   Ref,
 } from "react";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
@@ -76,6 +77,11 @@ export interface CodeViewerProps extends HTMLAttributes<HTMLDivElement> {
   }) => void;
   onDeleteCodeComment?: (commentId: string) => void;
   scrollContainerRef?: Ref<HTMLDivElement>;
+  /**
+   * 渲染在代码行之后、同一滚动容器里的附加内容（例如预览部分显示的警告横条）。
+   * 它在 File 外面，不是代码行：不占行号，不参与行选择、评论和行号定位。
+   */
+  footer?: ReactNode;
 }
 
 export function resolveCodeViewerColorScheme(theme?: BundledTheme): "light" | "dark" {
@@ -509,6 +515,7 @@ export function CodeViewer({
   onSubmitCodeComment,
   onDeleteCodeComment,
   scrollContainerRef,
+  footer,
   className,
   style,
   ...props
@@ -906,6 +913,7 @@ export function CodeViewer({
           )
         }
       />
+      {footer}
     </div>
   );
 }

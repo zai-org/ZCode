@@ -149,6 +149,9 @@ export function RemoteConnectionProgressSection({
     errorCode: device?.errorCode,
     error,
     target: host.target ?? undefined,
+    // 失败卡片曾只传错误码，格式化时次数变成问号。终态次数与错误码来自同一快照。
+    recoveryAttempt: device?.recoveryAttempt,
+    recoveryLimit: device?.recoveryLimit,
   });
   return (
     <div

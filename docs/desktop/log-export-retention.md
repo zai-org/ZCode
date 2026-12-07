@@ -97,5 +97,22 @@ required for provider request diagnosis. This includes `max_tokens` and the nest
 spellings.
 
 The allowlist must remain explicit. Credential-bearing names such as `access_tokens`,
-`refresh_tokens`, and `session_tokens` stay redacted; arbitrary `*_tokens` fields must not
-be allowlisted. Manual log export and feedback full-log archives share this boundary.
+`refresh_tokens`, `session_tokens`, and `refreshTokens` stay redacted; arbitrary `*_tokens`
+fields must not be allowlisted. Manual log export and feedback upload archives share this boundary.
+They also share the whole log redaction implementation (`sanitizeSensitiveLogChunk` and
+`redactDiagnosticLogText` in `packages/shared/src/feedback-privacy/logRedaction.ts`); see
+[feedback log upload redaction](../feedback-log-export-alignment.md).
+
+The token count part of the allowlist has one source: `isTokenCountKeyName` in
+`packages/shared/src/feedback-privacy`. Manual log export, feedback upload archives, and the
+CLI JSONL logger at write time all use it. It has two parts:
+
+- Count-word prefixes for provider usage and budget fields, for example
+  `cache_read_input_tokens`, `max_completion_tokens`, `prompt_tokens_details`, and
+  `maxOutputTokens`. Each prefix contains only count words.
+- An explicit list of CLI count keys, for example `usageInputTokens`, `providerBaseTokenCount`,
+  `estimatedTokenCount`, `inputBudgetTokens`, and `inputTokenDetails`. Underscores, hyphens, and
+  letter case do not change the match. Add a new CLI count key to this list by name.
+
+Names such as `public_key`, `tokenizer`, `author`, and `build_snapshot` are not token counts.
+They stay in the manual export allowlist only.

@@ -106,6 +106,8 @@ export const turnHeaderRowSchema = z.object({
   workflowLaunch: workflowLaunchMetaSchema.optional(),
   fileChanges: z
     .object({
+      version: z.number().int().nonnegative().optional(),
+      discontinuous: z.boolean().optional(),
       additions: z.number(),
       deletions: z.number(),
       files: z.number(),
@@ -119,6 +121,8 @@ export type TurnHeaderRow = z.infer<typeof turnHeaderRowSchema>;
 export const userInputRowSchema = z.object({
   ...rowBaseFields,
   kind: z.literal("userInput"),
+  /** Canonical Goal input may have an old display text without the slash prefix. */
+  inputKind: z.enum(["sendText", "sendGoalCommand"]).optional(),
   inputOrigin: z.enum(["desktop", "mobile"]).optional(),
   botGroupSource: botGroupInputSourceSchema.optional(),
   conversationQuotes: conversationQuotesSchema.optional(),

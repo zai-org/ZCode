@@ -555,6 +555,7 @@ describe("subagent provider-visible prompt assembly", () => {
       });
       const parentRequests: any[] = [];
       const childRequests: any[] = [];
+      const permissionRequests: any[] = [];
       let parentCallCount = 0;
 
       const runtime = createTestAgentRuntime(
@@ -592,6 +593,12 @@ describe("subagent provider-visible prompt assembly", () => {
         {
           eventStore,
           fileSystemPort,
+          permissionBroker: {
+            async requestPermission(request) {
+              permissionRequests.push(request);
+              return { decision: "allow" };
+            },
+          },
           modelFactory: createTestModelFactory({
             properties: { supportsNativeWebSearch: true },
             async generateText(request: any) {
@@ -670,6 +677,15 @@ describe("subagent provider-visible prompt assembly", () => {
       expect(childToolNames).toContain("Write");
       expect(childToolNames).not.toContain("Edit");
       expect(childToolNames).not.toContain("Read");
+      expect(permissionRequests).toHaveLength(1);
+      expect(permissionRequests[0]).toMatchObject({
+        input: {
+          content: "Keep reviews concise.",
+          file_path: `${memoryRoot}/review-style.md`,
+        },
+        mode: "build",
+        toolName: "Write",
+      });
       expect(fileSystemPort.createdDirectories).toContain(memoryRoot);
       expect(fileSystemPort.files[`${memoryRoot}/review-style.md`]).toBe("Keep reviews concise.");
       expect(

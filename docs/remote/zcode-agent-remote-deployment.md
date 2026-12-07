@@ -65,12 +65,20 @@ Desktop fetches only the descriptor; the remote archive download retains its
 remote network policy. No global dispatcher, task protocol, workspace identity,
 or continuous/replayable delivery behavior changes.
 
-Verification: an isolated resolver test forbids global fetch and observes both
-requests through the injected port. `SSH-P0-CONN-04` uses a clean remote target,
-a cold Desktop with explicit proxy settings, an empty local cache, and a CDN
-hostname available only through the case-local proxy. It asserts descriptor and
-archive requests, matching remote archive SHA, successful connection, and one
-Window Host. Proxy failure must fail without direct fallback.
+If the Desktop Host cannot resolve a release descriptor endpoint and no cached
+descriptor is available, it returns `source-server-release-dns-failed` for DNS
+failures. This code applies to both initial installation and updates, including
+remote-download mode. The connection UI identifies the download address and
+points users to their local network or ZCode proxy settings. The update action
+can retry the same update. The original DNS cause remains in Desktop logs.
+SSH target lookup failures continue to use `remote-host-not-found`.
+
+`SSH-P0-CONN-04` uses a disposable SSH target, an empty local cache and a CDN
+hostname available only through the case-local proxy. With the proxy configured,
+it verifies both requests, the installed archive SHA, the connection and the
+single Window Host. Without the proxy, a probe that reports an old version
+leads to the download DNS error and the update action. Proxy requests must fail
+without a direct fallback.
 
 ### Retained component installer failure contract
 

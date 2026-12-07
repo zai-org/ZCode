@@ -135,20 +135,6 @@
       "syntheticReason": "Memory extraction 默认在成功 Main turn 后异步运行；本 case 仅用 Nothing to save 收口，避免隐藏请求干扰严格 replay，不扩展 Memory 产品语义。"
     },
     {
-      "id": "upstream-task-output-card-tool-call",
-      "kind": "main",
-      "timingPolicy": "fast-tool-use",
-      "source": "synthetic",
-      "syntheticReason": "复用 BG25 已完成的真实 background Agent，验证 TaskOutput display 到专属卡片的完整链路。"
-    },
-    {
-      "id": "upstream-task-output-card-result-consumed",
-      "kind": "main",
-      "timingPolicy": "fast-text",
-      "source": "synthetic",
-      "syntheticReason": "证明 TaskOutput 成功结果进入 provider continuation，并让专属卡片稳定收口。"
-    },
-    {
       "id": "upstream-tool-renderer-error-title",
       "kind": "common",
       "timingPolicy": "fast-text",
@@ -195,21 +181,7 @@
       "kind": "main",
       "timingPolicy": "task-notification",
       "source": "synthetic",
-      "syntheticReason": "让 error child 通过标准 completion notification 收口，并为后续 TaskOutput 错误 turn 建立稳定 idle 前置状态。 验证来源提示及非用户授权边界。"
-    },
-    {
-      "id": "upstream-tool-renderer-error-task-output-call",
-      "kind": "main",
-      "timingPolicy": "fast-tool-use",
-      "source": "synthetic",
-      "syntheticReason": "使用不存在的稳定 task id 触发 TaskOutput handler error，并验证真实 V4 error projection。"
-    },
-    {
-      "id": "upstream-tool-renderer-error-task-output-consumed",
-      "kind": "main",
-      "timingPolicy": "fast-text",
-      "source": "synthetic",
-      "syntheticReason": "证明 TaskOutput handler failure 进入 provider continuation，并让专属 error card 稳定收口。"
+      "syntheticReason": "让 error child 通过标准 completion notification 收口，并让 parent 回到 idle。 验证来源提示及非用户授权边界。"
     },
     {
       "id": "incoming-tool-spawn",

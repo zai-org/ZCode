@@ -1,6 +1,6 @@
 {
   "name": "zcode",
-  "version": "4.0.0",
+  "version": "4.2.0",
   "private": true,
   "type": "module",
   "imports": {
@@ -87,6 +87,7 @@
     "provider:regression:report": "tsx apps/zcode-cli/tools/provider-regression/src/report-cli.ts",
     "provider:regression": "pnpm --filter @zcode/bootstrap... build && tsx apps/zcode-cli/tools/provider-regression/src/cli.ts",
     "test:git-invocation": "node --import tsx --test scripts/test/git-product-invocation.test.ts",
+    "test:worktree-lifecycle": "node --import tsx --test scripts/test/worktree-lifecycle.test.ts scripts/test/worktree-purge-admission.test.ts",
     "test:engineering": "vitest run --project engineering",
     "test:engineering:affected": "node scripts/run-affected-engineering-tests.mjs",
     "test:engineering-tools": "node --test scripts/test/affected-engineering-test-cli.test.mjs scripts/test/pre-push-worktree.test.mjs scripts/test/retired-app-unit-evidence.test.mjs scripts/test/e2e-remote-targets-check.test.mjs",
@@ -150,7 +151,8 @@
       "@ai-sdk/anthropic@3.0.81": "patches/@ai-sdk__anthropic@3.0.81.patch",
       "@aiden0z/pptx-renderer@1.2.4": "patches/@aiden0z__pptx-renderer@1.2.4.patch",
       "@extend-ai/react-xlsx@0.16.0": "patches/@extend-ai__react-xlsx@0.16.0.patch",
-      "@radix-ui/react-menu@2.1.16": "patches/@radix-ui__react-menu@2.1.16.patch"
+      "@radix-ui/react-menu@2.1.16": "patches/@radix-ui__react-menu@2.1.16.patch",
+      "chokidar@4.0.3": "patches/chokidar@4.0.3.patch"
     }
   },
   "license": "Apache-2.0"

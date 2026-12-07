@@ -531,7 +531,7 @@
     },
     {
       "id": "upstream-subagent-response-memory-extraction-noop",
-      "description": "BG25/O18: background Main memory extraction remains non-semantic for this renderer case.",
+      "description": "BG25: background Main memory extraction remains non-semantic for this renderer case.",
       "metadata": {
         "kind": "main",
         "timingPolicy": "fast-text",
@@ -549,80 +549,6 @@
         "text": {
           "id": "upstream-e2e-subagent-response-memory-extraction-noop",
           "text": "Nothing to save."
-        }
-      }
-    },
-    {
-      "id": "upstream-task-output-card-tool-call",
-      "description": "O18: parent queries the completed background Agent with TaskOutput.",
-      "metadata": {
-        "kind": "main",
-        "timingPolicy": "fast-tool-use",
-        "source": "synthetic",
-        "syntheticReason": "复用 BG25 已完成的真实 background Agent，验证 TaskOutput display 到专属卡片的完整链路。"
-      },
-      "maxMatches": 2,
-      "match": {
-        "method": "POST",
-        "pathIncludes": "/messages",
-        "bodyIncludes": ["E2E_TASK_OUTPUT_TOOL_CARD", "agentId: agent_"],
-        "bodyExcludes": [
-          "<retrieval_status>",
-          "Generate a concise title",
-          "CRITICAL: Respond with TEXT ONLY",
-          "Verify whether the active session goal"
-        ],
-        "lastUserMessageIncludes": ["E2E_TASK_OUTPUT_TOOL_CARD"]
-      },
-      "response": {
-        "statusCode": 200,
-        "toolUse": {
-          "id": "toolu_e2e_task_output_card",
-          "name": "TaskOutput",
-          "input": {
-            "task_id": "{{latestAgentId}}",
-            "block": false,
-            "timeout": 0
-          }
-        }
-      }
-    },
-    {
-      "id": "upstream-task-output-card-result-consumed",
-      "description": "O18: parent consumes the completed TaskOutput result.",
-      "metadata": {
-        "kind": "main",
-        "timingPolicy": "fast-text",
-        "source": "synthetic",
-        "syntheticReason": "证明 TaskOutput 成功结果进入 provider continuation，并让专属卡片稳定收口。"
-      },
-      "maxMatches": 2,
-      "match": {
-        "method": "POST",
-        "pathIncludes": "/messages",
-        "bodyIncludes": [
-          "toolu_e2e_task_output_card",
-          "<retrieval_status>success</retrieval_status>",
-          "<task_id>agent_",
-          "<status>completed</status>",
-          "E2E_SUBAGENT_FINAL_RESULT"
-        ],
-        "bodyExcludes": [
-          "Generate a concise title",
-          "CRITICAL: Respond with TEXT ONLY",
-          "Verify whether the active session goal"
-        ],
-        "lastUserMessageIncludes": [
-          "<retrieval_status>success</retrieval_status>",
-          "E2E_SUBAGENT_FINAL_RESULT"
-        ],
-        "lastUserMessageExcludes": ["E2E_TASK_OUTPUT_TOOL_CARD_DONE"]
-      },
-      "response": {
-        "statusCode": 200,
-        "text": {
-          "id": "upstream-e2e-task-output-card-result-consumed",
-          "text": "E2E_TASK_OUTPUT_TOOL_CARD_DONE"
         }
       }
     },
@@ -827,7 +753,7 @@
         "kind": "main",
         "timingPolicy": "task-notification",
         "source": "synthetic",
-        "syntheticReason": "让 error child 通过标准 completion notification 收口，并为后续 TaskOutput 错误 turn 建立稳定 idle 前置状态。 验证来源提示及非用户授权边界。"
+        "syntheticReason": "让 error child 通过标准 completion notification 收口，并让 parent 回到 idle。 验证来源提示及非用户授权边界。"
       },
       "maxMatches": 1,
       "match": {
@@ -851,73 +777,6 @@
         "text": {
           "id": "upstream-e2e-tool-renderer-error-notification-consumed",
           "text": "E2E_ERROR_AGENT_COMPLETED"
-        }
-      }
-    },
-    {
-      "id": "upstream-tool-renderer-error-task-output-call",
-      "description": "O19: parent queries a missing task through TaskOutput.",
-      "metadata": {
-        "kind": "main",
-        "timingPolicy": "fast-tool-use",
-        "source": "synthetic",
-        "syntheticReason": "使用不存在的稳定 task id 触发 TaskOutput handler error，并验证真实 V4 error projection。"
-      },
-      "maxMatches": 1,
-      "match": {
-        "method": "POST",
-        "pathIncludes": "/messages",
-        "bodyIncludes": ["E2E_TASK_OUTPUT_ERROR_CARD", "task_e2e_missing"],
-        "bodyExcludes": [
-          "No task found with ID: task_e2e_missing",
-          "Generate a concise title",
-          "CRITICAL: Respond with TEXT ONLY",
-          "Verify whether the active session goal"
-        ],
-        "lastUserMessageIncludes": ["E2E_TASK_OUTPUT_ERROR_CARD"]
-      },
-      "response": {
-        "statusCode": 200,
-        "toolUse": {
-          "id": "toolu_e2e_error_task_output",
-          "name": "TaskOutput",
-          "input": {
-            "task_id": "task_e2e_missing",
-            "block": false,
-            "timeout": 0
-          }
-        }
-      }
-    },
-    {
-      "id": "upstream-tool-renderer-error-task-output-consumed",
-      "description": "O19: parent consumes the missing TaskOutput error.",
-      "metadata": {
-        "kind": "main",
-        "timingPolicy": "fast-text",
-        "source": "synthetic",
-        "syntheticReason": "证明 TaskOutput handler failure 进入 provider continuation，并让专属 error card 稳定收口。"
-      },
-      "maxMatches": 1,
-      "match": {
-        "method": "POST",
-        "pathIncludes": "/messages",
-        "bodyIncludes": [
-          "toolu_e2e_error_task_output",
-          "<tool_use_error>No task found with ID: task_e2e_missing</tool_use_error>"
-        ],
-        "lastUserMessageIncludes": ["No task found with ID: task_e2e_missing"],
-        "bodyExcludes": [
-          "Generate a concise title",
-          "CRITICAL: Respond with TEXT ONLY",
-          "Verify whether the active session goal"
-        ]
-      },
-      "response": {
-        "statusCode": 200,
-        "text": {
-          "id": "upstream-e2e-tool-renderer-error-task-output-consumed",
-          "text": "E2E_TASK_OUTPUT_ERROR_DONE"
         }
       }
     },

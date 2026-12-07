@@ -1,5 +1,6 @@
 /* eslint-disable max-lines -- autoUpdater 需要集中维护 Electron 事件、菜单状态与 IPC 交互，过度拆分会让更新状态流更难追踪 */
 import { execFile } from "node:child_process";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { app, BrowserWindow, dialog, ipcMain, Menu } from "electron";
 import type { ISettingService } from "@zcode/services";
@@ -25,7 +26,7 @@ import {
   type UpdateStatePayload,
 } from "@zcode/shared";
 import { logger } from "./logger.js";
-import { verifyWindowsAuthenticodeSignature } from "../../scripts/powershell-command.mjs";
+import { readWindowsAuthenticodeSignature } from "../../scripts/powershell-command.mjs";
 import { ManifestUpdateProvider, getElectronReleasePlatform } from "./manifestUpdateProvider.js";
 
 export const CHECK_FOR_UPDATE_MENU_ID = "check-for-update";
@@ -59,7 +60,8 @@ let downloadingUpdateChannel: ElectronReleaseChannel | null = null;
 let downloadCancellationToken: CancellationToken | null = null;
 let readyUpdateChannel: ElectronReleaseChannel | null = null;
 let pendingManifestReleaseChannelRefresh: ElectronReleaseChannel | null = null;
-let onBeforeQuitAndInstall: (() => void | Promise<void>) | undefined;
+let onBeforeQuitAndInstall: (() => void | boolean | Promise<void | boolean>) | undefined;
+let onInstallVerificationFailed: (() => void) | undefined;
 const acknowledgedPostUpdateReleaseNotesVersions = new Set<string>();
 const cancelledDownloadTokens = new WeakSet<CancellationToken>();
 let pendingCancelledDownloadErrorCount = 0;
@@ -118,7 +120,8 @@ let forceAutoUpdateLastLoggedProgressBucket: number | null = null;
 
 interface InitAutoUpdaterOptions {
   enabled?: boolean;
-  onBeforeQuitAndInstall?: () => void | Promise<void>;
+  onBeforeQuitAndInstall?: () => void | boolean | Promise<void | boolean>;
+  onInstallVerificationFailed?: () => void;
   settingService?: SettingServiceLike;
   locale?: Locale;
   updateFeedSource?: RuntimeUpdateFeedSource;
@@ -370,13 +373,24 @@ function isReadyUpdateCurrentTarget(): boolean {
   );
 }
 
-function buildUpdateDownloadedState(version: string): AutoUpdaterMenuState {
+function buildUpdateDownloadedState(
+  version: string,
+  reuseVerification = true,
+): AutoUpdaterMenuState {
+  const verification =
+    reuseVerification &&
+    menuState.kind === "update-downloaded" &&
+    menuState.version === version &&
+    menuState.channel === (readyUpdateChannel ?? undefined)
+      ? menuState.installVerification
+      : undefined;
   return {
     kind: "update-downloaded",
     enabled: true,
     version,
     ...(readyUpdateChannel ? { channel: readyUpdateChannel } : {}),
     ...(readyUpdateReleaseNotes ? { releaseNotes: readyUpdateReleaseNotes } : {}),
+    ...(verification ? { installVerification: verification } : {}),
   };
 }
 
@@ -502,9 +516,106 @@ async function confirmLinuxPackageAuthorization(): Promise<boolean> {
   return result.response === 0;
 }
 
+type InstallVerificationFailure = "invalid" | "unavailable";
+
+const RETRYABLE_NATIVE_TRUST_CODES = new Set([
+  0x80092013, // CRYPT_E_REVOCATION_OFFLINE
+  0x800b010e, // CERT_E_REVOCATION_FAILURE
+]);
+const INVALID_POWERSHELL_SIGNATURE_STATUSES = new Set([2, 3, 4, 5, 6]);
+
+function checkedSigner(subject: unknown): "invalid" | null {
+  return typeof subject === "string" && subject.trim() ? null : "invalid";
+}
+
+function getWindowsUpdateInstallerPath(): string | null {
+  return (
+    (autoUpdater as unknown as { readonly installerPath?: string | null }).installerPath ?? null
+  );
+}
+
+async function verifyWindowsUpdateInstaller(
+  installerPath: string,
+): Promise<InstallVerificationFailure | null> {
+  try {
+    const helper = join(
+      process.resourcesPath,
+      "windows-update-signature",
+      "zcode-update-signature.exe",
+    );
+    const stdout = await new Promise<string>((resolve, reject) => {
+      execFile(
+        helper,
+        [installerPath],
+        { encoding: "utf8", windowsHide: true, timeout: 30_000, maxBuffer: 64 * 1024 },
+        (error, output, stderr) => {
+          if (error) reject(error);
+          else if (stderr) reject(new Error("Native signature helper wrote to stderr"));
+          else resolve(output);
+        },
+      );
+    });
+    const result: { result?: unknown; subject?: unknown; code?: unknown } | null =
+      JSON.parse(stdout);
+    if (result?.result === "valid") return checkedSigner(result.subject);
+    if (result?.result === "invalid") {
+      logger.warn("[auto-update] native signature rejected:", result.code);
+      return "invalid";
+    }
+    if (result?.result === "unavailable" && typeof result.code === "number") {
+      logger.warn("[auto-update] native signature unavailable:", result.code);
+      // 未知的 Windows 信任结果可能是策略拒绝，不能用另一个查询覆盖。
+      if (!RETRYABLE_NATIVE_TRUST_CODES.has(result.code)) return "unavailable";
+    } else {
+      throw new Error("Invalid native signature helper response");
+    }
+  } catch (error) {
+    logger.warn("[auto-update] native signature query failed:", error);
+  }
+
+  // 原生查询没有给出可用结果，才对同一个包用 Windows 默认信任策略尝试一次。
+  // 不使用 electron-updater 的默认回调：其 PowerShell 兼容路径会把无法验签视为通过。
+  logger.info("[auto-update] trying Windows PowerShell signature verification once");
+  try {
+    const { status, subject } = await readWindowsAuthenticodeSignature(installerPath);
+    if (status === 0) return checkedSigner(subject);
+    logger.warn("[auto-update] PowerShell signature status:", status);
+    return INVALID_POWERSHELL_SIGNATURE_STATUSES.has(status) ? "invalid" : "unavailable";
+  } catch (error) {
+    logger.warn("[auto-update] PowerShell signature query failed:", error);
+    return "unavailable";
+  }
+}
+
+function reportInstallVerificationFailure(
+  failure: InstallVerificationFailure,
+  rejectUnavailable: boolean,
+): void {
+  quitAndInstallState = "idle";
+  // 验签尚未开始退出准备，也不属于下载失败。保留同一个目标，重试只重新验签。
+  if (menuState.kind === "update-downloaded") {
+    setAutoUpdaterMenuState({ ...menuState, installVerification: { kind: failure } });
+  }
+  logger.warn(`[auto-update] Windows update signature verification failed: ${failure}`);
+  const message =
+    failure === "invalid"
+      ? menuLocale === "zh-CN"
+        ? "安装包的数字签名无效，已阻止安装。"
+        : "The installer’s digital signature is invalid. Installation was blocked."
+      : menuLocale === "zh-CN"
+        ? "暂时无法验证安装包，请重试验证。"
+        : "Cannot verify the installer right now. Retry verification.";
+  notifyForceAutoUpdate({ kind: "error", message });
+  if (rejectUnavailable) throw new Error(message);
+  if (!activeForceAutoUpdateListener) onInstallVerificationFailed?.();
+}
+
 async function quitAndInstallUpdate(rejectUnavailable = false, showLinuxAuthorization = true) {
   if (quitAndInstallState !== "idle") {
     logger.info("[auto-update] quitAndInstall already in flight");
+    if (rejectUnavailable && process.platform === "win32" && app.isPackaged) {
+      throw new Error("Update verification is already in progress");
+    }
     return;
   }
   if (
@@ -512,19 +623,23 @@ async function quitAndInstallUpdate(rejectUnavailable = false, showLinuxAuthoriz
     readyUpdateVersion &&
     readyUpdateRestoredFromPendingReleaseNotes
   ) {
-    const restoredVersion = readyUpdateVersion;
-    const restoredReleaseNotes = readyUpdateReleaseNotes;
-    const restoredChannel = readyUpdateChannel ?? availableUpdateChannel;
-    logger.warn(
-      `[auto-update] restage restored pending update before install version=${restoredVersion}`,
+    // 修复原因（ZCT-2124196508458708992）：这里原先清掉伪 ready 后直接 downloadUpdate。
+    // 但 downloadUpdate 依赖本进程 checkForUpdates 写入的版本信息，而伪 ready 只来自持久化的
+    // pending 说明，本进程从未 check 过该版本；更新器必抛 "Please check update first"。
+    // 更新源回滚后（灰度撤回）该异常每次启动重复，pending 又没有任何清除路径，形成死循环。
+    //
+    // pending 只证明「曾经下载完成」，manifest 才是它是否仍有效的事实源。这里只发起一次确认，
+    // 由既有状态机裁决：远端仍提供 -> update-available 清伪 ready 并命中缓存重新下载；
+    // 远端已回滚 -> update-not-available 清除 pending。检查在途时复用在途的那次，不重复请求。
+    logger.info(
+      `[auto-update] confirm restored pending update before install version=${readyUpdateVersion}`,
     );
-    clearReadyUpdateState();
-    availableUpdateReleaseNotes = restoredReleaseNotes;
-    setAutoUpdaterMenuState(
-      buildUpdateAvailableState(restoredVersion, restoredReleaseNotes, restoredChannel),
-    );
-    if (await shouldAutoDownloadAndInstallUpdates(autoUpdaterSettingService)) {
-      downloadAvailableUpdate("restored-pending-install");
+    recheckAfterDownload?.("restored-pending-install");
+    // 确认完成前安装不可准入。必须 reject：返回成功 ACK 会让 renderer 认为安装已接管而丢弃这次点击。
+    if (rejectUnavailable) {
+      throw new Error(
+        `Update is not ready to install: confirming pending update version=${readyUpdateVersion}`,
+      );
     }
     return;
   }
@@ -541,6 +656,11 @@ async function quitAndInstallUpdate(rejectUnavailable = false, showLinuxAuthoriz
     if (rejectUnavailable) {
       throw new Error(`Update is not ready to install: state=${menuState.kind}`);
     }
+    return;
+  }
+
+  if (menuState.installVerification?.kind === "invalid") {
+    reportInstallVerificationFailure("invalid", rejectUnavailable);
     return;
   }
 
@@ -571,32 +691,39 @@ async function quitAndInstallUpdate(rejectUnavailable = false, showLinuxAuthoriz
       return;
     }
   }
+  const previousInstallVerification = menuState.installVerification;
+  let verifiedInstallerPath: string | null = null;
   if (process.platform === "win32" && app.isPackaged) {
-    try {
-      // 6.8.10 命中已下载缓存时跳过下载 hook；在退出服务前复查实际待安装文件。
-      // 读取既有 updater 的安装路径，避免另存一份路径导致 ready 与安装目标不同步。
-      const installerPath = (autoUpdater as unknown as { readonly installerPath: string | null })
-        .installerPath;
-      if (!installerPath) throw new Error("Windows update installer is missing");
-      const failure = await verifyWindowsAuthenticodeSignature(installerPath);
-      if (failure) throw new Error(failure);
-    } catch (error) {
+    const version = menuState.version;
+    const installerPath = getWindowsUpdateInstallerPath();
+    setAutoUpdaterMenuState({ ...menuState, installVerification: { kind: "verifying" } });
+    // 缓存命中不走下载回调；所有来源都在此验证 NSIS 实际会启动的文件，后备也只使用这个路径。
+    const failure = installerPath
+      ? await verifyWindowsUpdateInstaller(installerPath)
+      : "unavailable";
+    if (readyUpdateVersion !== version || !isReadyUpdateCurrentTarget()) {
+      // 目标失效后不能把旧尝试的验签结果写入新目标。
       quitAndInstallState = "idle";
-      handleAutoUpdateFailure(error, "Windows update signature verification failed");
-      if (rejectUnavailable) throw error;
+      if (rejectUnavailable) throw new Error("Update target changed during verification");
       return;
     }
+    if (failure || installerPath !== getWindowsUpdateInstallerPath()) {
+      reportInstallVerificationFailure(failure ?? "unavailable", rejectUnavailable);
+      return;
+    }
+    verifiedInstallerPath = installerPath;
   }
   // macOS 上 quitAndInstall() 在关窗前不会先走 app.before-quit。
   // 如果仍然只靠 before-quit 去放行窗口 close，现有的“红绿灯关闭=隐藏窗口”逻辑会把退出拦住，
   // 表现成点击更新后界面消失但进程没退、安装流程也不再继续。
   // 这里先通知主进程进入“允许真正关窗”的状态，再把控制权交给 updater。
+  let canInstall: void | boolean;
   try {
     // Windows 更新会替换 resources/glm 等随包资源；
     // 若 quitAndInstall 先于 host/agent 子进程完成退出，安装器可能在文件仍被占用时开始覆盖，
     // 最终留下“应用能启动但 bundled agent 丢失”的半更新状态。
     // 这里显式等待主进程完成退出准备，再进入安装器，尽量把资源替换和子进程回收时序拉直。
-    await onBeforeQuitAndInstall?.();
+    canInstall = await onBeforeQuitAndInstall?.();
   } catch (error) {
     // 安装前退出准备是释放 host/agent 与 resources/glm 文件锁的硬前置条件。
     // 如果这里失败后仍启动安装器，Windows 可能在资源仍被占用时覆盖安装目录，形成半更新。
@@ -608,8 +735,28 @@ async function quitAndInstallUpdate(rejectUnavailable = false, showLinuxAuthoriz
     return;
   }
 
-  if (!readyUpdateVersion || !isReadyUpdateCurrentTarget()) {
-    // 后台结果已锁定，只有原生 staging 错误能使 ready 失效。服务已经清理，
+  if (canInstall === false) {
+    // 尚未进入退出屏障。迁移占用时保留已下载包，不能走会直接重启的失败恢复路径。
+    quitAndInstallState = "idle";
+    if (
+      menuState.kind === "update-downloaded" &&
+      menuState.installVerification?.kind === "verifying"
+    ) {
+      setAutoUpdaterMenuState({ ...menuState, installVerification: previousInstallVerification });
+    }
+    if (rejectUnavailable)
+      throw new Error(
+        "Update installation is deferred during data directory migration or quit confirmation",
+      );
+    return;
+  }
+
+  if (
+    !readyUpdateVersion ||
+    !isReadyUpdateCurrentTarget() ||
+    (verifiedInstallerPath !== null && verifiedInstallerPath !== getWindowsUpdateInstallerPath())
+  ) {
+    // 后台结果已锁定，原生 staging 错误或安装路径变化仍可能使已验签目标失效。服务已经清理，
     // 此时不能仅解除标记停留在旧窗口，必须重启恢复 Host/Agent 和远控连接。
     recoverFromFailedUpdateInstall();
     return;
@@ -698,6 +845,7 @@ function isSameAutoUpdaterMenuState(left: AutoUpdaterMenuState, right: AutoUpdat
         right.kind === left.kind &&
         right.version === left.version &&
         right.channel === left.channel &&
+        right.installVerification?.kind === left.installVerification?.kind &&
         JSON.stringify(right.releaseNotes ?? null) === JSON.stringify(left.releaseNotes ?? null)
       );
     case "download-progress":
@@ -1395,7 +1543,7 @@ function publishDownloadedUpdate(info: UpdateDownloadedInfoLike): void {
   clearAvailableUpdateState();
   clearDownloadingUpdateState();
   logger.info(`[auto-update] downloaded: ${info.version}, waiting for explicit install`);
-  setAutoUpdaterMenuState(buildUpdateDownloadedState(info.version));
+  setAutoUpdaterMenuState(buildUpdateDownloadedState(info.version, false));
   notifyForceAutoUpdate({ kind: "ready", version: info.version });
   if (!activeForceAutoUpdateListener) {
     recheckAfterDownload?.("download-finished");
@@ -1738,6 +1886,7 @@ export async function initAutoUpdater(options: InitAutoUpdaterOptions = {}): Pro
   if (!canUseAutoUpdaterInCurrentRuntime()) return;
 
   onBeforeQuitAndInstall = options.onBeforeQuitAndInstall;
+  onInstallVerificationFailed = options.onInstallVerificationFailed;
   if (options.locale) {
     menuLocale = options.locale;
   }
@@ -1769,10 +1918,9 @@ export async function initAutoUpdater(options: InitAutoUpdaterOptions = {}): Pro
   // 所有平台只允许显式安装入口接管，避免退出循环及关机期间的半更新。
   autoUpdater.autoInstallOnAppQuit = false;
   autoUpdater.logger = logger;
-  if (autoUpdater instanceof pkg.NsisUpdater) {
-    // 保留包内 publisherName 来激活 NSIS hook，但不把旧 DN 当作未来换证的准入条件。
-    autoUpdater.verifyUpdateCodeSignature = (_publisherNames, filePath) =>
-      verifyWindowsAuthenticodeSignature(filePath);
+  if (process.platform === "win32" && app.isPackaged && autoUpdater instanceof pkg.NsisUpdater) {
+    // 保留上游的哈希校验；下载回调不再验签，唯一验签关口是退出前的 quitAndInstallUpdate。
+    autoUpdater.verifyUpdateCodeSignature = async () => null;
   }
   applyManifestUpdateProvider(options);
 
@@ -1912,6 +2060,28 @@ export async function initAutoUpdater(options: InitAutoUpdaterOptions = {}): Pro
       logger.info(
         `[auto-update] already up to date (local=${getCurrentAppVersionForUpdate()}, remote=${info.version})`,
       );
+      if (
+        menuState.kind === "update-downloaded" &&
+        readyUpdateVersion &&
+        readyUpdateRestoredFromPendingReleaseNotes
+      ) {
+        // 修复原因（ZCT-2124196508458708992）：待安装状态是从持久化的 pending 说明恢复的，
+        // 不是本进程真实下载的。manifest 已不提供该版本（灰度撤回或回滚），安装所需的校验信息
+        // 随之失效，这个版本无法再安装。原先这里无条件保留 ready，pending 没有任何清除路径，
+        // 每次启动都会重新提示并安装失败。本进程真实下载的 ready 包完整可装，不走这条清除。
+        const staleVersion = readyUpdateVersion;
+        clearReadyUpdateState();
+        // clearReadyUpdateState 只清模块变量；menuState 仍是 update-downloaded，
+        // 不归位会被下面的「有可见目标」分支当成仍可安装而原样保留。
+        setAutoUpdaterMenuState({ kind: "idle", enabled: true });
+        clearPersistedPostUpdateReleaseNotesForVersion(
+          staleVersion,
+          "remote-no-longer-offers-pending-update",
+        );
+        logger.info(
+          `[auto-update] discard restored pending update; remote no longer offers it version=${staleVersion} remote=${info.version}`,
+        );
+      }
       if (readyUpdateVersion && isReadyUpdateCurrentTarget()) {
         setAutoUpdaterMenuState(buildUpdateDownloadedState(readyUpdateVersion));
         sendManualCheckResult({ kind: "ready", version: readyUpdateVersion });

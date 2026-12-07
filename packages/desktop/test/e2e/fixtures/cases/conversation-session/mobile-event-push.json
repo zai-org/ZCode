@@ -10,8 +10,8 @@
     {
       "kind": "app-config-seed",
       "path": "~/.zcode/v2/credentials.json",
-      "purpose": "隔离账号与本地 Relay 返回有效 App 设备资格；验证 HTTP 通知资格不建立 WS、开启远控建连及关闭后的连接释放；MP13 另由 Relay 记录并回执 POST /api/v1/remote/notification/events，验证本机推送开关。",
-      "description": "隔离账号与本地 Relay 返回有效 App 设备资格；验证 HTTP 通知资格不建立 WS、开启远控建连及关闭后的连接释放；MP13 另由 Relay 记录并回执 POST /api/v1/remote/notification/events，验证本机推送开关。",
+      "purpose": "隔离账号与本地 Relay 返回有效 App 设备资格；验证 HTTP 通知资格不建立 WS、开启远控建连及关闭后的连接释放；MP13 另由 Relay 记录并回执 POST /api/v1/remote/notification/events，验证本机推送开关；MP14 以 ZBot 派发 clientId 发送，验证 ZBot 启动的执行不上报。",
+      "description": "隔离账号与本地 Relay 返回有效 App 设备资格；验证 HTTP 通知资格不建立 WS、开启远控建连及关闭后的连接释放；MP13 另由 Relay 记录并回执 POST /api/v1/remote/notification/events，验证本机推送开关；MP14 以 ZBot 派发 clientId 发送，验证 ZBot 启动的执行不上报。",
       "source": "created-by-helper"
     }
   ],
@@ -28,7 +28,7 @@
       "kind": "main",
       "source": "synthetic",
       "timingPolicy": "fast-text",
-      "syntheticReason": "MP13 只需要两轮稳定完成的会话以产生 task_completed；固定回复，不验证模型文本质量。"
+      "syntheticReason": "MP13/MP14 只需要稳定完成的会话轮次以产生 task_completed；固定回复，不验证模型文本质量。"
     }
   ]
 }

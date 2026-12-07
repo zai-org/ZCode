@@ -35,7 +35,13 @@ packages/desktop/.e2e-artifacts/<run-id>/
 `scripts/ci/push-e2e-report-to-feedback.mjs` 严格按报告 API 分两步上传：
 
 1. `POST /v1/agent/e2e-reports`，以 `multipart/form-data` 上传 `summary.json` 与 `summary.md`，并读取返回的 `report_id`。
-2. 逐个读取 `failures/**/case.json`。若清单指向可读的 `video.webm`，调用 `POST /v1/agent/e2e-reports/{report_id}/video`，表单 `title` 使用失败 case 的完整标题，`video` 使用对应文件。不同标题追加；同标题重传由服务端原子替换。
+2. 逐个读取 `failures/**/case.json`。若清单指向可读的 `video.webm`，调用 `POST /v1/agent/e2e-reports/{report_id}/video`，表单 `title` 使用失败 case 的标题，`video` 使用对应文件。不同标题追加；同标题重传由服务端原子替换。
+
+视频标题与去重规则：
+
+- `title` 传完整的用例标题，不截取。标题在报告内唯一，报告页按标题把视频关联到用例；截取后两个结尾相同的用例会同名，服务端按标题替换，只留一个。
+- 长度上限由报告平台服务端校验（`VIDEO_TITLE_MAX_LENGTH`，500 个字符，超了返回 400），上传器不重复校验。超长时这个视频返回 400，上传器报错退出，后面的视频不再上传；summary 已先上传，报告和链接仍在。
+- 同一个 case 的多次重试共用标题，只上传 `retryIndex` 最大的那次。
 
 第 1 步的表单字段：`client`、`platform`、`uploaded_by`、`summary_json`、`summary_markdown` 必填；`version`、`branch`、`commit_sha`、`run_type` 可选，没有值时不传。`run_type` 的取值见下节。
 
@@ -55,7 +61,7 @@ ZCODE_FEEDBACK_BASE_URL=http://intranet.example.invalid:8080
 
 ## 运行类型
 
-`run_type` 区分一次运行属于哪类入口，多维表格与报告平台使用同一个值。
+`run_type` 区分一次运行属于哪类入口。下表四个值多维表格与报告平台都用；测试池入口在多维表格里另加 `-farm` 后缀，Linux 只有测试池入口，见本节末尾。报告平台接受下表四个值和 Linux 的两个值。
 
 | 值                    | 入口                                                   |
 | --------------------- | ------------------------------------------------------ |
@@ -73,7 +79,7 @@ job 变量 ZCODE_E2E_RUN_SCOPE=full|incremental
                     └─▶ 多维表格 run_type
 ```
 
-- 只接受 `full` 与 `incremental`。变量缺失或取值无效时 manifest 不写 `runScope`；平台不是 win32 / darwin 时也不组合。这两种情况都不上报 `run_type`（多维表格写空，报告平台不传），例如本地手动运行。
+- 只接受 `full` 与 `incremental`。变量缺失或取值无效时 manifest 不写 `runScope`；平台不是 win32 / darwin 时也不组合，只有测试池跑的 Linux 例外（两边都写 `*-linux-farm`）。这两种情况都不上报 `run_type`（多维表格写空，报告平台不传），例如本地手动运行。
 - 上传时不读环境变量：Windows 汇总 job 运行在另一台 Linux runner 上，没有分片的 job 变量，只能从 artifact 中的 manifest 读取。
 - `run_type` 表示入口类型，不表示实际 spec 数量。手动全量 job 在 Web pipeline 中覆盖 `ZCODE_E2E_SPEC` 时仍是 `full-*`；实际运行的 spec 见 manifest 的 `configuredSpecs`。
 

@@ -3,14 +3,17 @@ import { CodingPlanEntryButton } from "@/settings/CodingPlanEntryButton.js";
 import {
   BIGMODEL_PROVIDER_ID,
   isStartPlanModelProviderId,
+  isIndividualCodingPlanModelProviderId,
   resolveModelProviderFamilySpecByProviderId,
   type UsageEntitlementSubscriptionDetail,
   type UsageQuotaLimit,
   type ZCodeAccountAccess,
   type ZCodeProviderAccountAccess,
 } from "@zcode/shared";
-import { InfoIcon, LoaderCircle } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { InfoIcon, LoaderCircle, RefreshCwIcon } from "lucide-react";
+import { useCallback, useState, type ReactNode } from "react";
+import { useZCodeStoreWithDefault } from "@/store/StoreProvider.js";
+import { CodingPlanEmbeddedWebviewDialog } from "@/settings/CodingPlanEmbeddedWebviewDialog.js";
 import { Button } from "@/components/ui/button.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { logger } from "@/logger.js";
@@ -23,6 +26,13 @@ import {
 } from "@/CodingPlanBillingDiscount.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useCodingPlanQuotaResetUi } from "@/hooks/useCodingPlanQuotaResetUi.js";
+import { useCodingPlanCredits } from "@/hooks/useUsageEntitlement.js";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip.js";
 import { formatQuotaResetTime, isSameLimitCategory } from "@/lib/codingPlanQuotaPresentation.js";
 import {
   mergeCodingPlanQuotaResetOpportunityBadges,
@@ -652,10 +662,228 @@ export function CodingPlanStatusPanel({
     <div className="space-y-3">
       {planCards}
 
+      {usageDetailsVisible &&
+      isIndividualCodingPlanModelProviderId(providerId) &&
+      !isDisconnected &&
+      !isChecking &&
+      !isUnsupported ? (
+        <CodingPlanCreditsCard
+          providerId={providerId}
+          accountAccess={quotaResetAccountAccess}
+          active={isPurchased}
+          onOpenExternal={onOpenPurchase}
+        />
+      ) : null}
+
       {startPlanCardVisible && !startPlanPreview.loading && startPlanPreview.preview ? (
         <StartPlanCard preview={startPlanPreview.preview} />
       ) : null}
     </div>
+  );
+}
+
+function CodingPlanCreditsCard({
+  providerId,
+  accountAccess,
+  active,
+  onOpenExternal,
+}: {
+  providerId: CodingPlanProviderId;
+  accountAccess?: ZCodeProviderAccountAccess | ZCodeAccountAccess;
+  active: boolean;
+  onOpenExternal?: (url: string) => void;
+}) {
+  const { intl, locale } = useZCodeIntl();
+  const credits = useCodingPlanCredits({
+    preferredProviderId: providerId,
+    accountAccess,
+    enabled: active,
+  });
+  const authScope = useZCodeStoreWithDefault(
+    (store) => `${store.user?.id}:${store.authSessionSeq}`,
+    "unscoped",
+  );
+  const [page, setPage] = useState<{ tab: "purchase" | "history"; scope: string } | null>(null);
+  const refreshCredits = credits.refresh;
+  const purchased = useCallback(() => {
+    void refreshCredits();
+  }, [refreshCredits]);
+  const [hintOpen, setHintOpen] = useState(false);
+  const [hintPinned, setHintPinned] = useState(false);
+  const message = (id: string) => intl.formatMessage({ id: `codingPlan.credits.${id}` });
+  const balance = credits.snapshot?.balance;
+  const { canPurchase, unavailableReason } = credits.purchaseEligibility;
+  const used =
+    balance && balance.packageCount > 0 && balance.remainingPercent !== null
+      ? Math.min(100, Math.max(0, 100 - balance.remainingPercent))
+      : null;
+  // 平台返回剩余百分比。转换后不足 1% 的真实消耗显示 1%，不能冒充完全未使用。
+  const displayedUsed = used !== null ? (used > 0 && used < 1 ? 1 : Math.round(used)) : null;
+  const rulesUrl = providerId.includes("zai")
+    ? "https://docs.z.ai/devpack/overview"
+    : "https://docs.bigmodel.cn/cn/coding-plan/credits-pack";
+  const closeHint = () => {
+    setHintOpen(false);
+    setHintPinned(false);
+  };
+
+  return (
+    <>
+      <section
+        data-testid="coding-plan-credits-card"
+        hidden={!credits.rolloutEnabled}
+        className="rounded-xl border border-border p-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1">
+            <h3 className="text-ui-lg font-semibold">{message("title")}</h3>
+            <TooltipProvider>
+              <Tooltip open={hintOpen || hintPinned} onOpenChange={setHintOpen}>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    data-testid="credits-info"
+                    aria-label={message("info")}
+                    className="inline-flex size-5 items-center justify-center rounded-full text-foreground-subtle"
+                    onClick={() => {
+                      setHintPinned(!hintPinned);
+                      setHintOpen(!hintPinned);
+                    }}
+                  >
+                    <InfoIcon className="size-3.5" />
+                  </button>
+                </TooltipTrigger>
+                {/* 规则是段落；覆盖通用 Tooltip 的横排，避免链接被挤成独立窄列。 */}
+                <TooltipContent
+                  side="top"
+                  align="start"
+                  collisionPadding={8}
+                  className="block max-w-[min(22rem,calc(100vw-2rem))] text-ui-sm leading-relaxed"
+                  onEscapeKeyDown={closeHint}
+                  onPointerDownOutside={closeHint}
+                >
+                  <span>{message("rules")} </span>
+                  <a
+                    href={rulesUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="credits-rules"
+                    className="text-usage-chart-1 underline underline-offset-2"
+                    onClick={(event) => {
+                      if (onOpenExternal) {
+                        event.preventDefault();
+                        onOpenExternal(rulesUrl);
+                      }
+                    }}
+                  >
+                    {message("rulesLink")}
+                  </a>
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          </div>
+          <div className="flex flex-wrap items-center gap-1">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              data-testid="credits-refresh"
+              aria-label={intl.formatMessage({ id: "common.refresh" })}
+              disabled={!active || credits.loading}
+              onClick={() => {
+                void credits.refresh();
+              }}
+            >
+              <RefreshCwIcon className={credits.loading ? "size-3.5 animate-spin" : "size-3.5"} />
+            </Button>
+            <Button
+              variant="ghost"
+              data-testid="credits-history"
+              disabled={!accountAccess}
+              onClick={() => setPage({ tab: "history", scope: authScope })}
+            >
+              {message("history")}
+            </Button>
+            <Button
+              variant="outline"
+              data-testid="credits-buy"
+              disabled={!canPurchase || !accountAccess}
+              onClick={() => {
+                void credits.canOpenPurchase().then((open) => {
+                  if (open) setPage({ tab: "purchase", scope: authScope });
+                });
+              }}
+            >
+              {message("buy")}
+            </Button>
+          </div>
+        </div>
+        {!active ? (
+          <p className="mt-3 text-ui-sm text-foreground-subtle">{message("planRequired")}</p>
+        ) : credits.loading && !credits.snapshot ? (
+          <p className="mt-3 text-ui-sm text-foreground-subtle">
+            {intl.formatMessage({ id: "common.loading" })}
+          </p>
+        ) : !balance ? (
+          <p role="status" className="mt-3 text-ui-sm text-foreground-subtle">
+            {message("loadFailed")}
+          </p>
+        ) : balance.packageCount === 0 ? (
+          <p className="mt-3 text-ui-sm text-foreground-subtle">{message("empty")}</p>
+        ) : (
+          <>
+            <div className="mt-4 flex items-baseline gap-2">
+              <span className="text-ui-xl font-semibold tabular-nums">
+                {displayedUsed === null
+                  ? "—"
+                  : `${new Intl.NumberFormat(locale).format(displayedUsed)}%`}
+              </span>
+              <span className="text-ui-sm text-foreground-subtle">{message("used")}</span>
+            </div>
+            {displayedUsed !== null ? (
+              <div
+                role="progressbar"
+                aria-label={message("used")}
+                aria-valuenow={displayedUsed}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                className="mt-2 h-1.5 overflow-hidden rounded-full bg-secondary"
+              >
+                <div
+                  className="h-full rounded-full bg-usage-chart-3"
+                  style={{ width: `${displayedUsed}%` }}
+                />
+              </div>
+            ) : null}
+            {balance.nearestExpireTime ? (
+              <p className="mt-3 text-ui-sm text-foreground-subtle">
+                {intl.formatMessage(
+                  { id: "codingPlan.credits.expires" },
+                  { time: balance.nearestExpireTime },
+                )}
+              </p>
+            ) : null}
+          </>
+        )}
+        {unavailableReason ? (
+          <p className="mt-2 text-ui-sm text-foreground-subtle">{message(unavailableReason)}</p>
+        ) : null}
+      </section>
+      {page && page.scope === authScope && (
+        <CodingPlanEmbeddedWebviewDialog
+          key={`${authScope}:${providerId}`}
+          open
+          providerId={providerId}
+          creditsTab={page.tab}
+          onOpenChange={(open) => {
+            if (!open) {
+              setPage(null);
+              void refreshCredits();
+            }
+          }}
+          onPurchaseComplete={purchased}
+        />
+      )}
+    </>
   );
 }
 

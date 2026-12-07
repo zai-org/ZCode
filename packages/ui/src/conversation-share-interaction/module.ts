@@ -12,6 +12,7 @@ export const conversationShareInteractionModule = {
     "ConversationSharePopover.tsx",
     "ConversationShareExpiryPicker.tsx",
     "ConversationSharePreflightStatus.tsx",
+    "ConversationShareWarningGroups.tsx",
     "conversationSharePopoverActions.ts",
     "conversationSharePreflightRequest.ts",
     "conversationSharePreflightResponse.ts",

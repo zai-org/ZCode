@@ -32,10 +32,11 @@ export function createSession(db: DatabaseSync, input: CreateSessionInput): Sess
         title, title_source, title_message_id, version,
         share_url, summary_additions, summary_deletions, summary_files, summary_diffs,
         revert, permission, time_created, time_updated, time_title_updated,
-        time_compacting
-      ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, null, null, null, null, null, ?, ?, ?, ?, null)
+        time_compacting, owner_project_path
+      ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, null, null, null, null, null, ?, ?, ?, ?, null, ?)
       on conflict(id) do update set
         project_id = excluded.project_id,
+        owner_project_path = coalesce(session.owner_project_path, excluded.owner_project_path),
         workspace_id = excluded.workspace_id,
         parent_id = excluded.parent_id,
         trace_id = coalesce(session.trace_id, excluded.trace_id),
@@ -71,15 +72,13 @@ export function createSession(db: DatabaseSync, input: CreateSessionInput): Sess
     timeCreated,
     timeUpdated,
     input.titleSource || input.titleMessageID ? timeUpdated : null,
+    input.ownerProjectPath ?? null,
   );
 
   return mustGetSession(db, input.id);
 }
 
-export async function updateSession(
-  db: DatabaseSync,
-  input: UpdateSessionInput,
-): Promise<SessionInfo> {
+export function updateSession(db: DatabaseSync, input: UpdateSessionInput): SessionInfo {
   const fields: string[] = [];
   const values: SQLInputValue[] = [];
   const set = (column: string, value: SQLInputValue | undefined) => {
@@ -625,10 +624,10 @@ export function inspectSessionDeletions(
   );
   const factQuery = db.prepare("select id,time_updated,time_deleted from session where id=?");
   const sessionWorkspace = db.prepare(
-    "select directory as path,workspace_id as identity from session where id=?",
+    "select directory as path,workspace_id as identity,owner_project_path as owner from session where id=?",
   );
   const purgeWorkspace = db.prepare(
-    "select workspace_path as path,workspace_identity as identity from session_purge where session_id=?",
+    "select workspace_path as path,workspace_identity as identity,owner_project_path as owner from session_purge where session_id=?",
   );
   return roots.map((state) => {
     const { ids, receipt, forks } = state;
@@ -640,11 +639,21 @@ export function inspectSessionDeletions(
     for (const ref of orderedReferences)
       ref.referrers.sort((a, b) => a.sessionId.localeCompare(b.sessionId));
     const facts = ids.map((id) => factQuery.get(id));
+    const workspace = purgeWorkspace.get(state.root) ?? sessionWorkspace.get(state.root);
     const revision = createHash("sha256")
-      .update(JSON.stringify({ ids, facts, forks, references: orderedReferences, pendingWork }))
+      .update(
+        JSON.stringify({
+          ids,
+          facts,
+          forks,
+          references: orderedReferences,
+          pendingWork,
+          workspace,
+        }),
+      )
       .digest("hex");
-    const workspace = sessionWorkspace.get(state.root) ?? purgeWorkspace.get(state.root);
     return {
+      ownerProjectPath: (workspace?.owner ?? undefined) as string | undefined,
       workspacePath: workspace?.path as string | undefined,
       workspaceIdentity: (workspace?.identity ?? undefined) as string | undefined,
       revision,
@@ -667,7 +676,7 @@ export function beginSessionDeletion(
   revision: string,
   operationId: string,
   retained: Array<{ sessionId: SessionId; artifactId: string }>,
-  options: { scanArtifactReferences?: boolean } = {},
+  options: { scanArtifactReferences?: boolean; verifiedProjectPath?: string } = {},
 ): void {
   db.exec("begin immediate");
   try {
@@ -681,7 +690,7 @@ export function beginSessionDeletion(
       if (snapshot.revision !== revision || !snapshot.sessionIds.length)
         throw Object.assign(new Error("session-data.changed"), { code: "changed" });
       const insert = db.prepare(
-        "insert into session_purge(session_id,root_id,operation_id,retained_artifacts,workspace_path,workspace_identity,state) values(?,?,?,?,?,?,'deleting')",
+        "insert into session_purge(session_id,root_id,operation_id,retained_artifacts,workspace_path,workspace_identity,owner_project_path,state) values(?,?,?,?,?,?,?,'deleting')",
       );
       for (const id of snapshot.sessionIds)
         insert.run(
@@ -693,6 +702,7 @@ export function beginSessionDeletion(
           ),
           snapshot.workspacePath ?? "",
           snapshot.workspaceIdentity ?? null,
+          snapshot.ownerProjectPath ?? options.verifiedProjectPath ?? null,
         );
     }
     db.exec("commit");

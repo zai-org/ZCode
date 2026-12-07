@@ -184,7 +184,7 @@ recovered later.
 | 9001 | A facade callable may appear only as the callee of a direct call. | Sites are identity. `const f = planner.ask`, `const { read } = files`, `.bind`, passing `agent` as an argument: a call reached through an escaped function value has no site. |
 | 9001 | A value carrying a site-producing facade member may not be converted to a type that lacks it. | `planner as Askable` makes `.ask` resolve to the local interface, and the real call runs unsited. Checked at `as`, `satisfies`, argument to parameter, return, annotated binding, and assignment. |
 | 9002 | An `ask<T>` type must be expressible as a JSON schema. | `schema/` |
-| 9003 | `world.run`'s command is a string literal. | The confirmation window shows the command set; a runtime-built command has nothing to show. |
+| 9003 | `world.run`'s command is a string literal. | The confirmation window shows the command set (`collectWorldRunCommands().commands`). The engine checks the command name against that set before it dispatches each `run` request. |
 | 9004 | `phase()`'s name is a non-empty string literal, and the call is its own statement. | The name labels the confirmation graph; a marker in expression position has no rest-of-block to claim. |
 | 9005 | Two `agent()` sites may not share a literal name. | The name is the identity key an amended re-run matches its cache against. |
 | 9006 | An `agent("x")` inside a fan-out body has a fixed name for every element. | The run would fail with `DuplicateActorName` on the second element. |

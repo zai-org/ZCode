@@ -1,3 +1,9 @@
+import { structuredPatch } from "diff";
+import {
+  buildTurnFileChangeSummary,
+  recordTurnFileChange,
+} from "../src/runtime/helpers/turn-file-changes.js";
+import type { RuntimeTurnFileChangeMap } from "../src/runtime/types.js";
 import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -938,6 +944,65 @@ describe("file tool handlers", () => {
     expect(fs.files.get(filePath)).toBe("\tawait Load();\n  await Load();\n");
   });
 
+  it("captures an existing move destination before overwriting it", async () => {
+    const source = join(workspaceRoot, "old.txt");
+    const destination = join(workspaceRoot, "new.txt");
+    const fs = createMemoryFileSystem({ [source]: "old\n", [destination]: "destination\n" });
+    const mutations: NonNullable<
+      import("../src/tool/types.js").ToolExecutionResult["fileMutations"]
+    > = [];
+    const context = contextWith(fs);
+    context.recordFileMutation = (mutation) => mutations.push(mutation);
+    await applyPatchHandler(
+      {
+        patch_text:
+          "*** Begin Patch\n*** Update File: old.txt\n*** Move to: new.txt\n@@\n-old\n+new\n*** End Patch",
+      },
+      context,
+    );
+    expect(mutations).toMatchObject([
+      {
+        path: destination,
+        beforeContent: "destination\n",
+        afterContent: "new\n",
+        existedBefore: true,
+      },
+      { path: source, beforeContent: "old\n", afterContent: null, existedBefore: true },
+    ]);
+  });
+
+  it("records completed ApplyPatch writes even when a later file fails", async () => {
+    const fs = createMemoryFileSystem({ [filePath]: "old\n" });
+    const recorded: unknown[] = [];
+    const context = contextWith(fs);
+    context.recordFileMutation = (mutation) => recorded.push(mutation);
+    const originalWrite = fs.writeTextFile.bind(fs);
+    fs.writeTextFile = async (request, options) => {
+      if (request.path.endsWith("second.txt")) throw new Error("disk write failed");
+      return originalWrite(request, options);
+    };
+    await expect(
+      applyPatchHandler(
+        {
+          patch_text: [
+            "*** Begin Patch",
+            `*** Update File: ${filePath}`,
+            "@@",
+            "-old",
+            "+new",
+            "*** Add File: /workspace/second.txt",
+            "+second",
+            "*** End Patch",
+          ].join("\n"),
+        },
+        context,
+      ),
+    ).rejects.toThrow("disk write failed");
+    expect(recorded).toMatchObject([
+      { path: filePath, beforeContent: "old\n", afterContent: "new\n" },
+    ]);
+  });
+
   it("applies structured patches after verifying all hunks", async () => {
     const fs = createMemoryFileSystem({
       [filePath]: "one\n  two\nthree\n",
@@ -1446,3 +1511,81 @@ function contextWith(
     turnId: "turn_test",
   };
 }
+
+describe("Agent 文件归属连续性", () => {
+  it.each([
+    { states: ["old\n", "changed\n", null], additions: 0, deletions: 1 },
+    { states: ["old\n", null, "new\n"], additions: 1, deletions: 1 },
+  ])("删除与重建保持存在性和净变更: $states", ({ states, additions, deletions }) => {
+    const changes: RuntimeTurnFileChangeMap = new Map();
+    states.slice(1).forEach((afterContent, index) =>
+      recordTurnFileChange(changes, {
+        path: "file.txt",
+        toolName: "ApplyPatch",
+        beforeContent: states[index]!,
+        afterContent,
+        structuredPatch: [],
+      }),
+    );
+    const summary = buildTurnFileChangeSummary(changes);
+    expect(summary).toMatchObject({ files: 1, additions, deletions, version: 2 });
+    expect(summary?.discontinuous).toBeUndefined();
+  });
+
+  it("外部内容插入后只累计各次工具 patch，不把外部行算入 Agent", () => {
+    const changes: RuntimeTurnFileChangeMap = new Map();
+    for (const [beforeContent, afterContent] of [
+      ["", "agent-1\n"],
+      ["external\nagent-1\n", "external\nagent-1\nagent-2\n"],
+    ]) {
+      recordTurnFileChange(changes, {
+        messageId: "a",
+        path: "file.txt",
+        toolName: "Edit",
+        beforeContent: beforeContent!,
+        afterContent: afterContent!,
+        structuredPatch: structuredPatch("file.txt", "file.txt", beforeContent!, afterContent!)
+          .hunks,
+      });
+    }
+    expect(buildTurnFileChangeSummary(changes, "a")).toMatchObject({
+      files: 1,
+      additions: 2,
+      deletions: 0,
+      version: 2,
+      discontinuous: true,
+    });
+  });
+  it("删除后重建仍按轮首到轮末计算，其他产品轮独立", () => {
+    const changes: RuntimeTurnFileChangeMap = new Map();
+    for (const [beforeContent, afterContent] of [
+      ["old\n", null],
+      [null, "new\n"],
+    ] as const) {
+      recordTurnFileChange(changes, {
+        messageId: "a",
+        path: "file.txt",
+        toolName: "ApplyPatch",
+        beforeContent,
+        afterContent,
+        structuredPatch: structuredPatch(
+          "file.txt",
+          "file.txt",
+          beforeContent ?? "",
+          afterContent ?? "",
+        ).hunks,
+      });
+    }
+    recordTurnFileChange(changes, {
+      messageId: "b",
+      path: "other.txt",
+      toolName: "Write",
+      beforeContent: null,
+      afterContent: "other\n",
+      structuredPatch: [],
+    });
+    const summary = buildTurnFileChangeSummary(changes, "a");
+    expect(summary).toMatchObject({ files: 1, additions: 1, deletions: 1, version: 2 });
+    expect(summary?.discontinuous).toBeUndefined();
+  });
+});

@@ -246,10 +246,14 @@ describe("Todo 70：模型选择残缺不阻止历史打开", () => {
       if (index >= 2) expect(config.model).toBe("");
       else {
         expect(config.model).toBe(UPSTREAM_MODEL);
-        // 模型与思考已合并为同一入口；缺档位显示横线，不能伪装成第一档“关闭”。
+        // 模型与思考已合并为同一入口；已有任务冷恢复不补档，缺档位留空并显示空档位图标，
+        // 不能伪装成第一档“关闭”，也不再显示「—」（docs/composer-model-thinking.md 空档位提示）。
         const modelTrigger = await $(`[data-testid="${TID_CHAT_MODEL_SELECT_TRIGGER}"]`);
         expect(await modelTrigger.getAttribute("aria-label")).not.toMatch(/关闭|Disabled|Off/u);
-        expect(await modelTrigger.$("[data-composer-thought-label]").getText()).toBe("—");
+        await modelTrigger
+          .$("[data-composer-thought-empty] svg")
+          .waitForExist({ timeout: 10000, timeoutMsg: `DB109 第 ${index} 组没有显示空档位图标` });
+        expect(await modelTrigger.getText()).not.toContain("—");
       }
       await browser.saveScreenshot(`.e2e-artifacts/todo70-unbound-${index}.png`);
       await selectModel();

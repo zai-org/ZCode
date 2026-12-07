@@ -68,6 +68,10 @@ ProjectNode 从同一 dnd-kit active/over 派生项目插入蓝线的位置；�
 
 首发完成接线见 `docs/task-first-submit-visibility.md`：共享目录接收真实 Host 行后，同次提交目录与既有详情回调；并发失效合并为后续读取，不能持续取消在途结果。服务换代/卸载取消旧结果及待完成导航。
 
+首发提升成功后调用目录 owner 的一次性 `revealTask` 展示意图。侧栏仅在完整活动会话身份及原视图仍匹配时消费，复用原折叠、分页和虚拟化 owner；等实际行及展开布局可用后，仅滚动侧栏 viewport，优先同时展示所属标题和会话。取消或消费后不随任务更新重新展开/滚动，不改变导航、Host 事实、排序、键盘焦点和未读筛选。
+
+定位 Context 只消费稳定任务地址及显示归属，不携带 Host 行活动；整个侧栏含 viewport 外的吸顶标题都能取消待定位，包括尚在等待分组归属时。
+
 ## 侧栏视图
 
 插件市场下胶囊按钮打开原全局搜索，旁侧筛选仅 projects / timeline。偏好 owner 保存 view，默认 projects，忽略旧 sort/time 偏好，保留展开状态。项目与 composer 读取当前控制端侧栏偏好的复合身份顺序。projects 保留全局置顶和运行优先；timeline 只取未归档任务（含置顶与已删除项目历史），按 CLI updatedAt / createdAt / taskId 倒序和完整身份稳定排序，20/+20；分页后只插入本地日历日期标题，不显示项目/Host 分组、不重排、不改变任务 key。最近更新向共享 TaskList 显式传递 timeline 行样式，显示标题、绑定 cwd 末级名、相对时间；无状态不显示圆点但保留对齐槽；按项目保留 default 行。筛选两项左侧使用 Folder/Clock，右侧保留单选勾。选择器和行渲染使用同一模式，不能再次按运行状态排序。切换只修改本客户端偏好，不改导航、归属、Host/CLI 时间或 continuous/replayable 边界。详见 virtual-project-design 的 SBV01–SBV06。

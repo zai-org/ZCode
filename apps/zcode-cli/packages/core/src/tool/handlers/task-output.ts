@@ -213,6 +213,10 @@ function formatTaskActivity(activity: NonNullable<TaskOutputTask["activity"]>): 
     `<last_progress_at>${activity.last_progress_at}</last_progress_at>`,
     `<no_progress_for_ms>${Math.floor(activity.no_progress_for_ms)}</no_progress_for_ms>`,
   ];
+  // parked 时无进展时长照常增长，这一行说明它在等自己的后台工作、不是卡住（07-subagent.md「子代理自己的后台工作」）。
+  if (activity.parked) {
+    lines.push("<parked>true</parked>");
+  }
   if (activity.waiting_for_permission) {
     lines.push("<waiting_for_permission>true</waiting_for_permission>");
   }

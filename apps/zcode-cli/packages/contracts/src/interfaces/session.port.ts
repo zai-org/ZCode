@@ -211,6 +211,8 @@ export interface BackgroundTaskInfo {
   childSessionId?: string;
   blocked?: boolean;
   blockedReason?: string;
+  /** 后台子代理 parked：这一轮已结束，在等它自己的后台工作；任务仍是 running。 */
+  parked?: boolean;
   cancellable?: boolean;
   cancelRequestedAt?: Date;
   command?: string;
@@ -415,6 +417,8 @@ export interface TurnInputIntentMetadata {
   queueItemId: string;
   clientId: string;
   kind: TurnSteerCommandKind;
+  /** 已解析的结构化输入以 kind 为准；独立 CLI 的默认模型 intent 不等于已解析 slash。缺省保持旧 raw 语法。 */
+  inputSyntax?: "resolved" | "legacy";
   /** transcript hydration 贯穿完整 ConversationInputIntent 的 canonical command text。 */
   text?: string;
   /** Admission 时固定；Queue/Guide 后续不得重新读取 Composer 或 Session 最新选择。 */

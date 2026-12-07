@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { McpSource, ZCodeMcpServer } from "@zcode/shared";
+import { TID_MCP_FORM_ISOLATION_SWITCH, TID_MCP_FORM_SAVE_BUTTON } from "@zcode/shared/test-ids";
 import { Button } from "@/components/ui/button.js";
 import { Input } from "@/components/ui/input.js";
 import {
@@ -9,7 +10,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select.js";
-import { useZCodeIntl } from "@/i18n/IntlProvider.js";
+import { Switch } from "@/components/ui/switch.js";
+import { useZCodeIntl, type IntlInstance } from "@/i18n/IntlProvider.js";
 import { PluginScopeMenu } from "@/settings/PluginScopeMenu.js";
 import type { ConfigWorkspaceTarget } from "@/workspace-config-catalog/index.js";
 import { SettingsFormTextarea } from "@/settings/SettingsFormTextarea.js";
@@ -22,7 +24,28 @@ import {
   serverToForm,
   type FormState,
   type McpEditorMode,
+  McpJsonDraftError,
 } from "./mcpSettingsShared.js";
+
+/** JSON 草稿解析失败的提示。结构问题按 reason 翻译；JSON 语法错误保留引擎原文（带出错位置）。 */
+function formatMcpJsonDraftError(
+  intl: Pick<IntlInstance, "formatMessage">,
+  error: unknown,
+): string {
+  if (error instanceof McpJsonDraftError) {
+    switch (error.reason) {
+      case "multipleServers":
+        return intl.formatMessage({ id: "settings.mcp.form.jsonMultipleServers" });
+      case "invalidServerConfig":
+        return intl.formatMessage({ id: "settings.mcp.form.jsonInvalidServerConfig" });
+      case "missingServerName":
+        return intl.formatMessage({ id: "settings.mcp.form.jsonMissingServerName" });
+    }
+  }
+  return error instanceof Error
+    ? error.message
+    : intl.formatMessage({ id: "settings.mcp.form.jsonParseError" });
+}
 
 function McpFormFieldLabel({ children }: { children: string }) {
   return (
@@ -124,11 +147,7 @@ export function McpServerForm({
       setJsonError(null);
       previousEditorModeRef.current = editorMode;
     } catch (error) {
-      setJsonError(
-        error instanceof Error
-          ? error.message
-          : intl.formatMessage({ id: "settings.mcp.form.jsonParseError" }),
-      );
+      setJsonError(formatMcpJsonDraftError(intl, error));
       onEditorModeChange(previousMode);
     }
   }, [editorMode, intl, onEditorModeChange]);
@@ -152,11 +171,7 @@ export function McpServerForm({
 
         onSave(parsedForm, initial);
       } catch (error) {
-        setJsonError(
-          error instanceof Error
-            ? error.message
-            : intl.formatMessage({ id: "settings.mcp.form.jsonParseError" }),
-        );
+        setJsonError(formatMcpJsonDraftError(intl, error));
       }
       return;
     }
@@ -333,6 +348,22 @@ export function McpServerForm({
             </div>
           )}
 
+          <div className="space-y-1">
+            <label className="flex items-center gap-2">
+              <Switch
+                checked={form.isolation === "workspace"}
+                onCheckedChange={(checked) => update({ isolation: checked ? "workspace" : "" })}
+                data-testid={TID_MCP_FORM_ISOLATION_SWITCH}
+              />
+              <span className="text-ui-base font-medium text-foreground-subtle">
+                {intl.formatMessage({ id: "settings.mcp.form.shareProcess" })}
+              </span>
+            </label>
+            <p className="text-ui-sm text-foreground-subtle">
+              {intl.formatMessage({ id: "settings.mcp.form.shareProcessHint" })}
+            </p>
+          </div>
+
           {form.type === "stdio" ? (
             <>
               <div className="space-y-1.5">
@@ -410,7 +441,12 @@ export function McpServerForm({
           ) : undefined
         }
       >
-        <Button size="lg" disabled={!canSave} onClick={handleSaveClick}>
+        <Button
+          size="lg"
+          disabled={!canSave}
+          onClick={handleSaveClick}
+          data-testid={TID_MCP_FORM_SAVE_BUTTON}
+        >
           {intl.formatMessage({ id: "common.save" })}
         </Button>
         <Button variant="ghost" size="lg" onClick={onCancel}>

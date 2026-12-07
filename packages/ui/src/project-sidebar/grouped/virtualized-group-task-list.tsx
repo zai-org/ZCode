@@ -1,7 +1,9 @@
 import { buildTaskWorkspaceKey } from "@/lib/taskQueryCache.js";
 import type { ProjectTask as ZCodeTaskMeta } from "@/project-sidebar/contract.js";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
+import { matchesRevealTask } from "@/project-sidebar/task-reveal.js";
+import { ProjectTaskListContext } from "@/project-sidebar/ProjectTaskListContext.js";
 
 import { GroupedTaskItem } from "@/project-sidebar/grouped/task-item.js";
 import { taskKey } from "@/project-sidebar/grouped/ids.js";
@@ -86,6 +88,17 @@ export function VirtualizedGroupedTaskList({
   const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
   const shouldVirtualize = shouldVirtualizeGroupedTasks(tasks.length);
+  const reveal = useContext(ProjectTaskListContext).revealTask;
+  const revealIndex = reveal ? tasks.findIndex((task) => matchesRevealTask(task, reveal)) : -1;
+  const rangeExtractor = useCallback(
+    (range: Parameters<typeof defaultRangeExtractor>[0]) => {
+      const indices = defaultRangeExtractor(range);
+      return revealIndex >= 0 && !indices.includes(revealIndex)
+        ? [...indices, revealIndex].sort((a, b) => a - b)
+        : indices;
+    },
+    [revealIndex],
+  );
   const getItemKey = useCallback(
     (index: number) => taskKey(tasks[index] ?? { workspacePath: "", taskId: String(index) }),
     [tasks],
@@ -140,6 +153,7 @@ export function VirtualizedGroupedTaskList({
     getScrollElement: () => scrollElement,
     estimateSize: () => GROUPED_TASK_ROW_ESTIMATE_PX,
     getItemKey,
+    rangeExtractor,
     overscan: GROUPED_TASK_VIRTUALIZATION_OVERSCAN,
     scrollMargin,
     scrollToFn: scrollGroupedTaskVirtualizerToOffset,

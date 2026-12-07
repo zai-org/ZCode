@@ -1,8 +1,9 @@
 /* eslint-disable max-lines */
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve, sep } from "node:path";
 import type {
+  GitBranchComparisonTruncation,
   GitBranchMutationAction,
   GitBranchMutationIssue,
   GitBranchMutationResult,
@@ -25,6 +26,7 @@ import {
   DEFAULT_GIT_PUSH_OUTPUT_BYTES,
   DEFAULT_GIT_PUSH_TIMEOUT_MS,
   getGitNullDevicePath,
+  isPathInWorkspaceScope,
   normalizeGitPath,
   normalizeWorkspaceInRepoPath,
 } from "../config.js";
@@ -35,6 +37,7 @@ import {
 import {
   buildUntrackedTextDiffResult,
   buildUntrackedStats,
+  dropIncompleteNumstatRecord,
   ensureGitCommandSucceeded,
   ensureRepositoryAvailable,
   fileExists,
@@ -45,20 +48,25 @@ import {
   parseGitBranchMutationIssues,
   parseGitConfigValue,
   parseNumstat,
+  parseShortstat,
   parseStatusPorcelain,
   toInvalidBranchNameIssue,
   toDiffResult,
 } from "./gitCliHelpers.js";
 import {
   createEmptySummary,
+  GitBranchComparisonError,
   type GitBranchComparisonChange,
   type GitBranchComparisonSnapshot,
   type GitCliRepo,
   type GitCommitGraphSnapshot,
+  type GitLineStat,
   type GitResolvedRepository,
+  type GitStatusEntry,
   type GitStatusSnapshot,
 } from "./gitCliTypes.js";
 
+export { GitBranchComparisonError } from "./gitCliTypes.js";
 export type {
   GitBranchComparisonChange,
   GitBranchComparisonSnapshot,
@@ -213,38 +221,223 @@ async function readGitBlobPreviewContent({
   return result.stdout;
 }
 
-async function readBranchDiffContents({
-  commandProvider,
-  repoRoot,
-  repoRelativePath,
-  trackingBranchName,
-}: {
-  commandProvider: GitCommandProvider;
-  repoRoot: string;
-  repoRelativePath: string;
-  trackingBranchName: string;
-}): Promise<GitDiffContents | null> {
-  const mergeBaseResult = await commandProvider.run({
+async function resolveBranchComparisonBase(
+  commandProvider: GitCommandProvider,
+  repoRoot: string,
+  trackingBranchName: string | null,
+  branchName: string | null,
+): Promise<string> {
+  // 无 upstream 不代表没有本地修改；列表和预览统一比较 HEAD，unborn 仓库比较空树。
+  if (!trackingBranchName) {
+    const head = await commandProvider.run({
+      cwd: repoRoot,
+      args: ["rev-parse", "--verify", "--quiet", "HEAD"],
+    });
+    ensureGitCommandSucceeded("git rev-parse HEAD", head, [0, 1]);
+    if (head.exitCode === 0) return head.stdout.trim();
+    const emptyTree = await commandProvider.run({
+      cwd: repoRoot,
+      args: ["hash-object", "-t", "tree", getGitNullDevicePath()],
+    });
+    ensureGitCommandSucceeded("git hash-object empty tree", emptyTree);
+    return emptyTree.stdout.trim();
+  }
+  const result = await commandProvider.run({
     cwd: repoRoot,
     args: ["merge-base", trackingBranchName, "HEAD"],
     timeoutMs: DEFAULT_GIT_COMMAND_TIMEOUT_MS,
     maxOutputBytes: DEFAULT_GIT_OUTPUT_BYTES,
   });
-  const mergeBase = mergeBaseResult.exitCode === 0 ? mergeBaseResult.stdout.trim() : "";
-  const beforeContent = await readGitBlobPreviewContent({
-    commandProvider,
-    repoRoot,
-    ref: mergeBase || trackingBranchName,
-    repoRelativePath,
-  });
-  const afterContent = await readGitBlobPreviewContent({
-    commandProvider,
-    repoRoot,
-    ref: "HEAD",
-    repoRelativePath,
-  });
+  // 没有共同提交时 merge-base 退出码为 1，且 stdout/stderr 都为空；引用无效是 128 并带 fatal。
+  // 原来两者都被拼成 "failed: exitCode=1"，用户看不出是上游选错。这里单独抛出带错误码的错误。
+  if (
+    !result.timedOut &&
+    !result.outputTruncated &&
+    result.exitCode === 1 &&
+    !result.stdout.trim() &&
+    !result.stderr.trim()
+  ) {
+    throw new GitBranchComparisonError({
+      code: "no-common-history",
+      branchName,
+      trackingBranchName,
+    });
+  }
+  ensureGitCommandSucceeded("git merge-base upstream HEAD", result);
+  return result.stdout.trim();
+}
 
-  return toCompleteDiffContents(beforeContent, afterContent);
+/**
+ * 把仓库相对路径作为字面 pathspec 交给 Git。
+ * Git 默认把 pathspec 当通配模式：目录名为 `sub*` 时会同时匹配 `subx/`，把 workspace 外的改动
+ * 算进来；`[`、`?` 同理。`top` 固定从仓库根解析，`literal` 关闭通配。
+ */
+function toLiteralPathspec(repoRelativePath: string): string {
+  return `:(top,literal)${repoRelativePath}`;
+}
+
+/** 分支对比的 Git pathspec：仓库根目录不限定，子目录 workspace 只看该目录。 */
+function toWorkspacePathspec(workspaceInRepoPath: string): string[] {
+  return workspaceInRepoPath === "." ? [] : [toLiteralPathspec(workspaceInRepoPath)];
+}
+
+// 只在 numstat 被截断时执行：shortstat 输出只有一行，能给出真实总数。
+// 范围与列表一致：按 workspace 子目录限定，并加上同范围内的未跟踪文件统计。
+async function readTruncatedBranchTotal(
+  commandProvider: GitCommandProvider,
+  status: GitStatusSnapshot,
+  baseRef: string,
+  untrackedAdjustment: { files: number; added: number; removed: number },
+): Promise<GitBranchComparisonTruncation["total"]> {
+  const scope = status.resolution.workspaceInRepoPath;
+  const result = await commandProvider.run({
+    cwd: status.resolution.repoRoot,
+    args: ["diff", "--shortstat", "--find-renames", baseRef, "--", ...toWorkspacePathspec(scope)],
+    timeoutMs: DEFAULT_GIT_COMMAND_TIMEOUT_MS,
+    maxOutputBytes: DEFAULT_GIT_OUTPUT_BYTES,
+  });
+  if (result.timedOut || result.outputTruncated || result.exitCode !== 0) {
+    log.warn(
+      undefined,
+      `branch comparison total unavailable repoRoot=${status.resolution.repoRoot} exitCode=${result.exitCode} timedOut=${result.timedOut}`,
+    );
+    return null;
+  }
+
+  // shortstat 不含未跟踪文件。修正量由 getBranchComparison 按列表的同一套归并规则算出：
+  // 新文件计 1 个文件；“删除后重建”的文件已作为删除记录计入 shortstat，只把删除记录换成
+  // 基点内容到工作文件的差异，不再多算一个文件。原来直接累加全部未跟踪统计，重建文件被算两次。
+  const total = parseShortstat(result.stdout);
+  return {
+    files: total.files + untrackedAdjustment.files,
+    added: total.added + untrackedAdjustment.added,
+    removed: total.removed + untrackedAdjustment.removed,
+  };
+}
+
+/**
+ * 截断时 numstat 只读到前一部分，落在截断点之后的“删除后重建”文件查不到删除记录。
+ * 按路径分批向 Git 补查这些未跟踪路径在基点到工作目录的记录；有记录说明基点里存在该文件。
+ */
+async function readBranchRecordsForPaths(
+  commandProvider: GitCommandProvider,
+  repoRoot: string,
+  baseRef: string,
+  paths: readonly string[],
+): Promise<Map<string, GitLineStat>> {
+  const records = new Map<string, GitLineStat>();
+  for (let start = 0; start < paths.length; start += CONFLICTED_STATS_BATCH_SIZE) {
+    const batch = paths.slice(start, start + CONFLICTED_STATS_BATCH_SIZE);
+    const result = await commandProvider.run({
+      cwd: repoRoot,
+      args: ["diff", "--numstat", "-z", baseRef, "--", ...batch.map(toLiteralPathspec)],
+      timeoutMs: DEFAULT_GIT_COMMAND_TIMEOUT_MS,
+      maxOutputBytes: DEFAULT_GIT_OUTPUT_BYTES,
+    });
+    if (result.timedOut || result.outputTruncated || result.exitCode !== 0) {
+      // 补查失败时这一批按新文件处理：列表与总数仍用同一结论，只是无法识别重建。
+      log.warn(
+        undefined,
+        `branch records for untracked paths unavailable repoRoot=${repoRoot} exitCode=${result.exitCode} timedOut=${result.timedOut}`,
+      );
+      continue;
+    }
+    for (const [path, stat] of parseNumstat(result.stdout)) records.set(path, stat);
+  }
+  return records;
+}
+
+// 删除后重新创建的文件在 status 中是未跟踪，但上游仍有旧内容。
+// 只对这种重叠路径比较旧内容和工作文件，不能把删除记录覆盖成全新文件。
+async function compareRestoredBranchFile(
+  commandProvider: GitCommandProvider,
+  repoRoot: string,
+  absolutePath: string,
+  beforeContent: string,
+  numstat: boolean,
+) {
+  const directory = await mkdtemp(join(tmpdir(), "git-branch-diff-"));
+  try {
+    const beforePath = join(directory, "before");
+    await writeFile(beforePath, beforeContent);
+    return await commandProvider.run({
+      cwd: repoRoot,
+      args: [
+        "diff",
+        "--no-index",
+        ...(numstat ? ["--numstat", "-z"] : ["--no-color", "--binary"]),
+        "--",
+        beforePath,
+        absolutePath,
+      ],
+      timeoutMs: DEFAULT_GIT_DIFF_TIMEOUT_MS,
+      maxOutputBytes: DEFAULT_GIT_DIFF_BYTES,
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+// 冲突文件在 index 中没有 stage 0：`git diff -- <path>` 输出 `diff --cc` 合并格式（`@@@` 与两列前缀），
+// 预览组件只认 `diff --git`，会把整段 patch 当元信息原样显示，红绿行也按第一列前缀错位；
+// `git show :<path>` 也会失败，全文对比随之关闭。卡片行数原来固定写 0/0。
+// 冲突文件统一改为比较 HEAD 到工作目录，patch、全文和行数用同一范围。
+async function isUnmergedPath(
+  commandProvider: GitCommandProvider,
+  repoRoot: string,
+  repoRelativePath: string,
+): Promise<boolean> {
+  const result = await commandProvider.run({
+    cwd: repoRoot,
+    args: ["ls-files", "--unmerged", "-z", "--", toLiteralPathspec(repoRelativePath)],
+    timeoutMs: DEFAULT_GIT_COMMAND_TIMEOUT_MS,
+    maxOutputBytes: DEFAULT_GIT_OUTPUT_BYTES,
+  });
+  if (result.timedOut || result.outputTruncated || result.exitCode !== 0) {
+    // 冲突检测只决定走哪条 diff 路径；失败时按非冲突文件处理，不能连普通 diff 一起挡掉。
+    log.warn(
+      undefined,
+      `git ls-files --unmerged failed; treat as not conflicted repoRoot=${repoRoot} exitCode=${result.exitCode} timedOut=${result.timedOut}`,
+    );
+    return false;
+  }
+  return result.stdout.length > 0;
+}
+
+const CONFLICTED_STATS_BATCH_SIZE = 100;
+
+async function readConflictedStats(
+  commandProvider: GitCommandProvider,
+  repoRoot: string,
+  entries: readonly GitStatusEntry[],
+): Promise<Map<string, GitLineStat>> {
+  const conflictedPaths = entries.filter((entry) => entry.isConflicted).map((entry) => entry.path);
+  if (conflictedPaths.length === 0) {
+    return new Map();
+  }
+
+  // 只统计冲突路径：整仓 numstat 在工作区改动很大时会超过输出上限，冲突文件又退回 0/0。
+  // 按批传入路径，避免冲突文件很多时 Windows 命令行长度超限。
+  const stats = new Map<string, GitLineStat>();
+  for (let start = 0; start < conflictedPaths.length; start += CONFLICTED_STATS_BATCH_SIZE) {
+    const batch = conflictedPaths.slice(start, start + CONFLICTED_STATS_BATCH_SIZE);
+    const result = await commandProvider.run({
+      cwd: repoRoot,
+      args: ["diff", "HEAD", "--numstat", "-z", "--", ...batch.map(toLiteralPathspec)],
+      timeoutMs: DEFAULT_GIT_COMMAND_TIMEOUT_MS,
+      maxOutputBytes: DEFAULT_GIT_OUTPUT_BYTES,
+    });
+    if (result.timedOut || result.outputTruncated || result.exitCode !== 0) {
+      // 行数只是辅助信息；读取失败时这一批保持 0/0，不能让整个 status 快照失败。
+      log.warn(
+        undefined,
+        `conflicted numstat unavailable; keep zero stats repoRoot=${repoRoot} exitCode=${result.exitCode} truncated=${result.outputTruncated} timedOut=${result.timedOut}`,
+      );
+      continue;
+    }
+    for (const [path, stat] of parseNumstat(result.stdout)) stats.set(path, stat);
+  }
+  return stats;
 }
 
 async function readStagedDiffContents({
@@ -865,6 +1058,7 @@ export function createGitCliRepo(options?: { commandProvider?: GitCommandProvide
             stagedStats: new Map(),
             unstagedStats: new Map(),
             untrackedStats: new Map(),
+            conflictedStats: new Map(),
           };
         }
 
@@ -891,6 +1085,11 @@ export function createGitCliRepo(options?: { commandProvider?: GitCommandProvide
 
         const parsedStatus = parseStatusPorcelain(statusResult.stdout);
         const untrackedStats = await buildUntrackedStats(resolution.repoRoot, parsedStatus.entries);
+        const conflictedStats = await readConflictedStats(
+          commandProvider,
+          resolution.repoRoot,
+          parsedStatus.entries,
+        );
 
         return {
           resolution,
@@ -912,6 +1111,7 @@ export function createGitCliRepo(options?: { commandProvider?: GitCommandProvide
           stagedStats: parseNumstat(stagedStatsResult.stdout),
           unstagedStats: parseNumstat(unstagedStatsResult.stdout),
           untrackedStats,
+          conflictedStats,
         };
       });
     },
@@ -1270,13 +1470,12 @@ export function createGitCliRepo(options?: { commandProvider?: GitCommandProvide
       if (params.sourceId === "branch") {
         const status = await this.getStatus(params.workspacePath);
         const trackingBranchName = status.summary.trackingBranchName;
-        if (!trackingBranchName) {
-          return toUnavailableDiff(
-            absolutePath,
-            "Current branch does not have an upstream branch.",
-          );
-        }
-
+        const baseRef = await resolveBranchComparisonBase(
+          commandProvider,
+          resolution.repoRoot,
+          trackingBranchName,
+          status.summary.branchName,
+        );
         const branchDiffResult = await commandProvider.run({
           cwd: resolution.repoRoot,
           args: [
@@ -1284,7 +1483,7 @@ export function createGitCliRepo(options?: { commandProvider?: GitCommandProvide
             "--no-color",
             "--binary",
             "--find-renames",
-            `${trackingBranchName}...HEAD`,
+            baseRef,
             "--",
             repoRelativePath,
           ],
@@ -1294,18 +1493,73 @@ export function createGitCliRepo(options?: { commandProvider?: GitCommandProvide
         const parsedBranchDiff = toDiffResult(absolutePath, branchDiffResult, {
           emptySummary: "No branch comparison diff is available for this file.",
         });
+        const beforeContent = await readGitBlobPreviewContent({
+          commandProvider,
+          repoRoot: resolution.repoRoot,
+          repoRelativePath,
+          ref: baseRef,
+        });
+        // 预览终点与统计相同；不能继续从 HEAD 读取旧内容。
+        const afterContent = await readWorkingTreePreviewContent(absolutePath);
+        if (status.entries.some((entry) => entry.path === repoRelativePath && entry.isUntracked)) {
+          if (beforeContent === null) {
+            if (branchDiffResult.stdout) {
+              return toUnavailableDiff(absolutePath, "Branch base content is not previewable.");
+            }
+            return await this.getDiff({ ...params, sourceId: "unstaged", staged: false });
+          }
+          const restoredDiff = await compareRestoredBranchFile(
+            commandProvider,
+            resolution.repoRoot,
+            absolutePath,
+            beforeContent,
+            false,
+          );
+          return withDiffContents(
+            toDiffResult(absolutePath, restoredDiff, { allowedExitCodes: [0, 1] }),
+            toCompleteDiffContents(beforeContent, afterContent),
+          );
+        }
         return withDiffContents(
           parsedBranchDiff,
-          await readBranchDiffContents({
-            commandProvider,
-            repoRoot: resolution.repoRoot,
-            repoRelativePath,
-            trackingBranchName,
-          }),
+          toCompleteDiffContents(beforeContent, afterContent),
         );
       }
 
       const staged = params.staged ?? params.sourceId === "staged";
+      if (
+        !staged &&
+        (await isUnmergedPath(commandProvider, resolution.repoRoot, repoRelativePath))
+      ) {
+        const conflictedDiffResult = await commandProvider.run({
+          cwd: resolution.repoRoot,
+          args: [
+            "diff",
+            "HEAD",
+            "--no-color",
+            "--binary",
+            "--",
+            toLiteralPathspec(repoRelativePath),
+          ],
+          timeoutMs: DEFAULT_GIT_DIFF_TIMEOUT_MS,
+          maxOutputBytes: DEFAULT_GIT_DIFF_BYTES,
+        });
+        return withDiffContents(
+          toDiffResult(absolutePath, conflictedDiffResult, {
+            emptySummary: "No Git diff is available for this file.",
+          }),
+          toCompleteDiffContents(
+            await readGitBlobPreviewContent({
+              commandProvider,
+              repoRoot: resolution.repoRoot,
+              ref: "HEAD",
+              repoRelativePath,
+            }),
+            await readWorkingTreePreviewContent(absolutePath),
+          ),
+        );
+      }
+
       const diffResult = await commandProvider.run({
         cwd: resolution.repoRoot,
         args: staged
@@ -1369,20 +1623,28 @@ export function createGitCliRepo(options?: { commandProvider?: GitCommandProvide
 
     async getBranchComparison(workspacePath: string): Promise<GitBranchComparisonSnapshot> {
       const status = await this.getStatus(workspacePath);
-      if (
-        !status.resolution.isGitAvailable ||
-        !status.resolution.isRepository ||
-        !status.summary.trackingBranchName
-      ) {
+      if (!status.resolution.isGitAvailable || !status.resolution.isRepository) {
         return {
           resolution: status.resolution,
           baseRef: status.summary.trackingBranchName,
           headRef: status.summary.branchName ?? "HEAD",
           comparisonLabel: null,
           changes: [],
+          truncation: null,
         };
       }
 
+      // 固定共同基点，避免一次查询中上游引用移动导致列表与补充路径使用不同版本。
+      const baseRef = await resolveBranchComparisonBase(
+        commandProvider,
+        status.resolution.repoRoot,
+        status.summary.trackingBranchName,
+        status.summary.branchName,
+      );
+      // workspace 是仓库子目录时，原来对整个仓库跑 numstat，再在 service 层按子目录过滤。
+      // 仓库其他目录的改动先占满 512 KB 输出上限，子目录的文件排在截断点之后，就被静默丢掉，
+      // 列表为空却提示“只显示部分文件”。这里把范围交给 Git，输出预算只花在当前 workspace；
+      // 截断时的总数（readTruncatedBranchTotal）用同一个范围。
       const result = await commandProvider.run({
         cwd: status.resolution.repoRoot,
         args: [
@@ -1390,15 +1652,78 @@ export function createGitCliRepo(options?: { commandProvider?: GitCommandProvide
           "--numstat",
           "-z",
           "--find-renames",
-          `${status.summary.trackingBranchName}...HEAD`,
+          baseRef,
           "--",
+          ...toWorkspacePathspec(status.resolution.workspaceInRepoPath),
         ],
         timeoutMs: DEFAULT_GIT_COMMAND_TIMEOUT_MS,
         maxOutputBytes: DEFAULT_GIT_OUTPUT_BYTES,
       });
-      ensureGitCommandSucceeded("git diff --numstat upstream...HEAD", result);
+      // 分支落后上游很多或跟踪了错误的上游时，numstat 会有上万条记录，超过输出上限后
+      // 原来直接抛 "output exceeded limit"，整个 Review 面板无法打开。这里改为保留已读到的
+      // 完整记录并标记 truncated，由 UI 提示“差异过大，部分文件未显示”。超时仍按失败处理。
+      const truncated = result.outputTruncated && !result.timedOut;
+      if (!truncated) {
+        ensureGitCommandSucceeded("git diff --numstat merge-base", result);
+      }
 
-      const changes = Array.from(parseNumstat(result.stdout).entries()).map(
+      // 原来以 HEAD 为终点，未提交修改被排除；直接比较工作目录，避免三阶段相加重复计数。
+      const stats = parseNumstat(
+        truncated ? dropIncompleteNumstatRecord(result.stdout) : result.stdout,
+      );
+      const scope = status.resolution.workspaceInRepoPath;
+      const extraRecords = truncated
+        ? await readBranchRecordsForPaths(
+            commandProvider,
+            status.resolution.repoRoot,
+            baseRef,
+            [...status.untrackedStats.keys()].filter(
+              (path) => !stats.has(path) && isPathInWorkspaceScope(path, scope),
+            ),
+          )
+        : new Map<string, GitLineStat>();
+      const untrackedAdjustment = { files: 0, added: 0, removed: 0 };
+      for (const [path, stat] of status.untrackedStats) {
+        const inScope = isPathInWorkspaceScope(path, scope);
+        // 删除记录存在说明基点里有这个文件：这是“删除后重建”，不是新文件。
+        const deletedRecord = stats.get(path) ?? extraRecords.get(path);
+        if (deletedRecord) {
+          const beforeContent = await readGitBlobPreviewContent({
+            commandProvider,
+            repoRoot: status.resolution.repoRoot,
+            repoRelativePath: path,
+            ref: baseRef,
+          });
+          if (beforeContent === null) {
+            throw new Error("Cannot compare a restored file with unreadable branch base content.");
+          }
+          const restored = await compareRestoredBranchFile(
+            commandProvider,
+            status.resolution.repoRoot,
+            resolve(status.resolution.repoRoot, path),
+            beforeContent,
+            true,
+          );
+          ensureGitCommandSucceeded("git diff --no-index --numstat", restored, [0, 1]);
+          stats.delete(path);
+          const restoredStat = parseNumstat(restored.stdout).values().next().value;
+          if (restoredStat)
+            stats.set(path, { added: restoredStat.added, removed: restoredStat.removed });
+          if (inScope) {
+            // shortstat 已把它算作一个删除文件：文件数不变，把删除记录的行数换成重建后的差异。
+            untrackedAdjustment.added += (restoredStat?.added ?? 0) - deletedRecord.added;
+            untrackedAdjustment.removed += (restoredStat?.removed ?? 0) - deletedRecord.removed;
+          }
+        } else {
+          stats.set(path, { ...stat, kind: "added" });
+          if (inScope) {
+            untrackedAdjustment.files += 1;
+            untrackedAdjustment.added += stat.added;
+            untrackedAdjustment.removed += stat.removed;
+          }
+        }
+      }
+      const changes = Array.from(stats.entries()).map(
         ([path, stat]): GitBranchComparisonChange => ({
           path,
           originalPath: stat.originalPath ?? null,
@@ -1412,10 +1737,23 @@ export function createGitCliRepo(options?: { commandProvider?: GitCommandProvide
         resolution: status.resolution,
         baseRef: status.summary.trackingBranchName,
         headRef: status.summary.branchName ?? "HEAD",
-        comparisonLabel: status.summary.branchName
-          ? `${status.summary.branchName} -> ${status.summary.trackingBranchName}`
-          : `HEAD -> ${status.summary.trackingBranchName}`,
+        comparisonLabel: !status.summary.trackingBranchName
+          ? null
+          : status.summary.branchName
+            ? `${status.summary.branchName} -> ${status.summary.trackingBranchName}`
+            : `HEAD -> ${status.summary.trackingBranchName}`,
         changes,
+        truncation: truncated
+          ? {
+              limitBytes: DEFAULT_GIT_OUTPUT_BYTES,
+              total: await readTruncatedBranchTotal(
+                commandProvider,
+                status,
+                baseRef,
+                untrackedAdjustment,
+              ),
+            }
+          : null,
       };
     },
 

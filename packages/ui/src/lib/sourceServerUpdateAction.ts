@@ -148,14 +148,47 @@ export async function getSourceServerForceUpdateDescription(
     formatMessage("settings.source.forceUpdateDescription") +
     "\n\n" +
     (tasks?.length
-      ? formatSourceServerRunningTasks(tasks)
+      ? formatSourceServerRunningTasks(tasks, formatMessage)
       : formatMessage("remote.runningTasksUnavailable"))
   );
 }
 
-/** 运行中任务清单的展示（强制更新与停止 / 重启远端服务共用）：每行 `sessionId — workspacePath`。 */
-export function formatSourceServerRunningTasks(tasks: readonly SourceServerRunningTask[]): string {
-  return tasks.map((task) => `${task.sessionId} — ${task.workspacePath}`).join("\n");
+/**
+ * 运行中清单的一项：会话显示 sessionId 与 workspace 路径；受管 worktree 操作显示操作名与路径
+ * （docs/git/worktree.md §6.4）。强制更新与停止 / 重启远端服务共用。
+ */
+export function describeSourceServerRunningTask(
+  task: SourceServerRunningTask,
+  formatMessage: (id: string) => string,
+): { key: string; label: string; path: string } {
+  if ("kind" in task)
+    return {
+      key: `${task.kind}:${task.path}`,
+      label: formatMessage(
+        task.kind === "worktree-creating"
+          ? "remote.runningTask.worktreeCreating"
+          : "remote.runningTask.worktreeRemoving",
+      ),
+      path: task.path,
+    };
+  return {
+    key: `${task.workspaceIdentity ?? task.workspacePath}:${task.sessionId}`,
+    label: task.sessionId,
+    path: task.workspacePath,
+  };
+}
+
+/** 运行中清单的文本展示：每行 `<sessionId 或操作名> — <路径>`。 */
+export function formatSourceServerRunningTasks(
+  tasks: readonly SourceServerRunningTask[],
+  formatMessage: (id: string) => string,
+): string {
+  return tasks
+    .map((task) => {
+      const { label, path } = describeSourceServerRunningTask(task, formatMessage);
+      return `${label} — ${path}`;
+    })
+    .join("\n");
 }
 
 /**
@@ -196,7 +229,7 @@ export function getRemoteServiceLifecycleDescription(input: {
   const taskSection = !runningTasks.available
     ? formatMessage("settings.source.remoteServiceRunningTasksUnavailable")
     : runningTasks.tasks.length > 0
-      ? formatSourceServerRunningTasks(runningTasks.tasks)
+      ? formatSourceServerRunningTasks(runningTasks.tasks, formatMessage)
       : formatMessage("settings.source.remoteServiceNoRunningTasks");
   return [
     formatMessage("settings.source.remoteServiceInterruptionDescription"),

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  WORKTREE_CWD_LOCAL_ONLY,
   buildWorkspaceRef,
   resolveResumeWorkspaceRef,
   resolveWorkspaceRefFromId,
@@ -16,6 +15,18 @@ describe("resolveWorkspaceRefFromId", () => {
       workspaceKey: workspaceIdentity,
       workspacePath: "/home/dev/coding/DEMO-ERP-NEW",
     });
+  });
+
+  it.each(["C", "D"])("Windows Source 还原 %s 盘执行路径，保留 identity", (drive) => {
+    const identity = `remote:server:source:/${drive}:/work/project`;
+    expect(resolveWorkspaceRefFromId(identity, "win32")).toEqual({
+      workspaceIdentity: identity,
+      workspaceKey: identity,
+      workspacePath: `${drive}:\\work\\project`,
+    });
+    expect(resolveWorkspaceRefFromId(identity, "linux").workspacePath).toBe(
+      `/${drive}:/work/project`,
+    );
   });
 
   it("本地 workspacePath 保持 fallback 语义", () => {
@@ -44,14 +55,18 @@ describe("workspaceRefWithCwd（受管 worktree：workspace key 不变，只换�
     });
   });
 
-  it.each([
-    resolveWorkspaceRefFromId("remote:ssh:example.test:22:coder:/workspace/project"),
-    // 非法 remote 前缀的 key 也按 local-only 拒绝。
-    { workspaceKey: "remote:wsl:Ubuntu-24.04", workspacePath: "/workspace/project" },
-  ])("远程 workspace 结构化拒绝", (workspace) => {
-    expect(() => workspaceRefWithCwd(workspace, cwd)).toThrow(
-      expect.objectContaining({ reasonCode: WORKTREE_CWD_LOCAL_ONLY }),
-    );
+  it("远程 workspace：key 与 identity 保持项目，workspacePath 换成远端机器上的 cwd（§3.13）", () => {
+    const identity = "remote:ssh:example.test:22:coder:/workspace/project";
+    expect(
+      workspaceRefWithCwd(
+        resolveWorkspaceRefFromId(identity),
+        "/home/coder/.zcode/worktrees/3f2a/project",
+      ),
+    ).toEqual({
+      workspaceIdentity: identity,
+      workspaceKey: identity,
+      workspacePath: "/home/coder/.zcode/worktrees/3f2a/project",
+    });
   });
 });
 
@@ -75,12 +90,43 @@ describe("resolveResumeWorkspaceRef（冷恢复：身份取 Host，路径取存�
     const workspaceID = "remote:ssh:example.test:22:coder:/workspace/project";
     expect(
       resolveResumeWorkspaceRef(undefined, { workspaceID, directory: "/workspace/project" }),
-    ).toEqual(buildWorkspaceRef({ workspaceIdentity: workspaceID, workspacePath: "/workspace/project" }));
+    ).toEqual(
+      buildWorkspaceRef({ workspaceIdentity: workspaceID, workspacePath: "/workspace/project" }),
+    );
   });
 
-  it("远程请求 workspace 原样使用", () => {
-    const requested = resolveWorkspaceRefFromId("remote:ssh:example.test:22:coder:/workspace/project");
-    expect(resolveResumeWorkspaceRef(requested, { directory: "/workspace/project" })).toBe(requested);
+  it("远程请求 workspace：存储目录相同时原样使用", () => {
+    const requested = resolveWorkspaceRefFromId(
+      "remote:ssh:example.test:22:coder:/workspace/project",
+    );
+    expect(resolveResumeWorkspaceRef(requested, { directory: "/workspace/project" })).toBe(
+      requested,
+    );
+  });
+
+  it("远程请求 workspace：身份取请求，执行路径取存储的 worktree cwd（§3.13）", () => {
+    const workspaceID = "remote:ssh:example.test:22:coder:/workspace/project";
+    const requested = resolveWorkspaceRefFromId(workspaceID);
+    const directory = "/home/coder/.zcode/worktrees/3f2a/project";
+    expect(
+      resolveResumeWorkspaceRef(
+        requested,
+        { workspaceID, directory },
+        { managedRoots: ["/home/coder/.zcode/worktrees"] },
+      ),
+    ).toEqual({ ...requested, workspacePath: directory });
+  });
+
+  it("远程请求 workspace：存储目录不在受管 worktree 布局内时沿用请求路径（旧会话 cd 污染的目录）", () => {
+    const workspaceID = "remote:ssh:example.test:22:coder:/workspace/project";
+    const requested = resolveWorkspaceRefFromId(workspaceID);
+    expect(
+      resolveResumeWorkspaceRef(
+        requested,
+        { workspaceID, directory: "/workspace/project/src" },
+        { managedRoots: ["/home/coder/.zcode/worktrees"] },
+      ),
+    ).toBe(requested);
   });
 
   it("请求路径与存储目录是同一目录：沿用当前 attachment 的路径表示", () => {

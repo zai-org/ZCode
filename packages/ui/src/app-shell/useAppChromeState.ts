@@ -140,6 +140,18 @@ export function useAppChromeState({
   }, [desktopWindowChromeState?.isMaximized, isDesktop, isMacDesktop, isWindowsDesktop]);
 
   useEffect(() => {
+    const isLinuxDesktop = isDesktop && !isMacDesktop && !isWindowsDesktop;
+    const rootElement = document.documentElement;
+    if (!rootElement) return;
+    // Linux 外壳只在拖动 / 缩放期间加 clip-path 兜底圆角，静止时不加（见 DesktopWindowFrame）。
+    rootElement.classList.toggle(
+      "window-transforming",
+      isLinuxDesktop && (desktopWindowChromeState?.isTransforming ?? false),
+    );
+    return () => rootElement.classList.remove("window-transforming");
+  }, [desktopWindowChromeState?.isTransforming, isDesktop, isMacDesktop, isWindowsDesktop]);
+
+  useEffect(() => {
     if (
       !isDesktop ||
       (!isMacDesktop && !isWindowsDesktop) ||

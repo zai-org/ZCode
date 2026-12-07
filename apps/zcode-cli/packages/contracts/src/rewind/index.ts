@@ -43,6 +43,30 @@ export const RewindTargetStatus = {
 
 export type RewindTargetStatus = (typeof RewindTargetStatus)[keyof typeof RewindTargetStatus];
 
+// 摘要只保存路径和计数；缺失回退记录不能伪装成可读取的 checkpoint。
+export const turnFileChangeSummaryItemSchema = z
+  .object({
+    path: z.string().min(1),
+    additions: z.number().int().nonnegative(),
+    deletions: z.number().int().nonnegative(),
+    writeCount: z.number().int().positive(),
+    toolNames: z.array(z.string()).optional(),
+    discontinuous: z.boolean().optional(),
+    checkpointMissing: z.boolean().optional(),
+  })
+  .strict();
+export const turnFileChangeSummarySchema = z
+  .object({
+    messageId: z.string().min(1).optional(),
+    version: z.number().int().nonnegative().optional(),
+    discontinuous: z.boolean().optional(),
+    files: z.number().int().nonnegative(),
+    additions: z.number().int().nonnegative(),
+    deletions: z.number().int().nonnegative(),
+    items: z.array(turnFileChangeSummaryItemSchema),
+  })
+  .strict();
+
 export const checkpointCreatedPayloadSchema = z
   .object({
     checkpointId: z.string().min(1),
@@ -53,6 +77,18 @@ export const checkpointCreatedPayloadSchema = z
     snapshotRef: z.string().min(1),
     diffRef: z.string().min(1).optional(),
     fileCount: z.number().int().nonnegative().optional(),
+    fileChanges: z
+      .object({
+        discontinuous: z.boolean().optional(),
+        files: z.number().int().nonnegative(),
+        additions: z.number().int().nonnegative(),
+        deletions: z.number().int().nonnegative(),
+        version: z.number().int().nonnegative(),
+        items: z.array(turnFileChangeSummaryItemSchema).optional(),
+      })
+      .strict()
+      .optional(),
+    requiresFileChangeSettlement: z.boolean().optional(),
     compactBoundaryId: z.string().min(1).optional(),
     coveredByCompact: z.boolean().optional(),
   })
@@ -112,7 +148,29 @@ export const workspaceCheckpointArtifactSchema = z
             path: z.string().min(1),
             existedBefore: z.boolean(),
             beforeContent: z.string().nullable(),
-            afterContent: z.string().optional(),
+            // 文本归一化会丢失原字节格式；新记录用于回退，缺字段兼容旧 artifact。
+            beforeEncoding: z
+              .enum([
+                "ascii",
+                "utf8",
+                "utf-8",
+                "utf16le",
+                "utf-16le",
+                "ucs2",
+                "ucs-2",
+                "base64",
+                "base64url",
+                "latin1",
+                "binary",
+                "hex",
+                "gb2312",
+                "gbk",
+                "gb18030",
+              ])
+              .optional(),
+            beforeLineEndings: z.enum(["LF", "CRLF"]).optional(),
+            // null 表示删除；缺字段仍兼容旧 checkpoint 的 patch 推导。
+            afterContent: z.string().nullable().optional(),
             afterContentLength: z.number().int().nonnegative().optional(),
             structuredPatch: z.array(diffHunkSchema),
           })

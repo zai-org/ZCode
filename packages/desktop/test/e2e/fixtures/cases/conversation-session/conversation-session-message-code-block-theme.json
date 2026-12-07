@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "caseName": "conversation-session-message-code-block-theme",
+  "spec": "./test/e2e/conversation-session/presentation/conversation-session-message-code-block-theme.test.ts",
+  "providerFixtures": [
+    "./test/e2e/fixtures/upstream/common.json",
+    "./test/e2e/fixtures/upstream/conversation-session/conversation-session-message-code-block-theme.json"
+  ],
+  "fileFixtures": [],
+  "requests": [
+    {
+      "id": "message-code-theme",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "固定一条带代码块的正文，用于验证深浅主题切换后已渲染代码块的配色，不评估模型生成质量。"
+    },
+    {
+      "id": "message-code-theme-title",
+      "kind": "common",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "标题不属于代码块主题语义，只需避免 sidecar 请求误命中业务 fixture。"
+    }
+  ]
+}

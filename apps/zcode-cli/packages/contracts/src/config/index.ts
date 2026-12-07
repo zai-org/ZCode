@@ -345,6 +345,8 @@ export const DefaultRuntimeConfig: RuntimeConfig = {
   modelAnomalyGuard: {
     maxBudgetWarningsPerTurn: 3,
     repeatedToolCallWarningThreshold: 3,
+    repeatedToolResultWarningThreshold: 2,
+    repetitionLoopMaxResends: 2,
   },
   hooks: {
     enabled: false,
@@ -370,6 +372,16 @@ export interface ModelAnomalyGuardConfig {
   toolCallWarningThreshold?: number;
   repeatedToolCallWarningThreshold: number;
   maxBudgetWarningsPerTurn: number;
+  /**
+   * 相同调用在最近 10 个工具批次内拿到相同结果、累计达到该次数时提醒模型；0 关闭。
+   * 缺省按 2（第一次重复）处理。见 docs/design/v2/loop/model-anomaly-fallbacks.md §4.3。
+   */
+  repeatedToolResultWarningThreshold?: number;
+  /**
+   * 单轮回复陷入重复循环时，同一模型请求最多中断并原样重发的次数；0 关闭检测。
+   * 缺省按 2 处理。见 docs/design/v2/loop/model-anomaly-fallbacks.md §5。
+   */
+  repetitionLoopMaxResends?: number;
 }
 
 // ============================================================

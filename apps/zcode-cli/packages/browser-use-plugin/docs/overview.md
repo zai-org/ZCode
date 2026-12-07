@@ -1,6 +1,6 @@
 # Built-in Browser Automation API
 
-The browser registry understands backend types `iab`, `extension`, and `cdp`. Playwright is a `Tab` API surface, not a backend. The desktop host normally advertises `iab`, while ZCode CLI can explicitly advertise a managed headless Chromium as `cdp`. Never treat an unadvertised backend as available.
+The browser registry understands backend types `iab`, `extension`, and `cdp`. Playwright is a `Tab` API surface, not a backend. The desktop host normally advertises `iab`, and advertises an `extension` browser for each of the user's Chrome or Edge profiles connected through the ZCode Browser Bridge extension (`metadata.browserName` names the browser). ZCode CLI can explicitly advertise a managed headless Chromium as `cdp`. Never treat an unadvertised backend as available.
 
 Start from the browser object model. Every Browser Use JS call runs in a fresh kernel, so run the Skill bootstrap and recreate the selected browser wrapper in each call. Read its complete effective documentation once:
 
@@ -77,7 +77,8 @@ Available entry points:
   multi-tab target by array position.
 - `browser.tabs.get(tabId)` validates, binds, and activates a tab in its owning window/workspace/session scope. The
   renderer shows it only if that scope is currently foreground; background sessions never steal the user's current UI.
-- `browser.tabs.new()` creates a real IAB tab and returns only after its guest ready acknowledgement.
+- `browser.tabs.new()` creates a real tab and returns only after it is ready: an IAB tab after its guest ready
+  acknowledgement, or a Chrome tab in the "ZCode" window after the debugger attaches.
 - `browser.user.openTabs()` lists user tabs without granting control; call `browser.user.claimTab(tab)` explicitly before using one.
 - Browser tabs persist across turns for the lifetime of the current ZCode process. `tabs.finalize({ keep })` marks
   only listed tabs as `handoff` or `deliverable`; unlisted tabs remain open. Only `tab.close()`, a user close, window

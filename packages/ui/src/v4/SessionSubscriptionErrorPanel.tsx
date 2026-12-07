@@ -44,6 +44,8 @@ export function SessionSubscriptionErrorPanel({
           intl.formatMessage({ id }, values),
       }),
       screenshots: [],
+      // 订阅出错的就是这条会话；侧栏窗格里出错时不能带成主会话的模型。
+      sessionId,
     });
     toast(intl.formatMessage({ id: "chat.error.feedbackOpened" }));
   }, [error, intl, openFeedbackSubmit, sessionId, workspacePath]);

@@ -1,3 +1,7 @@
+import {
+  readConversationFileChangesFromEvents,
+  buildColdFileChangeSummaries,
+} from "../src/zcode-protocol-v4/cold-file-change-summaries.js";
 // ProductProjection 黄金测试首批（M2，docs/v4-refactor/13-golden-test-mapping）。
 // 形态：事件序列进、投影断言出（L1）。测试名携带 catalog 组别，供 coverage matrix 对账。
 import { describe, expect, it, vi } from "vitest";
@@ -10928,5 +10932,239 @@ describe("userInput 行的 epilogueStart（热路径）", () => {
     const rows = projection.getSnapshot().rows.window.filter((row) => row.kind === "userInput");
     expect(rows[0]).toMatchObject({ text: "Summarize\n\n---\nStandard", epilogueStart: 9 });
     expect(rows[1]).not.toHaveProperty("epilogueStart");
+  });
+});
+
+describe("ATC latest Agent file changes", () => {
+  it.each(["cancelled", "error"])(
+    "projects file settlement after %s without reopening a finished turn",
+    async (ending) => {
+      for (const checkpointSaved of [false, true]) {
+        const log = new EventLog();
+        const projection = new ProductProjection("session-1", "epoch-1");
+        const apply = (type: SessionEventTypeUnion, payload: unknown, turnId = "turn-1") =>
+          projection.applyEvent(log.push(type, payload, { turnId }));
+        apply(SessionEventType.TurnStarted, { turnNumber: 1, input: "edit", messageId: "user-1" });
+        if (checkpointSaved)
+          apply(SessionEventType.CheckpointCreated, {
+            checkpointId: "cp",
+            messageId: "user-1",
+            scope: "workspace",
+            snapshotRef: "artifact://cp",
+            fileChanges: { files: 1, additions: 1, deletions: 1, version: 1 },
+          });
+        if (ending === "error")
+          apply(SessionEventType.TurnError, {
+            error: { message: "model failed", type: "model_error" },
+          });
+        else apply(SessionEventType.TurnComplete, { resultType: "cancelled" });
+        const before = projection.getSnapshot();
+        const header = before.rows.window.find((row) => row.kind === "turnHeader")!;
+        expect(header.state).not.toBe("running");
+        const summary = {
+          messageId: "user-1",
+          files: 2,
+          additions: 2,
+          deletions: 2,
+          version: 2,
+          items: [
+            {
+              path: "/work/a",
+              additions: 1,
+              deletions: 1,
+              writeCount: 1,
+              checkpointMissing: !checkpointSaved,
+            },
+            { path: "/work/b", additions: 1, deletions: 1, writeCount: 1, checkpointMissing: true },
+          ],
+        };
+        const deltas = apply(SessionEventType.WorkspaceFileChangeSummary, summary);
+        expect(projection.getSnapshot().latestFileChanges).toMatchObject({
+          turnId: "user-1",
+          state: header.state,
+          fileChanges: { files: 2, additions: 2, deletions: 2, version: 2 },
+        });
+        for (const profile of Object.values(DELIVERY_PROFILES)) {
+          const delivered = applyConversationDeltas(
+            before,
+            filterConversationDeltasForProfile(deltas, profile),
+          );
+          expect(delivered.latestFileChanges).toEqual(projection.getSnapshot().latestFileChanges);
+        }
+        const readArtifact = async () =>
+          JSON.stringify({
+            version: 1,
+            kind: "workspace_file_before_change",
+            createdAt: new Date().toISOString(),
+            toolCallId: "a",
+            toolName: "Write",
+            files: [
+              {
+                path: "/work/a",
+                beforeContent: "old\n",
+                afterContent: "new\n",
+                existedBefore: true,
+                structuredPatch: [],
+              },
+            ],
+          });
+        const detail = await readConversationFileChangesFromEvents({
+          events: log.events,
+          messageIds: ["user-1"],
+          readArtifact,
+        });
+        const summaries = await buildColdFileChangeSummaries({
+          events: log.events,
+          messageIds: ["user-1"],
+          readArtifact,
+        });
+        expect(detail).toMatchObject({ files: 2, additions: 2, deletions: 2 });
+        expect(summaries.get("user-1")).toMatchObject({ files: 2, additions: 2, deletions: 2 });
+        const cold = new ProductProjection("session-1", "epoch-2");
+        cold.beginHydrationReplay();
+        for (const event of log.events) cold.applyHydrationEvent(event);
+        cold.completeHydrationReplay();
+        expect(cold.getSnapshot().latestFileChanges?.fileChanges).toEqual(
+          projection.getSnapshot().latestFileChanges?.fileChanges,
+        );
+        apply(
+          SessionEventType.TurnStarted,
+          { turnNumber: 2, input: "explain", messageId: "user-2" },
+          "turn-2",
+        );
+        apply(SessionEventType.WorkspaceFileChangeSummary, { ...summary, version: 1, files: 1 });
+        expect(projection.getSnapshot().latestFileChanges?.fileChanges?.files).toBe(2);
+        apply(SessionEventType.RewindTriggered, {
+          targetMessageId: "user-1",
+          scope: "workspace",
+          reason: "file_summary_rewind",
+        });
+        apply(SessionEventType.WorkspaceFileChangeSummary, { ...summary, version: 3 });
+        expect(projection.getSnapshot().latestFileChanges?.fileChanges?.state).toBe("reverted");
+        const stable = projection.getSnapshot().latestFileChanges;
+        apply(SessionEventType.WorkspaceFileChangeSummary, {
+          ...summary,
+          messageId: "unknown",
+          version: 99,
+        });
+        projection.applyEvent({
+          ...log.push(
+            SessionEventType.WorkspaceFileChangeSummary,
+            { ...summary, version: 99 },
+            { turnId: "turn-1" },
+          ),
+          sessionId: "other-session" as SessionId,
+        });
+        expect(projection.getSnapshot().latestFileChanges).toEqual(stable);
+      }
+    },
+  );
+
+  it("accepts newer final summary after a partial checkpoint failure", () => {
+    const log = new EventLog();
+    const projection = new ProductProjection("session-1", "epoch-1");
+    const apply = (type: SessionEventTypeUnion, payload: unknown) =>
+      projection.applyEvent(log.push(type, payload, { turnId: "turn-1" }));
+    apply(SessionEventType.TurnStarted, { turnNumber: 1, input: "edit", messageId: "user-1" });
+    apply(SessionEventType.CheckpointCreated, {
+      checkpointId: "cp",
+      messageId: "user-1",
+      scope: "workspace",
+      snapshotRef: "artifact://cp",
+      fileChanges: { files: 1, additions: 1, deletions: 1, version: 1 },
+    });
+    apply(SessionEventType.ModelComplete, {
+      querySource: "main_turn",
+      content: "done",
+      stopReason: "stop",
+      usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+      fileChanges: { files: 2, additions: 2, deletions: 2, version: 2, items: [] },
+    });
+    expect(projection.getSnapshot().latestFileChanges?.fileChanges).toMatchObject({
+      files: 2,
+      version: 2,
+    });
+  });
+
+  it("publishes checkpoint changes immediately, retains through empty turns and ignores older updates", () => {
+    const log = new EventLog();
+    const projection = new ProductProjection("session-1", "epoch-1");
+    const apply = (type: SessionEventTypeUnion, payload: unknown, turnId = "turn-1") =>
+      projection.applyEvent(log.push(type, payload, { turnId }));
+    apply(SessionEventType.TurnStarted, { turnNumber: 1, input: "edit", messageId: "user-1" });
+    const checkpoint = (version: number) => ({
+      checkpointId: `cp-${version}`,
+      messageId: "user-1",
+      targetMessageId: "user-1",
+      scope: "workspace",
+      snapshotRef: "artifact://test",
+      fileCount: 1,
+      fileChanges: { files: 1, additions: 2, deletions: 0, version },
+    });
+    apply(SessionEventType.CheckpointCreated, checkpoint(1));
+    expect(projection.getSnapshot().latestFileChanges).toMatchObject({
+      turnId: "user-1",
+      state: "running",
+      fileChanges: { files: 1, version: 1 },
+    });
+    apply(SessionEventType.TurnComplete, { resultType: "success" });
+    apply(
+      SessionEventType.TurnStarted,
+      { turnNumber: 2, input: "explain", messageId: "user-2" },
+      "turn-2",
+    );
+    expect(projection.getSnapshot().latestFileChanges?.turnId).toBe("user-1");
+    // 子 session 的记录不能污染父会话。
+    const childEvent = {
+      ...log.push(SessionEventType.CheckpointCreated, checkpoint(9), { turnId: "turn-child" }),
+      sessionId: "child-1" as SessionId,
+    };
+    projection.applyEvent(childEvent);
+    expect(projection.getSnapshot().latestFileChanges?.turnId).toBe("user-1");
+    apply(
+      SessionEventType.CheckpointCreated,
+      { ...checkpoint(1), messageId: "user-2", targetMessageId: "user-2" },
+      "turn-2",
+    );
+    expect(projection.getSnapshot().latestFileChanges?.turnId).toBe("user-2");
+    apply(SessionEventType.CheckpointCreated, checkpoint(2));
+    expect(projection.getSnapshot().latestFileChanges?.turnId).toBe("user-2");
+    apply(
+      SessionEventType.CheckpointCreated,
+      { ...checkpoint(2), messageId: "user-2", targetMessageId: "user-2" },
+      "turn-2",
+    );
+    expect(projection.getSnapshot().latestFileChanges?.fileChanges?.version).toBe(2);
+    // 已删除/未知消息的迟到记录不能借 runtime turnId 归到当前轮。
+    apply(
+      SessionEventType.CheckpointCreated,
+      { ...checkpoint(99), messageId: "removed", targetMessageId: "removed" },
+      "turn-2",
+    );
+    expect(projection.getSnapshot().latestFileChanges?.fileChanges?.version).toBe(2);
+    // wire 窗口可以完全不含原轮，轻量引用仍可恢复。
+    const cropped = {
+      ...projection.getSnapshot(),
+      rows: { ...projection.getSnapshot().rows, window: [] },
+    };
+    expect(conversationSnapshotSchema.parse(cropped).latestFileChanges?.turnId).toBe("user-2");
+    expect(
+      conversationSnapshotSchema.parse(projection.getSnapshot()).latestFileChanges?.turnId,
+    ).toBe("user-2");
+    apply(
+      SessionEventType.RewindTriggered,
+      { targetMessageId: "user-2", scope: "workspace", reason: "file_summary_rewind" },
+      "turn-2",
+    );
+    expect(projection.getSnapshot().latestFileChanges).toMatchObject({
+      turnId: "user-2",
+      fileChanges: { state: "reverted" },
+    });
+    apply(
+      SessionEventType.RewindTriggered,
+      { targetMessageId: "user-2", scope: "conversation", createdMessageId: "rewind-notice" },
+      "turn-2",
+    );
+    expect(projection.getSnapshot().latestFileChanges?.turnId).toBe("user-1");
   });
 });

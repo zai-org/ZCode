@@ -281,13 +281,21 @@ Effective Provider、Registry Config 与 Settings DTO 中，`group` 必须完整
 
 ```ts
 interface ProviderApiConfig {
-  type?: "anthropic-messages" | "openai-chat-completions" | "openai-responses" | null;
+  type?:
+    | "anthropic-messages"
+    | "openai-chat-completions"
+    | "openai-responses"
+    | "google-interactions"
+    | "google-generative-ai"
+    | null;
   baseURL?: string | null;
   headers?: Readonly<Record<string, string>> | null;
 }
 ```
 
-`api.type` 描述公开协议；`baseURL` 是当前 Environment 中该 Provider 的静态请求入口；`headers` 是静态
+`api.type` 描述公开协议；两个 Google 协议于 2026-12-01 新增，Adapter 与签名回放见
+[Google Gemini 协议接入](../../../../../apps/zcode-cli/docs/design/v2/model/google-gemini-protocols.md)。
+`baseURL` 是当前 Environment 中该 Provider 的静态请求入口；`headers` 是静态
 Header。Endpoint 不能由 Model ID 推断，也不能放入普通 Turn 的 Runtime Provider 快照。
 
 ### Access
@@ -480,7 +488,8 @@ GLM 模型与公开 GLM 模型的共同事实，但账号、Endpoint 或 API Sch
 | 5    | `providerMatch + modelMatch + apiMatch`，按需增加 `baseURLMatch` | 同一服务下 API Schema 或 Endpoint 仍造成的最终差异             |
 
 同一模型具有多种 API Schema 时，API 特化紧跟该模型的公共事实连续排列，使用稳定顺序：
-`anthropic-messages`、`openai-chat-completions`、`openai-responses`。不存在的组合不写空规则。限定到某个
+`anthropic-messages`、`openai-chat-completions`、`openai-responses`、`google-interactions`、
+`google-generative-ai`。不存在的组合不写空规则。限定到某个
 家族的 Provider/Service 规则仍放在该家族内；只有确实覆盖多个无关模型家族的规则才放到数组末尾的
 Cross-model 区域。
 

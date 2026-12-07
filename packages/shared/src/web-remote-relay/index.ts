@@ -9,5 +9,7 @@ export { WebRemoteControlV2Heartbeat } from "#src/web-remote-relay/adapters/hear
 
 export {
   collectMobilePushEvents,
+  isZBotDispatchClientId,
+  ZBOT_DISPATCH_CLIENT_ID_PREFIX,
   type MobilePushObservation,
 } from "#src/web-remote-relay/domain/notification.js";

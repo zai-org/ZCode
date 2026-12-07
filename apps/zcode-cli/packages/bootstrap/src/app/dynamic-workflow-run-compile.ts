@@ -85,8 +85,9 @@ export function compileProgram(
         .join("; ")}`,
     );
   }
-  // world.run 的授权面就是编译期字面量（9003）+ 确认窗展示；driver 不再另持一份命令集复验
-  // （workflow-world-read.ts 文件头第 2 条）。非字面量 cmd 在 handler 的 analyze 阶段已经挡回；
+  // world.run 的授权面是「编译期字面量（9003）+ 确认窗展示 + 引擎执行前核验」。交给引擎的就是展示用的
+  // 命令集 worldRun.commands，与 lowered 体出自同一次编译的同一个 pass；driver 自己不持名单
+  // （workflow-world-read.ts worldRun 第 2 条）。非字面量 cmd 在 handler 的 analyze 阶段已经挡回；
   // 到这里还出现即接线错误，硬失败不建 run。
   const worldRun = collectWorldRunCommands(workflow, table);
   if (worldRun.diagnostics.length > 0) {
@@ -111,6 +112,8 @@ export function compileProgram(
     // 每个 actor 站点的 submit profile（docs/execution-engine.md「Submit profiles」）。
     actorSubmitProfiles: deriveActorSubmitProfiles(projectSiteGraph(core), askSpecs),
     sitePhases: collectSitePhases(core),
+    // world.run 的命令集：引擎对每条 run 请求核验命令在集合里（EngineConfig.worldRunCommands）。
+    worldRunCommands: new Set(worldRun.commands),
     lowered: lowered.code,
     // 留白（docs/execution-engine.md「Holes」）：已补全留白的函数体文本是补全交给引擎的 `code`
     // ——与脚本其余部分同一次 lowering 产出，现补与日后重放执行的是逐字节相同的文本；留白的

@@ -49,8 +49,21 @@ const ZCODE_PLUGIN_MANIFEST_PATH = join(".zcode-plugin", "plugin.json");
 const CLAUDE_PLUGIN_MANIFEST_PATH = join(".claude-plugin", "plugin.json");
 const CODEX_PLUGIN_MANIFEST_PATH = join(".codex-plugin", "plugin.json");
 
-/** 对齐 apps/zcode-cli/packages/adapters/src/skills/index.ts:19 */
+/** 对齐 apps/zcode-cli/packages/adapters/src/skills/index.ts */
 const MAX_DESCRIPTION_LENGTH = 1024;
+const HIGH_SURROGATE_MIN = 0xd800;
+const HIGH_SURROGATE_MAX = 0xdbff;
+
+function truncateDescription(value: string, maxLength: number): string {
+  if (value.length <= maxLength) return value;
+  let end = maxLength;
+  // 避免在 UTF-16 代理对中间切断，防止截出孤立高代理项。
+  const lastCode = end > 0 ? value.charCodeAt(end - 1) : 0;
+  if (lastCode >= HIGH_SURROGATE_MIN && lastCode <= HIGH_SURROGATE_MAX) {
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
 function resolveUserHomeDir() {
   const envHome = process.env.HOME?.trim() || process.env.USERPROFILE?.trim();
   return envHome && envHome.length > 0 ? envHome : homedir();
@@ -939,16 +952,18 @@ async function discoverSkills(params: {
         continue;
       }
 
-      const description = parsed.hasFrontmatter ? parsed.description.trim() : "";
+      let description = parsed.hasFrontmatter ? parsed.description.trim() : "";
       if (description.length > MAX_DESCRIPTION_LENGTH) {
+        // 修复原因：与 NodeSkillAdapter 对齐，第三方 skill 的 description 超过 1024 字符时
+        // 不再跳过整个技能，改为截断至上限并保留加载，同时将诊断降级为 warning 提示已截断。
+        description = truncateDescription(description, MAX_DESCRIPTION_LENGTH);
         diagnostics.push({
           code: "skill_description_too_long",
-          severity: "error",
-          message: `Skill description is too long (>${MAX_DESCRIPTION_LENGTH}): ${resolvedName}`,
+          severity: "warning",
+          message: `Skill description exceeds ${MAX_DESCRIPTION_LENGTH} characters and was truncated: ${resolvedName}`,
           path: skillPath,
           skillName: resolvedName,
         });
-        continue;
       }
 
       // frontmatter 扩展字段通常来自不同 skill 生态的元信息。

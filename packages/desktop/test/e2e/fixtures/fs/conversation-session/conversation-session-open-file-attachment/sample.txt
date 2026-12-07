@@ -1,0 +1,3 @@
+ZCode open file sample
+E2E_OPEN_FILE_TXT
+第二行中文内容

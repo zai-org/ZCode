@@ -61,7 +61,65 @@ describe("设置语言 System default E2E", () => {
       },
     );
   });
+
+  // 与手机 App 一致的跟随系统规则（docs/i18n/ui-locales.md）：es-* 折叠为 es-ES，pt 只认巴西或无地区，
+  // in 是印尼语旧代码，其它没有对应界面语言的回落英文。旧字段 locale 只存中英。
+  it("SL-03: 系统首选新增语言时 System default 解析为对应界面语言", async function () {
+    this.timeout(240000);
+    const cases: ReadonlyArray<readonly [string, string]> = [
+      ["pt-BR", "pt-BR"],
+      ["es-MX", "es-ES"],
+      ["in-ID", "id-ID"],
+      ["hi-IN", "hi-IN"],
+      ["tr-TR", "tr-TR"],
+      ["pt-PT", "en-US"],
+    ];
+    const getPreferredSystemLanguagesMock = await browser.electron.mock(
+      "app",
+      "getPreferredSystemLanguages",
+    );
+    const getLocaleMock = await browser.electron.mock("app", "getLocale");
+    await getLocaleMock.mockReturnValue("en-US");
+    await openGeneralSettings();
+
+    for (const [systemLanguage, expected] of cases) {
+      // 先切到显式英文，再切回 System default，确保每轮都重新解析系统语言。
+      await selectLocalePreference("en-US");
+      await waitForDocumentLang("en-US");
+      await getPreferredSystemLanguagesMock.mockReturnValue([systemLanguage]);
+      await selectLocalePreference("system");
+      await waitForDocumentLang(expected);
+      let last: Record<string, unknown> = {};
+      await browser.waitUntil(
+        async () => {
+          last = await readSettings();
+          return (
+            last.localePreference === "system" &&
+            last.uiLocalePreference === "system" &&
+            last.uiLocale === expected &&
+            last.locale === (expected === "zh-CN" ? "zh-CN" : "en-US")
+          );
+        },
+        {
+          timeout: 15000,
+          timeoutMsg: `系统首选 ${systemLanguage} 时没有写回 ${expected}：${JSON.stringify({
+            locale: last.locale,
+            localePreference: last.localePreference,
+            uiLocale: last.uiLocale,
+            uiLocalePreference: last.uiLocalePreference,
+          })}`,
+        },
+      );
+    }
+  });
 });
+
+async function waitForDocumentLang(expected: string) {
+  await browser.waitUntil(
+    async () => (await browser.execute(() => document.documentElement.lang)) === expected,
+    { timeout: 15000, timeoutMsg: `界面语言没有切到 ${expected}` },
+  );
+}
 
 async function prepareEnglishPreference() {
   await quitElectronAppGracefully();

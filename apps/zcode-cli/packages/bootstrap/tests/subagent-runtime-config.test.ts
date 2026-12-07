@@ -23,6 +23,7 @@ describe("runtime subagent source parsing", () => {
       state: {
         disabledAgentIds: [],
         builtInModelSelectionOverrides: {},
+        builtInModelInheritParent: [],
         pluginAgentModelSelectionOverrides: {},
       },
     });
@@ -49,6 +50,7 @@ describe("runtime subagent source parsing", () => {
       state: {
         disabledAgentIds: [disabled],
         builtInModelSelectionOverrides: {},
+        builtInModelInheritParent: [],
         pluginAgentModelSelectionOverrides: {},
       },
     });
@@ -107,6 +109,7 @@ describe("subagent initialization source", () => {
           },
         ],
         builtInModelSelectionOverrides: {},
+        builtInModelInheritParent: [],
         pluginAgentModelSelectionOverrides: {},
       });
       const initial = Promise.withResolvers<SubagentRuntimeConfig>();
@@ -230,6 +233,7 @@ describe("subagent initialization source", () => {
       profiles: [profile("fixture:worker")],
       diagnostics: [],
       builtInModelSelectionOverrides: {},
+      builtInModelInheritParent: [],
       pluginAgentModelSelectionOverrides: {},
     });
     const requests: ModelRequest[] = [];
@@ -261,6 +265,7 @@ describe("subagent initialization source", () => {
         kind: "ready",
         profiles: [profile("file-reviewer")],
         builtInModelSelectionOverrides: {},
+        builtInModelInheritParent: [],
         pluginAgentModelSelectionOverrides: {},
       });
       await app.submitPrompt("Recovered turn");

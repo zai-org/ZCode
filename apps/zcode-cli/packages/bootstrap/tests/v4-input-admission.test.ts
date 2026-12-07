@@ -82,8 +82,8 @@ describe("v4 input admission canonical intent", () => {
           __v4Admission: { admissionSeq: 1, admittedAt: 1, queueItemId: "queue-highspeed" },
         } as unknown as CommandEnvelope,
         { requestedDelivery: "startNow", text: "accelerate" },
-      ).highspeed,
-    ).toEqual(highspeed);
+      ),
+    ).toMatchObject({ highspeed, kind: "sendText", inputSyntax: "resolved" });
   });
 
   it("retry 以新 commandId admission，但保留 canonical kind/delivery/attachments/provenance", () => {
@@ -194,6 +194,44 @@ describe("v4 input admission canonical intent", () => {
       text: "edited",
       provenance: { sourceCommandId: "cmd-original" },
     });
+    expect(
+      resolveInputCommandForAdmission(
+        envelope("editUserQuery", {
+          target: { rowId: 7, entityId: "msg-user" },
+          newText: "/compact",
+          replacementKind: "compact",
+        }),
+        "s-parent",
+        resolve,
+      ),
+    ).toMatchObject({
+      kind: "compact",
+      text: "/compact",
+      requestedDelivery: "startNow",
+      admittedDelivery: "startNow",
+    });
+    expect(
+      resolveInputCommandForAdmission(
+        envelope("editUserQuery", {
+          target: { rowId: 7, entityId: "msg-user" },
+          newText: "/goal replace objective",
+          replacementKind: "sendGoalCommand",
+        }),
+        "s-parent",
+        resolve,
+      ),
+    ).toMatchObject({ kind: "sendGoalCommand", text: "objective" });
+    expect(
+      resolveInputCommandForAdmission(
+        envelope("editUserQuery", {
+          target: { rowId: 7, entityId: "msg-user" },
+          newText: "/side question",
+          replacementKind: "createSelectionSideSession",
+        }),
+        "s-parent",
+        resolve,
+      ),
+    ).toBeNull();
   });
 });
 

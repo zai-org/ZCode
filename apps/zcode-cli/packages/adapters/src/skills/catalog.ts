@@ -318,6 +318,11 @@ export function createSkillCatalogLoader(
         .map((root) => resolve(root.path)),
     );
     for (const directory of directories) pass.files.add(join(directory, SKILL_FILE_NAME));
+    // 修复前（2026-11-23）：skill 诊断只进快照，打开会话的主路径上没有任何日志，排查时查不到是哪个
+    // 条目读不了。走读取器的通道：只在快照被采纳时记录，并且只记上次采纳的结果里没有的条目。
+    // 这里是全部诊断码（扫描失败、读失败、frontmatter 问题等），不只是扫描失败。
+    for (const diagnostic of outcome.diagnostics)
+      pass.warnings.push(["Skill catalog diagnostic", { ...diagnostic }]);
     return {
       outcome,
       files: pass.files,

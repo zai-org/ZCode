@@ -30,6 +30,8 @@ export interface WorkspaceHookDiscoveryState extends HookConfiguredState {
   trustState?: WorkspaceHookReviewTrustState;
   /** 入口脚本不存在或无法读取（D24）：不能信任，行内展示原因而不是信任按钮。 */
   scriptUnavailable?: true;
+  /** 识别不到入口脚本（没有 scriptEntry）：信任只覆盖声明文本，行内提示脚本内容不受检查（ZP-20261110-06）。 */
+  scriptUnbound?: true;
 }
 
 export interface Hook {

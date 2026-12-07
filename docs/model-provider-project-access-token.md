@@ -50,6 +50,20 @@ Token 不写 Provider Config、Registry、Session、UI 快照、日志或 creden
 按签发响应有效期刷新，提前 120 秒加 0–60 秒抖动；保留已建立 SSE，新 HTTP attempt 重新检查有效期。提前刷新仅在明确的网络/超时或 HTTP 429/5xx 临时故障时复用当前仍未过期、未被模型拒绝的 PAT，最多使用到原 expiresAt，每 5 秒才允许再次刷新，并记录固定脱敏事件 project_token_refresh_deferred。缓存与 pending 仍由同一个 owner 管理，并发请求共享刷新及降级结果。401/403/404、enable=false、取消、未知异常和畸形响应立即失败并清缓存；退出或切账号期间的迟到失败不得返回旧 PAT。显式拒绝指纹匹配时先移除旧值，刷新失败不能复用它。该容错不读取长期 API Key、不延长有效期、不重放模型请求。
 签发与管理响应共用成功码契约：数字或字符串的 0/200；Token 类型、非空值和有效期仍严格校验。真实后端样例联调另行记录，兼容测试不等于已完成联调。
 
+本地有效期与本机时钟偏差：签发响应的 `expiresAt` 是服务端时钟上的绝对时间，本机时钟偏快时与本机 `Date.now()` 比较会把偏差算进寿命（偏快超过 `expiresIn` 即每次签发都被判无效；ZCT-2124785841883095040 现场 Windows 时钟偏快 24 小时，个人 Coding Plan 永远无法使用）。规则与[登录轮询的本机时钟偏差](oauth/desktop-oauth-polling.md#本机时钟偏差)一致：
+
+```text
+签发响应：expiresIn（服务端给出的相对寿命，秒）+ expiresAt（服务端绝对时间，秒）
+  本地到期 = 本机发出签发请求时刻 + expiresIn   ← 与本机时钟偏差无关；网络耗时不计入有效期
+  expiresAt 仍要求为有限正数（格式校验），不与本机时钟比较
+  签发耗时已超过 expiresIn（本地到期 ≤ 收到响应时刻）→ project_token_invalid_response
+服务端：PAT 真正过期后模型请求返回 401 → 按拒绝指纹重签一次（既有恢复路径，最终判定）
+```
+
+- 本机偏慢时原规则本来取相对寿命，行为不变；本机偏快时不再拒绝服务端刚签发的 PAT。
+- 签发响应目前没有 `server_time`；若后端日后提供，可增加「`expiresAt ≤ server_time` 即拒绝」的服务端时钟校验，仍不使用本机时钟判断绝对时间。
+- 同一规则适用于 Host（桌面、SSH/server 形态）与 CLI Standalone，二者共用 `ProjectAccessTokenCache`。
+
 ```text
 同一 PAT owner：提前刷新 → 成功替换缓存
                          → 临时故障 + 原 PAT 有效且未拒绝 → 共享旧值，5 秒退避
@@ -60,7 +74,7 @@ Token 不写 Provider Config、Registry、Session、UI 快照、日志或 creden
 
 ### 换证失败错误码
 
-公共换证客户端只向调用方和 observe 事件传播固定错误码，不保留上游 message、cause、URL、响应体或 Token。I/O adapter（Host `readApiJson`、CLI HttpClientPort）负责把请求失败归类为结构化类别，客户端按类别映射：
+公共换证客户端在异常的 `code` 和 `message` 及 observe 事件中提供相同的固定错误码。异常不保留上游 message、cause、URL、响应体或 Token。I/O adapter（Host `readApiJson`、CLI HttpClientPort）负责把请求失败归类为结构化类别，客户端按类别映射：
 
 | 失败类别                                                                                       | 错误码                                                                                 | 是否属于临时故障 |
 | ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ---------------- |
@@ -122,30 +136,26 @@ clear / 账号变化 -> 旧代次作废 -> 禁止继续重试或提交
 
 闲时模型每个物理 HTTP attempt 必须通过现有 Provider Runtime Headers 私有通道向 Host 换取当前 PAT。派发时仅冻结票据和账号作用域约束，不把派发时 PAT 当作整轮有效凭据。`requestAuth.accountScope` 是 Host 生成的不可逆作用域校验值（登录生命周期、family、个人/团队、组织/项目/产品），不作为账号身份、不包含短期 PAT、不持久化或写日志。后续请求带 `expectedAccountScope`；账号/套餐变化或换证期间作用域变化立即失败，不把原票据套到新账号。Mock 无真实 PAT，原静态注入保持。
 
+作用域输入只取稳定的身份事实：family、planKind、Team 的组织/项目/产品、ZCode JWT、账号标识（关联 BigModel 时为 customerId）和 ZCode 用户 ID。登录生命周期由 ZCode JWT 表示：重新登录一定签发新 JWT，而闲时请求的 `Authorization` 本来就固定为派发时的 JWT。以下两项不进入作用域：
+
+- 上游 OAuth / 关联 BigModel 的 access token：它是会轮换的短期凭据，PAT 每个 attempt 都按当前值重新签发。
+- `oauth:session_revision`：它是凭据修订号，后台补关联（`refreshAccountProfile`）、启动校验、CLI 写共享凭据都会改写它，不代表换了账号或重新登录。
+
+同一账号的关联 token 轮换或修订号变化时，作用域保持不变，任务继续执行。退出、切换 ZCode 用户、切换关联 BigModel 账号、切换套餐/团队项目、重新登录时，作用域变化，当前轮失败。
+
 ```text
 派发 → Host 账号 owner 生成作用域校验值 + 原票据
 每次模型 attempt → 私有 runtime headers 通道（携带预期作用域）
                  → 同一 Host owner 校验作用域 → PAT TTL 检查/换证 → 再校验作用域
                  → CLI 仅更新 Coding Plan Token，保留原票据与该轮 JWT
-退出/切账号/切套餐 → 作用域不匹配 → 当前轮失败，不回退旧凭据
+退出/切账号/切套餐/重新登录 → 作用域不匹配 → 当前轮失败，不回退旧凭据
+同账号关联 token 轮换 / session_revision 变化 → 作用域不变 → 按当前凭据换 PAT 后继续
 桌面 continuous / 手机 replayable → 沿用原 task owner、workspaceIdentity 与事件顺序
 ```
 
-Desktop Z.AI 的 deep link 和 polling 均在 `ZaiProviderAdapter` 登录边界调用 `/api/auth/z/login`；`oauth:zai:access_token` 已是业务 JWT，个人/团队 PAT owner 直接使用该值，不能二次兑换。Standalone 存储原始 OAuth Token，因此换证位置不同。回归覆盖 polling → 业务 JWT 落盘 → 个人/团队元数据 → PAT 签发的完整顺序。
+桌面的 deep link、轮询登录和独立 Node CLI 的 Z.AI 登录均在登录阶段调用 `/api/auth/z/login`，把返回的业务 JWT 存在 `oauth:zai:access_token`。后续 PAT 签发直接使用该值。旧版 Node CLI 曾在同一字段保存原始 OAuth token；升级后如遇 Z.AI 业务接口明确返回 HTTP 401，CLI 提示重新登录，并保留现有凭据直到用户主动登录或退出。
 
-Standalone Z.ai 的 `/api/auth/z/login` 成功结果按 `expires_in` / `expiresIn` 和 JWT `exp` 的最早值缓存，提前 120 秒刷新；无有效期元数据最多缓存 5 分钟。并发刷新合并；clear/登录变化拒绝迟到结果。业务接口 HTTP 401 时只允许重新交换业务 JWT 并重试换证一次，403/网络错误不触发此恢复；二次 401 清掉失败业务 JWT，后续调用仍可重新尝试。该恢复仅覆盖元数据/签发请求，不重放模型推理。
-
-业务 JWT 提前刷新复用 HTTP adapter 的临时故障分类（网络、超时、429、5xx）。仅当已知原始有效期尚未结束、该 JWT 未被拒绝且登录代次未变时，所有并发调用共享旧值并退避 5 秒；不延长有效期，记录固定 `project_token_business_login_refresh_deferred` 事件。缺少有效期元数据的 5 分钟缓存上限不代表真实有效期，因此不允许临时故障降级。认证拒绝、取消、未知错误、畸形响应、退出和账号切换均不降级。
-
-```text
-CLI ZaiBusinessTokenCache（唯一 owner）
-  → 提前换证 → 成功：替换业务 JWT
-             → 临时故障 + 已知未过期 + 未拒绝 + 同一登录：共享原值，5 秒退避
-             → 其他失败：清理原值并报错
-  → clear / 登录切换：拒绝在途结果；invalidate：禁止被拒绝 JWT 降级
-```
-
-Standalone 的 PAT、Key ID 定位与 Z.AI 业务 JWT 单飞请求由 resolver/cache owner 管理，不能继承任何单个模型请求的 AbortSignal（含 execution context 内的 abortSignal）。共享 HTTP 仅保留 trace/logger 上下文，每次请求有 15 秒超时；每个调用方在 `resolve` / `resolveMaterial` 外层独立等待，取消立即终止自己的等待并移除监听器，不清除共享缓存、不影响其他等待者。已取消的调用不启动换证；所有等待者取消后，已有换证仍受超时和登录代次约束，晚到失败被消费。logout/clear 仍使在途结果失效，不重放已建立的模型流。
+Standalone 的 PAT 签发与 Key ID 定位由 resolver/cache owner 管理，不能继承任何单个模型请求的 AbortSignal（含 execution context 内的 abortSignal）。共享 HTTP 仅保留 trace/logger 上下文，每次请求有 15 秒超时；每个调用方在 `resolve` / `resolveMaterial` 外层独立等待，取消立即终止自己的等待并移除监听器，不清除共享缓存、不影响其他等待者。已取消的调用不启动换证；所有等待者取消后，已有换证仍受超时和登录代次约束，晚到失败被消费。logout/clear 仍使在途结果失效，不重放已建立的模型流。主动登录交换业务 JWT 时使用本次登录的 AbortSignal。
 
 ```text
 会话 A ─ 独立等待（取消只结束 A） ─┐
@@ -163,7 +173,7 @@ Standalone 的 PAT、Key ID 定位与 Z.AI 业务 JWT 单飞请求由 resolver/c
 
 所有 OAuth 模型请求返回账号作用域约束；重试换证前后均校验，切账号/项目不得串用。迟到的旧 401 不能清除已更新的 PAT；指纹不进入持久化，不传到模型上游，也不记录凭据原文。SSE 已输出文本、思考或工具调用后不重放；compact 保留原 response-body 边界。取消不触发恢复。桌面 continuous 与手机 replayable 的状态 owner、会话路由和回放规则不变，SSH 仍通过原私有 Runtime Headers 通道换证。
 
-验收：闲时同一轮跨 TTL 后新请求使用新 PAT且票据不变；切账号/项目和换证中途变化失败；无 owner 时不能沿用过期快照；Z.ai 业务 JWT 跨 TTL 与并发刷新、单次 401 恢复、403/网络不重试、退出竞态均覆盖。已建立 SSE 不重放。
+验收：闲时同一轮跨 TTL 后新请求使用新 PAT 且票据不变；切账号、切项目或换证中途登录变化时拒绝旧请求。独立 CLI 在原 OAuth token 到期后冷启动，使用磁盘中的业务 JWT 签发 PAT；旧登录凭据被明确拒绝时提示重登。已建立 SSE 不重放。
 
 模型 PAT 恢复验收：首次 401 后实际使用新 PAT；普通请求预算为 1 时仍有一次恢复机会；二次 401 / 换证失败终止（断网、超时按 network_error 预算重试后重新签发）；SSE 首个错误块可恢复、文本或工具输出后不可重放；并发和迟到 401 不重复签发或清除新 PAT；取消、手工 Key、Start Plan、安全校验错误不触发 PAT 恢复；SSH 私有协议与子会话路由保留原作用域和失败指纹。
 

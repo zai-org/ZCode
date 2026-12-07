@@ -61,13 +61,7 @@ export type {
   RemoteProjectDirectory,
   RemoteProjectEntry,
   RemoteProjectHost,
-  IManagedWorktreeService,
-  ManagedWorktreeGroup,
 } from "@zcode/services";
-export type {
-  ManagedWorktreeEntry,
-  ManagedWorktreeTaskRef as ManagedWorktreeTask,
-} from "@zcode/shared";
 export interface ProjectAvailability {
   entryId?: string;
   /** 仅首次升级入口用于替换旧排序键，不改变项目身份。 */
@@ -77,6 +71,15 @@ export interface ProjectAvailability {
 }
 export type { Locale, Theme };
 export type ProjectSidebarView = "projects" | "grouped" | "timeline" | "unread";
+/** 一次性展示意图，不是导航命令或任务事实。 */
+export interface TaskRevealRequest {
+  target: import("@zcode/services").ProjectTaskRef;
+  view: ProjectSidebarView;
+  expectedGroupId?: string | null;
+}
+/** 定位只需要路由身份和显示归属，不订阅会话活动或标题。 */
+export type TaskRevealTarget = import("@zcode/services").ProjectTaskRef &
+  Pick<import("@zcode/services").ProjectTask, "hostId" | "projectId" | "pinned">;
 export interface SidebarFileTreeTarget {
   workspacePath: string;
   workspaceName: string;

@@ -78,6 +78,11 @@ export function resolveCodingPlanUpgradeMockScenario(
   if (
     specs.some(
       (spec) =>
+        // 这些会话回放原先直连营销接口，真实弹窗会遮挡胶囊、Git、项目选择和引导；
+        // 复用启动前的账号夹具，默认空投放，冷重启仍保持同一隔离边界。
+        /(?:^|[/\\])conversation-session-(?:activity-retention|file-summary-cold-start|git-review-entry|activity-subagent-retention|virtual-project(?:-mentions|-mobile)?)\.test\.ts$/.test(
+          spec,
+        ) ||
         spec.includes("coding-plan-upgrade-webview-refresh-provider") ||
         spec.includes("account-key-usage-scene") ||
         spec.includes("highspeed-owner-ui-race.test.ts"),

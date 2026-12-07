@@ -40,10 +40,10 @@
 
 | 范围                        | 数量 |
 | --------------------------- | ---: |
-| Expected roadmap case       |   89 |
-| Roadmap case                |   89 |
+| Expected roadmap case       |   88 |
+| Roadmap case                |   88 |
 | blocked-by-product-decision |   36 |
-| ready-to-write              |   35 |
+| ready-to-write              |   34 |
 | implemented                 |   18 |
 | ignored                     |    0 |
 | invalid                     |    0 |
@@ -189,7 +189,6 @@
 | ID  | 产品决策入口                                                                       | 建议 E2E spec                                                                                                          | Fixture / harness                         | 主要验收观察面                                                                                     | 状态           |
 | --- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------- | -------------- |
 | D18 | 已确认：编辑态复用普通 composer，长粘贴转文本附件（docs/ui/composer-edit-mode.md） | `packages/desktop/test/e2e/conversation-session/editing/manual-review/pending/conversation-session-composer-edit-mode.test.ts` | provider replay；编辑态内粘贴 15360+ 字符 | composer 出现文本附件 chip，`editUserQuery.attachments` 含该附件，正文不含原文                     | ready-to-write |
-| D22 | 已确认：状态条「对话 + 文件重置」发 rewind edit，文件冲突打开既有冲突对话框        | `packages/desktop/test/e2e/conversation-session/editing/manual-review/pending/conversation-session-composer-edit-mode.test.ts` | provider replay + 工作区文件改动夹具      | `editUserQuery(workspaceMode=rewind)`；blocked 时冲突对话框，确认后重发；可用性与 tooltip 同原规则 | ready-to-write |
 
 ## 编辑重发显示交接
 

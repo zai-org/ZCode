@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "caseName": "conversation-session-assistant-code-comment-streaming",
+  "spec": "./test/e2e/conversation-session/presentation/conversation-session-assistant-code-comment-streaming.test.ts",
+  "providerFixtures": [
+    "./test/e2e/fixtures/upstream/common.json",
+    "./test/e2e/fixtures/upstream/conversation-session/conversation-session-assistant-code-comment-streaming.json"
+  ],
+  "fileFixtures": [],
+  "requests": [
+    {
+      "id": "acc04-code-comment-stream-complete",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "controlled-stream",
+      "syntheticReason": "在单冒号半截 directive 与三冒号名称前缀两个流式边界停住，确定性观察正文不闪现协议原文、流式期间不出卡。"
+    },
+    {
+      "id": "acc04-code-comment-stream-interrupt",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "controlled-stream",
+      "syntheticReason": "在已闭合的弯引号 directive 之后停住，由测试 Stop 产生 interrupted 终态。"
+    },
+    {
+      "id": "acc04-code-comment-stream-broken-quote",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "controlled-stream",
+      "syntheticReason": "在错位弯引号 directive 与其后正文之后停住，确定性观察流式期间后文不被当作参数前缀隐藏。"
+    },
+    {
+      "id": "acc04-code-comment-stream-failed",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "controlled-stream",
+      "syntheticReason": "正文已输出后上游以不可重试错误结束本轮，确定性制造 turn failed。断连类故障会被自动重连 10 次，不适合作为终态触发；正文与 error 同包到达时 adapter 可能来不及提交正文，因此在 error 前设受控关卡，等正文可见后再放行。"
+    },
+    {
+      "id": "acc04-code-comment-stream-title",
+      "kind": "common",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "标题不属于 code-comment 流式投影语义，只需避免 sidecar 请求误命中业务 fixture。"
+    }
+  ]
+}

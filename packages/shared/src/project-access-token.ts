@@ -212,10 +212,11 @@ export class ProjectAccessTokenCache {
           return Object.freeze({ enabled: false } as const);
         }
         // expiresIn 从发出签发请求时保守起算，不能把网络耗时变成额外有效期。
-        const expiresAt = Math.min(
-          data.expiresAt * SECOND_MS,
-          startedAt + data.expiresIn * SECOND_MS,
-        );
+        // Bug 原因（ZCT-2124785841883095040）：这里曾取 min(服务端 expiresAt, 本地相对到期)，
+        // expiresAt 属于服务端时钟，本机偏快超过 expiresIn 时新签发的 PAT 一律被判过期，
+        // 每次签发都报 invalid_response。本地到期只用相对寿命；expiresAt 仅由 schema 做格式校验，
+        // PAT 真正过期由服务端 401 + 拒绝指纹重签兜住。
+        const expiresAt = startedAt + data.expiresIn * SECOND_MS;
         if (!Number.isFinite(expiresAt) || expiresAt <= this.#now()) {
           throw new ProjectAccessTokenError("project_token_invalid_response");
         }

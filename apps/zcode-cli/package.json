@@ -1,6 +1,6 @@
 {
   "name": "zcode-cli",
-  "version": "0.18.0",
+  "version": "0.18.4",
   "private": true,
   "description": "A cross-platform TypeScript Node.js CLI with a small TUI and optional SEA packaging.",
   "type": "module",

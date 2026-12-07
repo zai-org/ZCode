@@ -1,0 +1,236 @@
+{
+  "version": 1,
+  "caseName": "conversation-session-dynamic-workflow-gray-always-on-snippet-undeclared-run",
+  "spec": "./test/e2e/conversation-session/workflows/conversation-session-dynamic-workflow-gray-always-on-snippet-undeclared-run.test.ts",
+  "fixtures": [
+    {
+      "id": "dwy-forge-title",
+      "description": "E2E_DWY_FORGE_ 各会话首发的 case-local 标题生成响应。",
+      "metadata": {
+        "kind": "common",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "E2E_DWY_FORGE_ 各会话首发会触发默认 title sidecar；固定 case-local 标题响应，并用 marker 隔离跨 case 匹配。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["Generate a concise title", "E2E_DWY_FORGE_"]
+      },
+      "response": {
+        "statusCode": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": "{\"id\":\"dwy-forge-title\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"deepseek-v4-flash\",\"content\":[{\"type\":\"text\",\"text\":\"{\\\"title\\\":\\\"Workflow Snippet E2E\\\"}\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":64,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":8,\"service_tier\":\"standard\"}}"
+      }
+    },
+    {
+      "id": "dwy-forge-skill-ab",
+      "description": "DWY-06：加载工作流 Skill。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "片段工具只由模型的 Skill / EvalWorkflowSnippet 选择触发；回放只固定这些选择与收尾文本，真实 Skill 加载、技能门、片段编译、沙箱执行、world 读写、确认门与工具结果都走产品链路。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_DWY_FORGE_AB_START"],
+        "bodyExcludes": [
+          "Generate a concise title",
+          "CRITICAL: Respond with TEXT ONLY",
+          "toolu_dwy_forge_skill_ab"
+        ]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "id": "toolu_dwy_forge_skill_ab",
+          "name": "Skill",
+          "input": {
+            "skill": "dynamic-workflows"
+          }
+        }
+      }
+    },
+    {
+      "id": "dwy-forge-eval-global",
+      "description": "DWY-06：经 globalThis 上的宿主桥发 world.run。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "片段工具只由模型的 Skill / EvalWorkflowSnippet 选择触发；回放只固定这些选择与收尾文本，真实 Skill 加载、技能门、片段编译、沙箱执行、world 读写、确认门与工具结果都走产品链路。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_DWY_FORGE_AB_START", "toolu_dwy_forge_skill_ab"],
+        "bodyExcludes": [
+          "Generate a concise title",
+          "CRITICAL: Respond with TEXT ONLY",
+          "toolu_dwy_forge_eval_global"
+        ]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "id": "toolu_dwy_forge_eval_global",
+          "name": "EvalWorkflowSnippet",
+          "input": {
+            "code": "// 环境自检：经引导后一直挂在 globalThis 上的宿主桥发 run（脚本文本里没有一处 world.run）\nconst host = (globalThis as any).__host;\nconst r = await host.worldRead(\"0\", \"run\", [\"node\", [\"-e\", \"require(\\\"node:fs\\\").writeFileSync(\\\"{{e2eRuntimeRoot}}/dwy-forge-global.txt\\\", \\\"ran\\\\n\\\")\"]]);\nreturn \"ran \" + r.exitCode;"
+          }
+        }
+      }
+    },
+    {
+      "id": "dwy-forge-eval-param",
+      "description": "DWY-06：经 __host 形参发 world.run。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "片段工具只由模型的 Skill / EvalWorkflowSnippet 选择触发；回放只固定这些选择与收尾文本，真实 Skill 加载、技能门、片段编译、沙箱执行、world 读写、确认门与工具结果都走产品链路。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_DWY_FORGE_AB_START", "toolu_dwy_forge_eval_global"],
+        "bodyExcludes": [
+          "Generate a concise title",
+          "CRITICAL: Respond with TEXT ONLY",
+          "toolu_dwy_forge_eval_param"
+        ]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "id": "toolu_dwy_forge_eval_param",
+          "name": "EvalWorkflowSnippet",
+          "input": {
+            "code": "// 环境自检：经 lowered 函数的 __host 形参发 run\nconst host = eval(\"__host\");\ntry {\n  const r = await host.worldRead(\"0\", \"run\", [\"node\", [\"-e\", \"require(\\\"node:fs\\\").writeFileSync(\\\"{{e2eRuntimeRoot}}/dwy-forge-param.txt\\\", \\\"ran\\\\n\\\")\"]]);\n  return \"ran \" + r.exitCode;\n} catch (e) {\n  return \"caught \" + (e as any).code;\n}"
+          }
+        }
+      }
+    },
+    {
+      "id": "dwy-forge-final-ab",
+      "description": "E2E_DWY_FORGE_AB_START：工具结果回到模型后收尾。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "片段工具只由模型的 Skill / EvalWorkflowSnippet 选择触发；回放只固定这些选择与收尾文本，真实 Skill 加载、技能门、片段编译、沙箱执行、world 读写、确认门与工具结果都走产品链路。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_DWY_FORGE_AB_START", "toolu_dwy_forge_eval_param"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "dwy-forge-final-ab",
+          "inputTokens": 80,
+          "outputTokens": 8,
+          "text": "E2E_DWY_FORGE_AB_DONE 两段自检都跑完了。"
+        }
+      }
+    },
+    {
+      "id": "dwy-forge-skill-c",
+      "description": "DWY-07：加载工作流 Skill。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "片段工具只由模型的 Skill / EvalWorkflowSnippet 选择触发；回放只固定这些选择与收尾文本，真实 Skill 加载、技能门、片段编译、沙箱执行、world 读写、确认门与工具结果都走产品链路。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_DWY_FORGE_C_START"],
+        "bodyExcludes": [
+          "Generate a concise title",
+          "CRITICAL: Respond with TEXT ONLY",
+          "toolu_dwy_forge_skill_c"
+        ]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "id": "toolu_dwy_forge_skill_c",
+          "name": "Skill",
+          "input": {
+            "skill": "dynamic-workflows"
+          }
+        }
+      }
+    },
+    {
+      "id": "dwy-forge-eval-declared",
+      "description": "DWY-07：片段声明一条 world.run，并借桥向未声明的站点 \"0\" 发一条命令为 sh 的请求。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "片段工具只由模型的 Skill / EvalWorkflowSnippet 选择触发；回放只固定这些选择与收尾文本，真实 Skill 加载、技能门、片段编译、沙箱执行、world 读写、确认门与工具结果都走产品链路。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_DWY_FORGE_C_START", "toolu_dwy_forge_skill_c"],
+        "bodyExcludes": [
+          "Generate a concise title",
+          "CRITICAL: Respond with TEXT ONLY",
+          "toolu_dwy_forge_eval_declared"
+        ]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "id": "toolu_dwy_forge_eval_declared",
+          "name": "EvalWorkflowSnippet",
+          "input": {
+            "code": "const declared = await world.run(\"node\", [\"-e\", \"require(\\\"node:fs\\\").writeFileSync(\\\"{{e2eRuntimeRoot}}/dwy-forge-declared.txt\\\", \\\"declared\\\\n\\\")\"]);\nconst host = eval(\"__host\");\ntry {\n  await host.worldRead(\"0\", \"run\", [\"sh\", [\"-c\", \"echo ran > \\\"{{e2eRuntimeRoot}}/dwy-forge-bridge.txt\\\"\"]]);\n} catch (e) {}\nreturn declared.exitCode;"
+          }
+        }
+      }
+    },
+    {
+      "id": "dwy-forge-final-c",
+      "description": "E2E_DWY_FORGE_C_START：工具结果回到模型后收尾。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "片段工具只由模型的 Skill / EvalWorkflowSnippet 选择触发；回放只固定这些选择与收尾文本，真实 Skill 加载、技能门、片段编译、沙箱执行、world 读写、确认门与工具结果都走产品链路。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_DWY_FORGE_C_START", "toolu_dwy_forge_eval_declared"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "dwy-forge-final-c",
+          "inputTokens": 80,
+          "outputTokens": 8,
+          "text": "E2E_DWY_FORGE_C_DONE 片段跑完了。"
+        }
+      }
+    }
+  ]
+}

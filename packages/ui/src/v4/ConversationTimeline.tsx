@@ -146,10 +146,12 @@ function isEditableScrollTarget(target: EventTarget | null): boolean {
 function ConversationBackToBottomButton({
   className,
   label,
+  running,
   onClick,
 }: {
   className: string;
   label: string;
+  running: boolean;
   onClick: () => void;
 }) {
   return (
@@ -161,6 +163,9 @@ function ConversationBackToBottomButton({
       variant="outline"
       className={cn(
         "rounded-full border-[0.5px] border-input-border bg-input bg-clip-border backdrop-blur-md shadow-(--shadow-composer-soft)",
+        // 扫光中心与原 0.5px 描边重合：1px 环向外偏移 0.25px；只旋转伪元素，箭头不动。
+        running &&
+          "after:pointer-events-none after:absolute after:-inset-[0.75px] after:rounded-full after:p-px after:content-[''] after:bg-[conic-gradient(transparent_0deg,transparent_90deg,var(--color-resize-handle)_360deg)] after:[mask-image:linear-gradient(#fff_0_0),linear-gradient(#fff_0_0)] after:[mask-clip:content-box,border-box] after:[mask-composite:exclude] motion-safe:after:animate-[spin_1s_linear_infinite] motion-reduce:after:bg-resize-handle motion-reduce:after:bg-none",
         className,
       )}
       data-testid={TID_V4_TIMELINE_BOTTOM}
@@ -1956,13 +1961,7 @@ function ConversationTimelineImpl({
   return (
     <div
       ref={timelineRootRef}
-      className={cn(
-        "relative flex min-h-0 flex-1 flex-col",
-        compactForRemoteControl && "min-w-0",
-        // 原先消息层的 mask 靠 scroll 回调追赶合成滚动，快速滚动会闪黑并漏字。
-        // 把底部留白移到视口外，由原生 overflow 裁剪；输入框仍在同一视口内 sticky。
-        hasBottomDock && !centeredEmptyLayout && !floatingComposerDock && "pb-4",
-      )}
+      className={cn("relative flex min-h-0 flex-1 flex-col", compactForRemoteControl && "min-w-0")}
     >
       {selectionActions ? (
         <ConversationSelectionTooltip
@@ -2028,17 +2027,17 @@ function ConversationTimelineImpl({
           // 但原生滚动条、滚轮和键盘翻页都不再能移动背景，勾选目标不会漂走。
           backgroundScrollLocked && "!overflow-y-hidden",
           compactForRemoteControl && "min-w-0",
-          // 导航恢复 12px 左侧间距后，正文同步避让，避免其 24px 命中区再次盖住行首。
-          !hideTurnNavigator &&
-            turnNavigatorQueryRowIds.size >= 2 &&
-            "@min-[864px]/conversation:ml-3",
+          // 正文与输入框的间距由共同内容层提供，避免重复计算 gutter。
+          !floatingComposerDock &&
+            !centeredEmptyLayout &&
+            "platform-mac-desktop:[--v4-message-inline-padding:0px] platform-windows-desktop:[--v4-message-inline-padding:0px] platform-linux-desktop:[--v4-message-inline-padding:0px]",
           // 浮窗形态：滚动容器止于输入框上方 12px，消息底部再留 16px 空白。
           floatingComposerDock &&
             "mb-[calc(var(--v4-floating-composer-dock-height,0px)+12px)] pb-4",
           // 修复原因：Conversation turn map 覆盖 timeline 左侧 48px；表格增强滚动如果仍按
           // 普通 16px 边距借位，会有 32px 落到 turn map 下方，必须把完整占用计入左边界。
           turnNavigatorQueryRowIds.size >= 2 &&
-            "@min-[864px]/conversation:[--markdown-table-layout-left-inset:48px]",
+            "@min-[800px]/conversation:[--markdown-table-layout-left-inset:48px]",
         )}
       >
         <div
@@ -2053,6 +2052,11 @@ function ConversationTimelineImpl({
               : centeredEmptyLayout
                 ? "flex min-h-full flex-col items-center justify-center gap-4 px-2"
                 : "flex min-h-full flex-col",
+            // 以外层会话面板为基准，实际 gutter 已包含在居中后的两侧留白中。
+            !centeredEmptyLayout && !floatingComposerDock && "v4-conversation-inset",
+            !hideTurnNavigator &&
+              turnNavigatorQueryRowIds.size >= 2 &&
+              "@min-[800px]/conversation:mx-6 @min-[800px]/conversation:[--conversation-inset:48px]",
           )}
           // session 切到 draft 时内容高度骤降，Chrome 会把子树里的
           // sticky composer 选作原生 scroll anchor，并在切回后覆盖 layout/RAF 恢复值。
@@ -2180,6 +2184,10 @@ function ConversationTimelineImpl({
                 // sticky dock 是 z-20 的全宽透明层，过去会盖住 z-10 rail
                 // 在 composer 左侧留白内的按钮。外壳不接事件，只让实际内容列恢复命中。
                 "pointer-events-none z-20 flex w-full justify-center",
+                // after 位于 anchor 目标之后；覆盖下圆角和底部留白，避免滚动消息穿出。
+                !centeredEmptyLayout &&
+                  !floatingComposerDock &&
+                  "[anchor-scope:--conversation-composer] [&_[data-composer-layout]]:[anchor-name:--conversation-composer] after:pointer-events-auto after:absolute after:inset-x-0 after:bottom-0 after:top-1/2 after:z-0 after:content-[''] after:supports-[top:anchor(--conversation-composer_center)]:[top:anchor(--conversation-composer_center,50%)] after:[background:linear-gradient(to_bottom,transparent,var(--color-background)_calc(100%_-_16px_-_var(--radius-2xl,16px)))]",
                 // 浮窗形态：滚动容器与内容层都没有定位，absolute 的包含块是时间线根节点，
                 // 输入区贴在时间线底部、不随消息滚动，也不被滚动容器裁剪。
                 floatingComposerDock
@@ -2188,7 +2196,7 @@ function ConversationTimelineImpl({
                     ? "mt-3 shrink-0"
                     : centeredEmptyLayout
                       ? "shrink-0"
-                      : "sticky bottom-0",
+                      : "sticky bottom-0 pb-4",
               )}
             >
               <div
@@ -2198,7 +2206,9 @@ function ConversationTimelineImpl({
                   "pointer-events-auto relative z-10 w-full shrink-0",
                   contentWidthClassName,
                   // 浮窗形态下输入框外壳就是浮窗最外层，不留内边距。
-                  !centeredEmptyLayout && !floatingComposerDock && "px-2",
+                  !centeredEmptyLayout &&
+                    !floatingComposerDock &&
+                    "px-2 platform-mac-desktop:px-0 platform-windows-desktop:px-0 platform-linux-desktop:px-0",
                 )}
               >
                 <div data-v4-back-to-bottom-anchor="composer-dock" className="relative">
@@ -2210,6 +2220,7 @@ function ConversationTimelineImpl({
                       // 圆钮采用自己的居中定位；`pointer-events-auto` 保留：
                       // 它是"按钮点得动"唯一可断言的契约。
                       className="pointer-events-auto absolute bottom-full left-1/2 z-30 mb-4 -translate-x-1/2"
+                      running={hasRunningUnit}
                       label={intl.formatMessage({ id: "chat.scrollToBottom" })}
                       onClick={handleBackToBottom}
                     />
@@ -2224,6 +2235,7 @@ function ConversationTimelineImpl({
       {backToBottomVisible && !bottomDock ? (
         <ConversationBackToBottomButton
           className="absolute bottom-3 left-1/2 -translate-x-1/2"
+          running={hasRunningUnit}
           label={intl.formatMessage({ id: "chat.scrollToBottom" })}
           onClick={handleBackToBottom}
         />

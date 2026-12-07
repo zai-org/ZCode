@@ -36,6 +36,19 @@ components instead of relying only on Streamdown defaults:
 
 - Code fences use `CodeBlock` and `CodeViewer`, with syntax highlighting delayed
   while a message is streaming.
+- Code fences follow the effective light/dark appearance, not only the stored
+  theme preference. When the preference is `system`, `MessageResponse` reads the
+  applied appearance through `useResolvedTheme`, which watches the `dark` class
+  that `applyTheme` writes on the document root. It does not listen to
+  `matchMedia` directly: two independent `matchMedia` listeners fire in no fixed
+  order, and a component that re-renders before `applyTheme` reads stale CSS
+  variables (Mermaid kept light-theme text this way). The code theme reaches
+  mounted code blocks through a React context, so a theme change re-highlights
+  them in place. It does not change the Streamdown key, so a per-block wrap
+  toggle and an open Mermaid preview survive the switch; the preview keeps the
+  previous SVG until the new one is ready. The same message must stay readable
+  through light → dark → light for both the manual theme switch and the
+  follow-system path (catalog MCT01).
 - Tables use `markdown-table.tsx` for the action toolbar, bordered container,
   horizontal scroll, edge shadow hint, and wrapping cell content. Tables should
   keep natural column sizing so many columns can still expand into horizontal

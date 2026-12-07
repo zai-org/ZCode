@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "caseName": "conversation-session-telemetry-failure-attribution",
+  "spec": "./test/e2e/conversation-session/telemetry/conversation-session-telemetry-failure-attribution.test.ts",
+  "providerFixtures": [
+    "./test/e2e/fixtures/upstream/common.json",
+    "./test/e2e/fixtures/upstream/conversation-session/conversation-session-telemetry-failure-attribution.json"
+  ],
+  "fileFixtures": [],
+  "requests": [
+    {
+      "id": "telemetry-failure-attribution-before-first-token",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fault-stream",
+      "syntheticReason": "稳定制造 provider 首 token 前带业务 code 的 HTTP 400，验证 message_completion 带上失败原因、状态码与供应商码。"
+    }
+  ]
+}

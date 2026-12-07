@@ -190,15 +190,30 @@ function ScreenshotThumb({
   );
 }
 
+/**
+ * 截图读不出来。Bug 原因：原来直接 reject 中文 Error，FeedbackSubmitForm 把 message 原样
+ * 显示在表单里，英文等界面也看到中文。现在只带文件名，文案由表单按当前 locale 格式化。
+ */
+export class ScreenshotReadError extends Error {
+  readonly filename: string;
+
+  constructor(filename: string, options?: { cause?: unknown }) {
+    super("screenshot-read-failed", options);
+    this.name = "ScreenshotReadError";
+    this.filename = filename;
+  }
+}
+
 export function readScreenshotDraft(file: File): Promise<ScreenshotAttachmentDraft> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error("截图读取失败"));
+    reader.onerror = () =>
+      reject(new ScreenshotReadError(file.name, { cause: reader.error ?? undefined }));
     reader.onload = () => {
       const result = typeof reader.result === "string" ? reader.result : "";
       const commaIndex = result.indexOf(",");
       if (commaIndex < 0) {
-        reject(new Error("截图数据格式不正确"));
+        reject(new ScreenshotReadError(file.name));
         return;
       }
       resolve({

@@ -159,6 +159,18 @@ if (useBootstrapWithRemoteBuild) {
   process.exit(0);
 }
 
+// 调用方担保产物就是本 checkout 刚构建的（例如测试池：准备阶段已在同一提交上跑过 bootstrap，
+// 执行机器从按源码指纹命中的构建缓存解压出 dist）时设置。跳过逐包 tsc 和插件构建，
+// 只校验入口产物、照常暂存。Windows 测试机上这一步每次 dev 启动要白跑两分钟以上。
+// 必须显式设置：不能用「dist 存在」推断已构建，见 runBootstrapWithRemoteBuild 的注释。
+if (process.env.ZCODE_DESKTOP_AGENT_PREBUILT === "1") {
+  await verifyRequiredDevPluginRuntimeArtifacts();
+  console.log("[build-desktop-agent-cli] ZCODE_DESKTOP_AGENT_PREBUILT=1：复用已构建的产物，只暂存");
+  await stageDevAgentBundle();
+  stageDevCuaPluginRuntime({ env: cuaPluginRuntimeStagingEnv });
+  process.exit(0);
+}
+
 if (!useTurboBuild) {
   // Linux 容器 demo 里没有仓库级 turbo 根，`turbo --cwd apps/zcode-cli`
   // 会把 apps/zcode-cli 当根目录，并拒绝 turbo.json 中指向 ../../packages/shared 的 inputs。

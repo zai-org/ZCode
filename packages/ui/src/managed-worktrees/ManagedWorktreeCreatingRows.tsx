@@ -1,5 +1,6 @@
 // 侧栏项目下"正在创建 worktree"的任务行（docs/git/worktree.md §3.3）。
-// 行集合只来自 Host 的创建记录；点击后切到项目 workspace，并在主区展示这条记录。
+// 行集合只来自 Host 的创建记录（远程项目的记录经本机 router 汇总，§6.1）；点击后切到项目 workspace，
+// 并在主区展示这条记录。
 import { LoaderCircle, TriangleAlertIcon } from "lucide-react";
 import { memo, useCallback } from "react";
 import type { ManagedWorktreeCreation } from "@zcode/shared";
@@ -12,8 +13,11 @@ import { useManagedWorktreeCreations } from "./useManagedWorktreeCreations.js";
 
 export const ManagedWorktreeCreatingRows = memo(function ManagedWorktreeCreatingRows({
   projectId,
+  onOpenProjectDraft,
 }: {
   projectId: string;
+  /** 按项目"新建任务"的同一路径打开项目草稿（远程项目先连接设备），就绪后调用 onReady。 */
+  onOpenProjectDraft(onReady: () => void): void;
 }) {
   const creations = useManagedWorktreeCreations().filter(
     (creation) => creation.projectId === projectId,
@@ -22,25 +26,55 @@ export const ManagedWorktreeCreatingRows = memo(function ManagedWorktreeCreating
   return (
     <>
       {creations.map((creation) => (
-        <CreatingRow key={creation.id} creation={creation} />
+        <CreatingRow
+          key={creation.id}
+          creation={creation}
+          onOpenProjectDraft={onOpenProjectDraft}
+        />
       ))}
     </>
   );
 });
 
-function CreatingRow({ creation }: { creation: ManagedWorktreeCreation }) {
+function CreatingRow({
+  creation,
+  onOpenProjectDraft,
+}: {
+  creation: ManagedWorktreeCreation;
+  onOpenProjectDraft(onReady: () => void): void;
+}) {
   const { intl } = useZCodeIntl();
   const tabStore = useTabStoreApi();
   const viewWorktreeCreation = useZCodeSessionStore((state) => state.viewWorktreeCreation);
   const active = useZCodeSessionStore((state) => {
-    const workspace = state.getWorkspaceState(creation.workspacePath);
+    const workspace = state.getWorkspaceState(creation.workspacePath, creation.workspaceIdentity);
     return workspace.activeTaskId === null && workspace.draftWorktreeCreationId === creation.id;
   });
   const open = useCallback(() => {
-    const tabs = tabStore.getState();
-    if (!tabs.activateTabByPath(creation.workspacePath)) tabs.addTab(creation.workspacePath);
-    viewWorktreeCreation(creation.workspacePath, creation.id);
-  }, [creation.id, creation.workspacePath, tabStore, viewWorktreeCreation]);
+    const identity = creation.workspaceIdentity;
+    const show = () => viewWorktreeCreation(creation.workspacePath, creation.id, identity);
+    if (
+      tabStore
+        .getState()
+        .activateTabByPath(
+          creation.workspacePath,
+          identity ? { workspaceIdentity: identity } : undefined,
+        )
+    ) {
+      show();
+      return;
+    }
+    // 项目 tab 已关闭，或记录来自连接同一远端设备的另一台桌面（§8.4）：远程项目不能按路径补开 tab，
+    // 与项目菜单"新建任务"走同一条路径打开项目（先连接设备），草稿就绪后再展示记录。
+    onOpenProjectDraft(show);
+  }, [
+    creation.id,
+    creation.workspaceIdentity,
+    creation.workspacePath,
+    onOpenProjectDraft,
+    tabStore,
+    viewWorktreeCreation,
+  ]);
   const failed = creation.phase === "failed";
   const title =
     creation.promptText?.trim() ||

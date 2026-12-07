@@ -1,4 +1,3 @@
-import { openStatusCapsule } from "#e2e/helpers/status-capsule";
 import { execFile } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -47,8 +46,8 @@ describe("Git 提交弹窗 UI manual-review E2E", () => {
     await enlargeWindowIfSupported();
     await waitForWorkspaceApp(DEFAULT_WORKSPACE, 30000);
     await prepareGitRepositoryFixture();
-    await createActiveTaskForSummaryPanel();
-    await expandSummaryPanelIfCollapsed();
+    await createActiveTask();
+    await openGitPane();
     await openCommitDialog();
     await waitForCommitDialogReady();
 
@@ -120,7 +119,7 @@ async function prepareGitRepositoryFixture(): Promise<void> {
   await writeFile(fixturePath, "baseline\nworking tree change\n", "utf8");
 }
 
-async function createActiveTaskForSummaryPanel() {
+async function createActiveTask() {
   await ensureReadonlyToolFixtureFile();
   await prepareV4ConversationE2E();
   const marker = `E2E_GIT_COMMIT_DIALOG_${Date.now()}`;
@@ -134,12 +133,8 @@ async function createActiveTaskForSummaryPanel() {
     90000,
   );
 
-  // 修复原因：直接向 Zustand 塞一个 CLI 不存在的 task 会被 v4 session 订阅校验清掉，
-  // 导致 activeTaskId 竞态归零。测试必须通过真实 createSession/sendText 建立活动任务。
-  await $('[data-status-capsule="git"]').waitForDisplayed({
-    timeout: 30000,
-    timeoutMsg: "Git 提交弹窗 E2E 没有显示摘要面板",
-  });
+  // 只读轮不产生 Changes；仓库操作必须仍可从 Git 入口使用。
+  expect(await $('[data-status-capsule="git"]').isExisting()).toBe(false);
 }
 
 interface SummaryPanelSnapshot {
@@ -150,8 +145,54 @@ interface SummaryPanelSnapshot {
   text?: string;
 }
 
-async function expandSummaryPanelIfCollapsed() {
-  await openStatusCapsule("git");
+async function openGitPane() {
+  if (await $('[data-testid="git-pane"]').isDisplayed()) return;
+  const hasVisibleTrigger = await browser.execute(() =>
+    Array.from(document.querySelectorAll<HTMLElement>("[data-side-pane-add-tab-trigger]")).some(
+      (node) =>
+        node.checkVisibility({
+          visibilityProperty: true,
+          opacityProperty: true,
+          contentVisibilityAuto: true,
+        }),
+    ),
+  );
+  if (!hasVisibleTrigger) {
+    for (const toggle of await $$('[data-testid="side-pane-toggle"]')) {
+      if (await toggle.isDisplayed()) {
+        await toggle.click();
+        break;
+      }
+    }
+    await $("[data-side-pane-add-tab-trigger]").waitForDisplayed();
+  }
+  const existingGitTab = $('[data-side-pane-tab-id="git"]');
+  if (await existingGitTab.isDisplayed()) {
+    await existingGitTab.click();
+    await $('[data-testid="git-pane"]').waitForDisplayed();
+    return;
+  }
+  for (const trigger of await $$("[data-side-pane-add-tab-trigger]")) {
+    if (await trigger.isDisplayed()) {
+      await trigger.click();
+      break;
+    }
+  }
+  // 旧 New tab 保留在 DOM 中；只能点击当前可见的 launcher，不能命中隐藏首项。
+  await browser.waitUntil(
+    async () => {
+      if (await $('[data-testid="git-pane"]').isDisplayed()) return true;
+      for (const review of await $$('[data-side-pane-open-tab-item="review"]')) {
+        if (await review.isClickable()) {
+          await review.click();
+          return true;
+        }
+      }
+      return false;
+    },
+    { timeout: 30000, timeoutMsg: "没有可点击的 Git launcher" },
+  );
+  await $('[data-testid="git-pane"]').waitForDisplayed();
 }
 
 async function openCommitDialog() {
@@ -200,7 +241,7 @@ async function openCommitDialog() {
               text: panel?.textContent?.trim().slice(0, 200) ?? "",
             };
           },
-          '[data-status-capsule-content="git"]',
+          '[data-testid="git-repository-actions"]',
           TID_GIT_ACTION_TRIGGER,
         )) as SummaryPanelSnapshot;
         latest = result;

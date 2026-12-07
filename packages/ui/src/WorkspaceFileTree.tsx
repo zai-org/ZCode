@@ -1,7 +1,7 @@
 import { usePanelRef } from "react-resizable-panels";
 import { logger } from "@/logger.js";
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
-import { FolderOpenIcon, PanelLeftCloseIcon, PanelLeftOpenIcon } from "lucide-react";
+import { FoldersIcon, FolderOpenIcon } from "lucide-react";
 import { PreviewPane } from "@/PreviewPane.js";
 import { WorkspaceFileTree } from "@/workspace-file-tree/WorkspaceFileTree.js";
 import { Button } from "@/components/ui/button.js";
@@ -122,22 +122,18 @@ export function FileManagerPane({
       className="@container flex h-full min-h-0 min-w-0 flex-col"
       data-file-manager-pane
     >
-      <div className="flex h-10 shrink-0 items-center border-b border-border bg-surface/30">
+      <div className="flex h-10 shrink-0 items-center border-b border-border/50 bg-surface/30">
         {canNavigate ? (
-          <div className="flex shrink-0 items-center border-r border-border px-1.5">
+          <div className="relative flex shrink-0 items-center px-1.5 after:absolute after:right-0 after:top-1/2 after:h-[12px] after:-translate-y-1/2 after:border-r after:border-border/50 after:content-['']">
             <Button
               variant="ghost"
-              size="icon-sm"
+              size="icon-md"
               onClick={toggleNavigation}
               aria-label={navigationLabel}
               title={navigationLabel}
               aria-expanded={showNavigation}
             >
-              {showNavigation ? (
-                <PanelLeftCloseIcon className="size-4" />
-              ) : (
-                <PanelLeftOpenIcon className="size-4" />
-              )}
+              <FoldersIcon className="size-4" />
             </Button>
           </div>
         ) : null}
@@ -182,7 +178,7 @@ export function FileManagerPane({
           className={cn(
             WORKSPACE_VERTICAL_RESIZE_HANDLE_CLASS_NAME,
             // 内部分隔线没有面板圆角，高亮需上下贴边，并与目录边框共用热区中线。
-            "before:pointer-events-none before:absolute before:inset-y-0 before:left-1/2 before:w-px before:-translate-x-1/2 before:bg-border before:content-[''] after:inset-y-0 after:rounded-none after:left-1/2 after:-translate-x-1/2",
+            "before:pointer-events-none before:absolute before:inset-y-0 before:left-1/2 before:w-px before:-translate-x-1/2 before:bg-border/50 before:content-[''] after:inset-y-0 after:rounded-none after:left-1/2 after:-translate-x-1/2",
             (!showNavigation || isNarrow || mobileOverlay) && "hidden",
           )}
         />

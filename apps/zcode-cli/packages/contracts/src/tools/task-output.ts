@@ -61,6 +61,8 @@ export const TaskOutputTaskSchema = z
             .strict(),
         ),
         waiting_for_permission: z.boolean(),
+        /** 后台子代理 parked：这一轮已结束，在等它自己的后台工作，不是卡住。 */
+        parked: z.boolean(),
       })
       .strict()
       .optional(),

@@ -8,6 +8,63 @@ import type {
   SubmissionMode,
 } from "@zcode/shared/zcode-protocol-v4";
 import { commandAdmissionOf } from "./executor.js";
+import { resolveReplacementSubmission } from "@zcode/shared/zcode-protocol-v4";
+import type { ConversationEditTarget } from "../product-projection.js";
+import { V4InputAdmissionRejectedError } from "./input-admission.js";
+
+/** Admission 与实际执行必须用相同的 replacement 解析，不能按旧消息 kind 写账本。 */
+export function resolveEditedInput(
+  payload: CommandPayloadMap["editUserQuery"],
+  target: ConversationEditTarget,
+) {
+  const attachments =
+    payload.attachments ??
+    target.intent.attachments?.flatMap((item) => (item.ref ? [{ ...item, ref: item.ref }] : []));
+  const conversationQuotes = payload.conversationQuotes ?? target.intent.conversationQuotes;
+  const result = resolveReplacementSubmission({
+    text: payload.newText,
+    replacementKind: payload.replacementKind,
+    originalKind: target.intent.kind,
+    attachments,
+    contextAttachmentCount: Math.max(
+      payload.contextAttachmentCount ?? 0,
+      conversationQuotes?.length ?? 0,
+      payload.context_refs?.length ?? 0,
+    ),
+  });
+  if (
+    result.kind === "emptyGoal" ||
+    result.kind === "unsupportedGoal" ||
+    (payload.replacementKind !== undefined && payload.replacementKind !== result.kind)
+  ) {
+    throw new V4InputAdmissionRejectedError(
+      "proto.invalidPayload",
+      "Invalid replacement input intent",
+    );
+  }
+  if (
+    result.kind !== "sendText" &&
+    (attachments?.length || conversationQuotes?.length || payload.context_refs?.length)
+  ) {
+    throw new V4InputAdmissionRejectedError(
+      "proto.invalidPayload",
+      "Command does not accept attachments or context",
+    );
+  }
+  return {
+    ...result,
+    attachments,
+    conversationQuotes,
+    canonicalText:
+      result.kind === "sendGoalCommand"
+        ? result.objective
+        : result.kind === "compact"
+          ? "/compact"
+          : result.kind === "resumeGoal"
+            ? result.displayText
+            : result.text,
+  };
+}
 
 export interface CanonicalCommandIntent {
   inputOrigin?: "desktop" | "mobile";
@@ -48,6 +105,7 @@ export function inputIntentMetadata(
     genUiContext?: TurnInputIntentMetadata["genUiContext"];
     sharedContextRefs?: TurnInputIntentMetadata["sharedContextRefs"];
     source?: TurnInputIntentMetadata["source"];
+    inputSyntax?: TurnInputIntentMetadata["inputSyntax"];
   },
 ): TurnInputIntentMetadata {
   const admission = commandAdmissionOf(envelope);
@@ -65,6 +123,7 @@ export function inputIntentMetadata(
     sourceCommandId: envelope.commandId,
     queueItemId: admission.queueItemId,
     clientId: envelope.clientId || "cli",
+    inputSyntax: options.inputSyntax ?? "resolved",
     kind:
       envelope.type === "compact"
         ? "compact"
@@ -96,7 +155,7 @@ export function inputIntentMetadata(
   };
 }
 
-/** edit/retry 以新 commandId 重建，但保留原 canonical kind/delivery/cause。 */
+/** edit/retry 以新 commandId 重建既定 kind/delivery/cause；此处的 kind 已由上层裁决。 */
 export function inputIntentMetadataFromCanonical(
   envelope: CommandEnvelope,
   canonical: CanonicalCommandIntent,
@@ -116,6 +175,7 @@ export function inputIntentMetadataFromCanonical(
     queueItemId: admission.queueItemId,
     clientId: envelope.clientId || canonical.clientId || "cli",
     kind: canonical.kind,
+    inputSyntax: "resolved",
     text,
     ...(canonical.modelSelection ? { modelSelection: canonical.modelSelection } : {}),
     ...(canonical.mode ? { mode: canonical.mode } : {}),
@@ -154,6 +214,7 @@ export function inputIntentMetadataFromQueueItem(
     queueItemId: item.queueItemId,
     clientId: item.clientId,
     kind: item.kind,
+    inputSyntax: "resolved",
     text: canonicalText,
     ...(item.modelSelection ? { modelSelection: item.modelSelection } : {}),
     ...(item.mode ? { mode: item.mode } : {}),

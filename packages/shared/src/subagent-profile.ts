@@ -15,6 +15,8 @@ export interface AgentProfile {
   mcpServers?: readonly string[];
   memory?: AgentMemoryScope;
   modelSelection?: ModelSelection;
+  /** 仅内置 profile：用户选了「跟随主模型」，不套用默认模型规则。不进入跨进程 schema。 */
+  inheritParentModel?: boolean;
   name: string;
   path?: string;
   permissionMode?: AgentPermissionMode;

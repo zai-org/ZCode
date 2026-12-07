@@ -2152,6 +2152,112 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
     }
   });
 
+  it("Windows 旧目录可列出、对账、认领并冷恢复，保持 authority 隔离", async () => {
+    const store = await createSqliteSessionStore({ dbPath: join(tempRoot, "windows-legacy.db") });
+    const identity = "remote:ssh:example.test:22:dev:/C:/work/project" as WorkspaceId;
+    const other = "remote:ssh:other.example.test:22:dev:/C:/work/project" as WorkspaceId;
+    const fixtures = [
+      { id: "old", directory: "/C:/work/project", workspaceID: identity },
+      { id: "new", directory: "C:\\work\\project", workspaceID: identity },
+      { id: "legacy", directory: "/C:/work/project" },
+      { id: "unproven", directory: "/C:/work/project" },
+      { id: "foreign", directory: "/C:/work/project", workspaceID: other },
+      { id: "other-dir", directory: "/D:/work/project", workspaceID: identity },
+    ];
+    for (const [index, fixture] of fixtures.entries()) {
+      await store.createSession({
+        ...fixture,
+        id: `sess_win_${fixture.id}` as SessionId,
+        projectID: "windows-old" as ProjectId,
+        slug: fixture.id,
+        path: fixture.directory,
+        title: fixture.id,
+        version: "test",
+        time: { created: index + 1, updated: index + 1 },
+      });
+    }
+    const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    const directories: string[] = [];
+    try {
+      Object.defineProperty(process, "platform", { value: "win32" });
+      const server = new ZCodeProtocolAgentServer({
+        createZCodeApp: (options) => {
+          directories.push(options?.runtimeConfig?.workingDirectory ?? "");
+          return createColdFakeApp(options, []);
+        },
+        cwd: "C:\\work\\project",
+        sessionStore: store,
+      });
+      expect(
+        await requestResult(server, {
+          id: "win-reconcile",
+          method: V4_METHODS.sessionsIndexReconcile,
+          params: {
+            workspaceId: identity,
+            sessionIds: [
+              "sess_win_old",
+              "sess_win_new",
+              "sess_win_foreign",
+              "sess_win_other-dir",
+              "sess_win_unproven",
+            ],
+          },
+        }),
+      ).toMatchObject({
+        sessions: [
+          { exists: true },
+          { exists: true },
+          { exists: false },
+          { exists: false },
+          { exists: false },
+        ],
+      });
+      await requestResult(server, {
+        id: "win-index",
+        method: V4_METHODS.conversationSubscribe,
+        params: {
+          topic: sessionsIndexTopic(identity),
+          connectionId: "win-index",
+          clientMode: "desktop-continuous",
+          legacyTaskIds: ["sess_win_legacy", "sess_win_foreign"],
+        },
+      });
+      const frame = sessionsIndexTopicFrameSchema.parse(
+        takeInitialFrameParams(server, "win-index"),
+      );
+      if (frame.payload.kind !== "snapshot") throw new Error("Expected snapshot");
+      expect(frame.payload.snapshot.sessions.map((session) => session.sessionId)).toEqual([
+        "sess_win_legacy",
+        "sess_win_new",
+        "sess_win_old",
+      ]);
+      expect(
+        (await store.getSession("sess_win_unproven" as SessionId))?.workspaceID,
+      ).toBeUndefined();
+      expect((await store.getSession("sess_win_foreign" as SessionId))?.workspaceID).toBe(other);
+      await requestResult(server, {
+        id: "win-resume",
+        method: V4_METHODS.conversationSubscribe,
+        params: {
+          topic: conversationTopic("sess_win_old"),
+          connectionId: "win-resume",
+          clientMode: "desktop-continuous",
+        },
+      });
+      expect(directories).toEqual(["C:\\work\\project"]);
+      expect(await store.getSession("sess_win_old" as SessionId)).toMatchObject({
+        directory: "C:\\work\\project",
+        path: "C:\\work\\project",
+        title: "old",
+        workspaceID: identity,
+        time: { created: 1, updated: 1 },
+      });
+    } finally {
+      Object.defineProperty(process, "platform", originalPlatform);
+      store.close();
+    }
+  });
+
   it("SSH 冷订阅 sessions-index：只迁移 task-index allowlist 证明归属的 3.3.6 历史会话", async () => {
     const dbPath = join(tempRoot, "sessions.db");
     const seedStore = await createSqliteSessionStore({ dbPath });

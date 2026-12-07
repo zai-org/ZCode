@@ -54,6 +54,7 @@ export const PUBLIC_ZCODE_ERROR_CODES = [
   "remote-host-not-found",
   "remote-host-key-changed",
   "remote-download-failed",
+  "source-server-release-dns-failed",
   "remote-upload-failed",
   "remote-preflight-failed",
   "remote-install-failed",

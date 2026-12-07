@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { createSessionId } from "@zcode/contracts";
+import { describe, expect, it, vi } from "vitest";
+import { SessionEventType, createSessionId } from "@zcode/contracts";
+import { AgentRuntime } from "../src/runtime.js";
 import { createTestAgentRuntime } from "./test-agent-runtime.js";
 import { createTestSessionEventStore } from "./test-event-store.js";
 import { createTestModelFactory } from "./test-runtime-model.js";
@@ -23,8 +24,10 @@ describe("闲时 Runtime 生命周期接入", () => {
       const childGate = new Promise<void>((resolve) => {
         finishChild = resolve;
       });
+      const sessionId = createSessionId(`offpeak-child-${takeover}`);
+      const eventStore = createTestSessionEventStore();
       const runtime = createTestAgentRuntime(
-        createSessionId(`offpeak-child-${takeover}`),
+        sessionId,
         {
           modelSelection: createTestModelSelection("user/normal"),
           titleGeneration: { enabled: false },
@@ -33,7 +36,7 @@ describe("闲时 Runtime 生命周期接入", () => {
         {
           runtimeTaskRegistry: registry,
           sessionStore: store,
-          eventStore: createTestSessionEventStore(),
+          eventStore,
           onOffPeakLifecycleEvent: (event) => events.push(event),
           modelFactory: createTestModelFactory({
             async generateText(_request, observation) {
@@ -62,7 +65,22 @@ describe("闲时 Runtime 生命周期接入", () => {
                     },
                   ],
                 };
-              if (main.length === 3)
+              if (main.length === 3) {
+                // 后台收尾先认领终态、入队通知，再写结果文件和终态事件；收尾结束前 SendMessage 不恢复
+                // （07-subagent.md「SendMessage 当前范围」）。mock 模型没有延迟，等第一次执行的 SubagentStopped
+                // 写完再发。
+                const agentId = Object.keys(registry.all())[0]!;
+                const executionId = registry.get(agentId)?.executionId;
+                await expect
+                  .poll(async () =>
+                    (await eventStore.getEvents(sessionId)).some(
+                      (event) =>
+                        event.type === SessionEventType.SubagentStopped &&
+                        (event.payload as { executionId?: string }).executionId === executionId,
+                    ),
+                  )
+                  .toBe(true);
+                await new Promise((resolve) => setImmediate(resolve));
                 return {
                   text: "",
                   finishReason: "tool-calls",
@@ -72,13 +90,14 @@ describe("闲时 Runtime 生命周期接入", () => {
                       id: "resume",
                       name: "SendMessage",
                       input: {
-                        to: Object.keys(registry.all())[0],
+                        to: agentId,
                         summary: "continue",
                         message: "one more task",
                       },
                     },
                   ],
                 };
+              }
               return { text: "main done", finishReason: "stop", usage };
             },
           }),
@@ -130,6 +149,149 @@ describe("闲时 Runtime 生命周期接入", () => {
         ).toBe(false);
       } finally {
         finishChild();
+      }
+    },
+  );
+
+  it.each([
+    { end: "正常结束", status: "completed" },
+    { end: "被停止", status: "killed" },
+  ] as const)(
+    "后台子代理$end后 child runtime 还没关闭完时，闲时任务照常完成",
+    async ({ end, status }) => {
+      // 07-subagent.md「子代理自己的后台工作」：闲时模型绑定在开始关闭时释放，关闭卡住时闲时任务也能完成；
+      // 释放到认领终态之间 registry 记录仍是 running，闲时任务不能提前完成。停止时 runner 先认领 killed，
+      // child 收到中止后才开始关闭。
+      const events: OffPeakLifecycleEvent[] = [];
+      const registry = new InMemoryRuntimeTaskRegistry();
+      const usage = { inputTokens: 1, outputTokens: 1, totalTokens: 2 };
+      let mainCalls = 0;
+      let openChild!: () => void;
+      const parentTurnEnded = new Promise<void>((resolve) => (openChild = resolve));
+      let childRequested!: () => void;
+      const childStarted = new Promise<void>((resolve) => (childRequested = resolve));
+      let releaseChildClose!: () => void;
+      const childCloseHeld = new Promise<void>((resolve) => (releaseChildClose = resolve));
+      let heldClose: Promise<void> | undefined;
+      let childCloseFinished = false;
+      let atChildClose: Record<string, unknown> | undefined;
+      let atCompletion: Record<string, unknown> | undefined;
+      const agentTask = () => Object.values(registry.all())[0];
+      const runtime = createTestAgentRuntime(
+        createSessionId(`offpeak-child-close-${status}`),
+        {
+          modelSelection: createTestModelSelection("user/normal"),
+          titleGeneration: { enabled: false },
+          workingDirectory: "/workspace",
+        },
+        {
+          runtimeTaskRegistry: registry,
+          sessionStore: createRecordingSubagentSessionStore(),
+          eventStore: createTestSessionEventStore(),
+          onOffPeakLifecycleEvent: (event) => {
+            events.push(event);
+            if (event.type === "completed")
+              atCompletion = {
+                mainCalls,
+                childCloseStarted: heldClose !== undefined,
+                childCloseFinished,
+                task: agentTask(),
+              };
+          },
+          modelFactory: createTestModelFactory({
+            async generateText(request, observation) {
+              if (observation.invocationContext?.metadata?.querySource === "subagent") {
+                childRequested();
+                // 父会话第一轮结束后 child 才结束：释放绑定时父会话已空闲，只剩 registry 记录挡住完成。
+                await parentTurnEnded;
+                if (end === "被停止")
+                  await new Promise<never>((_resolve, reject) => {
+                    const signal = request.abortSignal;
+                    if (signal?.aborted) return reject(signal.reason);
+                    signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+                  });
+                return { text: "child done", finishReason: "stop", usage };
+              }
+              if (++mainCalls > 1) return { text: "main done", finishReason: "stop", usage };
+              return {
+                text: "",
+                finishReason: "tool-calls",
+                usage,
+                toolCalls: [
+                  {
+                    id: "spawn",
+                    name: "Agent",
+                    input: {
+                      description: "background helper",
+                      prompt: "help",
+                      subagent_type: "Explore",
+                      run_in_background: true,
+                    },
+                  },
+                ],
+              };
+            },
+          }),
+        },
+      );
+      // 卡在 close() 里面的 closeOwnedWork：直接等 closeOwnedWork 和等 close() 的写法都会被挡住。
+      const closeOwnedWorkOriginal = AgentRuntime.prototype.closeOwnedWork;
+      const closeOwnedWork = vi
+        .spyOn(AgentRuntime.prototype, "closeOwnedWork")
+        .mockImplementation(function (this: AgentRuntime) {
+          if (this.sessionId !== agentTask()?.childSessionId)
+            return closeOwnedWorkOriginal.call(this);
+          if (heldClose) return heldClose;
+          atChildClose = {
+            parentBusy: runtime.hasActiveOrQueuedTurnWork(),
+            taskStatus: agentTask()?.status,
+          };
+          // 先开始真正的关闭，再卡住它的完成：模拟关闭开始之后卡住。
+          heldClose = Promise.all([closeOwnedWorkOriginal.call(this), childCloseHeld]).then(() => {
+            childCloseFinished = true;
+          });
+          return heldClose;
+        });
+      try {
+        await runtime.executeTurn("idle", undefined, {
+          offPeakTaskId: "idle-task",
+          intent: {
+            sourceCommandId: "idle-input",
+            kind: "sendText",
+            modelSelection: createTestModelSelection("idle/model"),
+          } as never,
+          modelExecution: {
+            selectionScope: "execution",
+            offPeak: { executionId: "execution", ticketId: "one", providerErrorCode: "3102" },
+            requestDependencies: {
+              requestAuth: { source: { resolve: async () => ({ apiKey: "test" }) } },
+            },
+          },
+        });
+        expect(mainCalls).toBe(2);
+        await childStarted;
+        openChild();
+        if (end === "被停止") await runtime.stopBackgroundTask(agentTask()!.taskId, {});
+        await expect.poll(() => events.filter((e) => e.type === "completed").length).toBe(1);
+        // 开始关闭时的前提：完成时父会话已空闲、任务仍是 running；停止时 runner 已认领 killed。
+        expect(atChildClose).toMatchObject(
+          end === "正常结束"
+            ? { parentBusy: false, taskStatus: "running" }
+            : { taskStatus: status },
+        );
+        // 完成的那一刻：child 的关闭已开始、还没结束；通知那一轮（第 3 次 main 调用）已经跑过。
+        expect(atCompletion).toMatchObject({
+          mainCalls: 3,
+          childCloseStarted: true,
+          childCloseFinished: false,
+          task: { status, notified: true },
+        });
+        expect(events.some((e) => e.type === "ticket_released" && e.ticketId === "one")).toBe(true);
+      } finally {
+        openChild();
+        releaseChildClose();
+        closeOwnedWork.mockRestore();
+        await heldClose;
       }
     },
   );

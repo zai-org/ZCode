@@ -23,6 +23,11 @@ export interface FeedbackSubmitDraft {
   readonly severity?: FeedbackTicketSeverity;
   readonly screenshots?: readonly FeedbackAttachmentDraft[];
   readonly includeLogs?: boolean;
+  /**
+   * 反馈所指的会话（任务右键菜单等入口传入）。有值时模型只取这条会话的，
+   * 没有值时取用户提交那一刻所在的会话。
+   */
+  readonly sessionId?: string;
 }
 
 interface FeedbackUiState {

@@ -19,6 +19,7 @@ import {
   composeAgentComposition,
   type AgentStepRole,
   type ComposerInputTimingSnapshot,
+  type InterruptSource,
   type PromptMessageSource,
   buildCompactionTelemetryExtraDetail,
   discardPromptTelemetry,
@@ -38,6 +39,7 @@ import {
   recordPromptPermissionResponse,
   recordPromptTokenUsageDelta,
   recordPromptAdmissionTelemetry,
+  recordPromptFailureAttribution,
   recordPromptRequestMetrics,
   resetComposerInputStart,
 } from "./messageTelemetry.js";
@@ -255,6 +257,11 @@ interface PromptLifecycle {
   hasWorkflowResult: boolean;
   startedToolCallIds: Set<string>;
   stepSourceDetail: Record<string, string>;
+  /**
+   * App 发出 stop / 抢占命令前记下的打断意图，按发出顺序排列；结算时取最后一条（最后一次操作才是打断原因）。
+   * 命令被拒绝或 noop 时由调用方撤销自己那一条，让更早的有效意图或 `unknown` 生效。
+   */
+  interruptIntents?: Array<{ source: InterruptSource }>;
 }
 
 interface BufferedFact {
@@ -628,6 +635,27 @@ export class ConversationTelemetryEngine {
     this.now = options.now ?? Date.now;
   }
 
+  /**
+   * 用户即将打断 sessionId 正在运行的这一轮（停止按钮、Esc、立即发送、编辑重发）。只标记当前 active 的轮；
+   * 没有在跑的轮时什么也不做。必须在派发命令前调用：这一轮的 terminal 可能先于 ACK 到达。
+   *
+   * 返回撤销函数：命令 ACK 明确未被接受（rejected / noop 等）时调用，只移除本次这一条意图——之后的其它
+   * 意图不受影响，这一轮已结算或已换轮时什么也不做。否则被拒的命令会把来源留在原轮上，之后若由不经过
+   * App 的入口（远控、机器人）停止，会被记成这个被拒命令的来源而不是 `unknown`。
+   */
+  noteInterruptIntent(input: { sessionId: string; source: InterruptSource }): () => void {
+    const commandId = this.activeCommandBySessionId.get(input.sessionId);
+    const lifecycle = commandId ? this.lifecyclesByCommandId.get(commandId) : undefined;
+    if (!lifecycle) return () => {};
+    const intent = { source: input.source };
+    (lifecycle.interruptIntents ??= []).push(intent);
+    return () => {
+      const intents = lifecycle.interruptIntents;
+      const index = intents?.indexOf(intent) ?? -1;
+      if (index >= 0) intents!.splice(index, 1);
+    };
+  }
+
   recordComposerFocus(): void {
     if (this.disposed) return;
     recordComposerFocus(this.workspaceScopeKey, this.now());
@@ -869,9 +897,14 @@ export class ConversationTelemetryEngine {
   handleFact(fact: ConversationTelemetryInput): void {
     // 主 session 与 detached child 的 eventId 都只保证各自 session 内唯一；
     // 若只按 eventId 去重，同号 child fact 会在 renderer 再次被主会话事实误杀。
-    // 同源 started/admission、completed/metrics 可共用 eventId，独立通知不能互相去重。
+    // 同源 started/admission、completed/metrics、TurnError 的 failure/terminal 可共用 eventId，
+    // 独立通知不能互相去重；否则先到的 turn.failure 会让同号 turn.terminal 被当成重复丢掉。
     const channel =
-      fact.kind === "turn.admission" || fact.kind === "model.request.metrics" ? fact.kind : "fact";
+      fact.kind === "turn.admission" ||
+      fact.kind === "model.request.metrics" ||
+      fact.kind === "turn.failure"
+        ? fact.kind
+        : "fact";
     const eventKey = `${channel}\0${fact.sessionId}\0${fact.eventId}`;
     if (this.disposed || !this.eventIds.remember(eventKey)) {
       return;
@@ -1620,6 +1653,9 @@ export class ConversationTelemetryEngine {
       case "turn.admission":
         recordPromptAdmissionTelemetry(lifecycle.taskKey, fact);
         return;
+      case "turn.failure":
+        recordPromptFailureAttribution(lifecycle.taskKey, fact);
+        return;
       case "model.request.metrics":
         if (!fact.querySource || fact.querySource === "main_turn")
           recordPromptRequestMetrics({
@@ -1917,6 +1953,9 @@ export class ConversationTelemetryEngine {
         ? { messageSource: lifecycle.completionMessageSource }
         : {}),
       agentComposition: composeAgentComposition(lifecycle),
+      ...(lifecycle.interruptIntents?.length
+        ? { interruptSource: lifecycle.interruptIntents.at(-1)!.source }
+        : {}),
     });
     if (completion) {
       this.enqueueReport({

@@ -312,7 +312,7 @@ async function dispatchKeyEvent(
   sessionId: string | undefined,
 ): Promise<void> {
   const text = type === "keyDown" ? keyText(keyName, modifiers) : undefined;
-  if (sessionId != null) {
+  if (sessionId != null || view.dispatchKeysViaCdp === true) {
     await view.cdp.send(
       "Input.dispatchKeyEvent",
       {

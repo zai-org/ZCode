@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { withFileLock } from "../node/privateFilePersistence.js";
+import { SYSTEM_PREFIX } from "./credentialFileState.js";
 import {
   prepareCredentialSecretLocked,
   prepareServerCredentialStorage,
@@ -108,6 +109,11 @@ async function publishServerCredentialDir(serverDir: string): Promise<void> {
 export async function prepareServerCredentialFile(
   options: ServerCredentialFileOptions & {
     env?: Readonly<Record<string, string | undefined>>;
+    /**
+     * 更新候选 Core 将由不认识 v2 密文的 Supervisor 托管。由调用方判定（Supervisor 正在应答，且
+     * 已安装制品未声明 v2）；本模块不从共享数据推断 owner。
+     */
+    candidateHostedByPreV2Owner?: boolean;
   },
 ): Promise<string> {
   const env = options.env ?? process.env;
@@ -126,12 +132,18 @@ export async function prepareServerCredentialFile(
         );
         const raw = (await readOptionalText(sharedFilePath)) ?? "";
         // Bug 原因（评审）：显式密钥优先于 OS 标记，Server 能读共享库中自己写入的 v2:env
-        // 条目；此时切到空自有库会让非 allowlist 凭据失效。共享库已有 v2 说明主机已运行
-        // ≥3.18 的 owner，不存在旧候选 Core 拒绝 v2 的问题，因此保持共享库。
+        // 条目；此时切到空自有库会让非 allowlist 凭据失效，因此保持共享库。
         const readableByManagedSecret = managedSecret && raw.includes(ENV_SYSTEM_PREFIX);
+        // Bug 原因（ZCT-2125046248573526016）：原规则用“共享库已有 v2”推断“主机已运行 ≥3.18 的
+        // owner”。共享库还有其他写入方：同机 Desktop 在系统库不可用时用私有文件密钥写入 v2:env，
+        // 不留 os 标记。已安装 Server 早于 v2 时，准备阶段仍保持共享库，它托管的候选 Core 拒绝
+        // 已有 v2，在线更新每次都失败并回滚。修复：候选 Core 是否由不认识 v2 的 owner 托管由调用方
+        // 给出；是的话，共享库里的任何 v2 都不是它写的，改用自有库，上面的显式密钥例外也不适用。
+        const foreignV2 =
+          options.candidateHostedByPreV2Owner === true && raw.includes(SYSTEM_PREFIX);
         if (
-          (pinnedSource === "os\n" || raw.includes(OS_SYSTEM_PREFIX)) &&
-          !readableByManagedSecret
+          foreignV2 ||
+          ((pinnedSource === "os\n" || raw.includes(OS_SYSTEM_PREFIX)) && !readableByManagedSecret)
         ) {
           await publishServerCredentialDir(serverDir);
           return true;

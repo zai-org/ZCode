@@ -1,3 +1,6 @@
+import { posix, win32 } from "node:path";
+import { hasAttachmentFileAssociationExtension } from "../../scripts/attachment-file-associations.mjs";
+
 const DEEP_LINK_SCHEME = "zcode";
 const DEEP_LINK_RE = /\bzcode:(?:\/\/|\/)?[^\s"'<>]+/i;
 const OAUTH_CALLBACK_HOSTS = new Set(["oauth"]);
@@ -7,6 +10,7 @@ const SHARE_IMPORT_HOST = "share";
 const DEEP_LINK_ADDITIONAL_DATA_KEY = "deepLinkUrl";
 const OPEN_WORKSPACE_ADDITIONAL_DATA_KEY = "openWorkspacePath";
 const OPEN_WORKSPACE_ARG = "--open-workspace";
+const OPEN_ATTACHMENT_PATHS_ADDITIONAL_DATA_KEY = "openAttachmentPaths";
 
 function normalizeOAuthCallbackPath(pathname: string): string {
   const withoutTrailingSlash = pathname.replace(/\/+$/, "");
@@ -248,13 +252,63 @@ export function extractOpenWorkspacePathFromArgs(args: readonly string[]): strin
   return null;
 }
 
-export function createDeepLinkSingleInstanceData(args: readonly string[]): Record<string, string> {
+/**
+ * 系统「用 ZCode 打开」（Windows / Linux 的文件关联）把文件路径作为普通参数传进来。
+ * 只认登记过的附件扩展名的绝对路径；跳过 argv[0]（可执行文件）、开关参数和 deep link，
+ * 开发态 `electron .` 的入口参数和 --open-workspace 的目录都不会被当成附件。
+ */
+export function extractOpenAttachmentPathsFromArgs(args: readonly string[]): string[] {
+  const paths: string[] = [];
+  for (let index = 1; index < args.length; index++) {
+    const arg = args[index];
+    if (!arg || arg.startsWith("-") || DEEP_LINK_RE.test(arg)) {
+      continue;
+    }
+    const path = trimArgValue(arg);
+    if (
+      (posix.isAbsolute(path) || win32.isAbsolute(path)) &&
+      hasAttachmentFileAssociationExtension(path) &&
+      !paths.includes(path)
+    ) {
+      paths.push(path);
+    }
+  }
+  return paths;
+}
+
+export function createDeepLinkSingleInstanceData(
+  args: readonly string[],
+): Record<string, string | string[]> {
   const url = extractDeepLinkUrlFromArgs(args);
   const openWorkspacePath = extractOpenWorkspacePathFromArgs(args);
+  const openAttachmentPaths = extractOpenAttachmentPathsFromArgs(args);
   return {
     ...(url ? { [DEEP_LINK_ADDITIONAL_DATA_KEY]: url } : {}),
     ...(openWorkspacePath ? { [OPEN_WORKSPACE_ADDITIONAL_DATA_KEY]: openWorkspacePath } : {}),
+    ...(openAttachmentPaths.length > 0
+      ? { [OPEN_ATTACHMENT_PATHS_ADDITIONAL_DATA_KEY]: openAttachmentPaths }
+      : {}),
   };
+}
+
+/** Linux 第二实例的 argv 可能被桌面环境改写，优先读第二实例预解析好的附件路径。 */
+export function extractOpenAttachmentPathsFromSingleInstanceData(
+  additionalData: unknown,
+): string[] | null {
+  if (!additionalData || typeof additionalData !== "object") {
+    return null;
+  }
+  const value = (additionalData as Record<string, unknown>)[
+    OPEN_ATTACHMENT_PATHS_ADDITIONAL_DATA_KEY
+  ];
+  if (!Array.isArray(value)) {
+    return null;
+  }
+  // argv[0] 占位：复用同一套校验，不信任 additionalData 里的任意字符串。
+  return extractOpenAttachmentPathsFromArgs([
+    "",
+    ...value.filter((item): item is string => typeof item === "string"),
+  ]);
 }
 
 export function extractDeepLinkUrlFromSingleInstanceData(additionalData: unknown): string | null {

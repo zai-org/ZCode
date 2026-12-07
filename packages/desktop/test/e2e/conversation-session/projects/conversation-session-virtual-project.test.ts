@@ -45,7 +45,50 @@ import {
 } from "#e2e/helpers/desktop-app";
 
 import { waitForUpstreamNetworkCapture } from "#e2e/helpers/upstream-capture";
-import { loginWithApiKey, prepareV4ConversationE2E } from "#e2e/helpers/v4-conversation";
+import {
+  loginWithApiKey,
+  prepareV4ConversationE2E,
+  waitForV4Pane,
+} from "#e2e/helpers/v4-conversation";
+
+// CSS 目标宽度已更新时，实际布局仍可能在动画中；先确认位置和命中，再执行一次原生点击。
+async function waitForProjectClickTarget(selector: string) {
+  await browser.waitUntil(
+    () =>
+      browser.execute(async (targetSelector) => {
+        const target = document.querySelector(targetSelector);
+        if (!target) return false;
+        for (let node: Element | null = target; node; node = node.parentElement) {
+          if (
+            node
+              .getAnimations()
+              .some(
+                (animation) =>
+                  animation.playState === "running" &&
+                  animation.effect?.getComputedTiming().iterations !== Infinity,
+              )
+          )
+            return false;
+        }
+        const before = target.getBoundingClientRect();
+        await new Promise<void>((resolveFrame) => requestAnimationFrame(() => resolveFrame()));
+        const after = target.getBoundingClientRect();
+        if (!target.isConnected || after.width <= 0 || after.height <= 0) return false;
+        if (
+          ["x", "y", "width", "height"].some(
+            (key) => before[key as keyof DOMRect] !== after[key as keyof DOMRect],
+          )
+        )
+          return false;
+        const hit = document.elementFromPoint(
+          after.x + after.width / 2,
+          after.y + after.height / 2,
+        );
+        return hit !== null && target.contains(hit);
+      }, selector),
+    { timeoutMsg: `项目操作目标未稳定或被遮挡：${selector}` },
+  );
+}
 
 describe("虚拟项目", () => {
   before(async () => {
@@ -156,7 +199,7 @@ describe("虚拟项目", () => {
       false,
     );
     // 多 root 已使用叠层图标，开合断言仍分别验证展开和折叠。
-    expect(await toggle.$("svg.lucide-folders-open").isExisting()).toBe(true);
+    expect(await toggle.$("svg.lucide-folders").isExisting()).toBe(true);
     await toggle.click();
     expect(await toggle.$("svg.lucide-folders").isExisting()).toBe(true);
     await browser.execute(() => (document.activeElement as HTMLElement)?.blur());
@@ -238,7 +281,10 @@ describe("虚拟项目", () => {
     const files = $('[data-testid="virtual-project-context-files-0"]');
     try {
       const openMenu = async () => {
-        await original.$('[data-testid="virtual-project-row"]').click({ button: "right" });
+        const rowSelector =
+          '[data-project-name="ZCodeProject"] [data-testid="virtual-project-row"]';
+        await waitForProjectClickTarget(rowSelector);
+        await $(rowSelector).click({ button: "right" });
         await files.waitForDisplayed();
       };
       await openMenu();
@@ -1058,45 +1104,68 @@ describe("虚拟项目", () => {
       await browser.waitUntil(async () =>
         (await remoteFiles.getText()).includes("E2E_PROJECT_REMOTE_FILE.txt"),
       );
-      await $('[data-side-pane-tab-id][data-state="active"] button[aria-label]').click();
+      // 文件树已加载不代表标签位置已稳定；限定文件标签，避免点到其他 active 标签。
+      const closeFileSelector =
+        '[data-side-pane-tab-id^="file-manager:"][data-state="active"] button[aria-label]';
+      await waitForProjectClickTarget(closeFileSelector);
+      await $(closeFileSelector).click();
       await remoteFiles.waitForExist({ reverse: true });
       await renamed.moveTo();
       await renamed.$('[data-testid="virtual-project-create-task"]').click();
       await waitForWorkspaceApp(join(serverHome, "work", "repo"), 30_000);
       await $(`[data-testid="${TID_V4_COMPOSER_INPUT}"]`).waitForDisplayed();
-      const draftOwner = await browser.execute(() => {
-        const testWindow = window as Window & {
-          __zcodeTabStoreE2E?: {
-            getState(): {
-              activeWorkspacePath: string | null;
-              activeWorkspaceIdentity?: string | null;
+      const readDraftOwner = () =>
+        browser.execute(() => {
+          const testWindow = window as Window & {
+            __zcodeTabStoreE2E?: {
+              getState(): {
+                activeWorkspacePath: string | null;
+                activeWorkspaceIdentity?: string | null;
+              };
+            };
+            __zcodeSessionStoreE2E?: {
+              getState(): {
+                getWorkspaceState(
+                  path: string,
+                  identity?: string,
+                ): { draftProjectId?: string | null; activeTaskId: string | null };
+              };
             };
           };
-          __zcodeSessionStoreE2E?: {
-            getState(): {
-              getWorkspaceState(
-                path: string,
-                identity?: string,
-              ): { draftProjectId?: string | null; activeTaskId: string | null };
-            };
+          const tabs = testWindow.__zcodeTabStoreE2E?.getState();
+          const draft = tabs?.activeWorkspacePath
+            ? testWindow.__zcodeSessionStoreE2E
+                ?.getState()
+                .getWorkspaceState(
+                  tabs.activeWorkspacePath,
+                  tabs.activeWorkspaceIdentity ?? undefined,
+                )
+            : undefined;
+          return {
+            path: tabs?.activeWorkspacePath,
+            identity: tabs?.activeWorkspaceIdentity,
+            projectId: draft?.draftProjectId,
+            activeTaskId: draft?.activeTaskId,
           };
-        };
-        const tabs = testWindow.__zcodeTabStoreE2E?.getState();
-        const draft = tabs?.activeWorkspacePath
-          ? testWindow.__zcodeSessionStoreE2E
-              ?.getState()
-              .getWorkspaceState(
-                tabs.activeWorkspacePath,
-                tabs.activeWorkspaceIdentity ?? undefined,
-              )
-          : undefined;
-        return {
-          path: tabs?.activeWorkspacePath,
-          identity: tabs?.activeWorkspaceIdentity,
-          projectId: draft?.draftProjectId,
-          activeTaskId: draft?.activeTaskId,
-        };
-      });
+        });
+      // 查看文件已绑定相同 workspace；路径可见不代表本次新建完成，必须等项目归属提交。
+      let draftOwner = await readDraftOwner();
+      const initialDraftOwner = draftOwner;
+      await browser.waitUntil(
+        async () => {
+          draftOwner = await readDraftOwner();
+          return (
+            draftOwner.path === join(serverHome, "work", "repo") &&
+            Boolean(draftOwner.identity?.includes(ready.serverId)) &&
+            draftOwner.projectId === ready.projectId &&
+            draftOwner.activeTaskId === null
+          );
+        },
+        { timeout: 30_000, timeoutMsg: "VP17 远端项目新建尚未提交完整草稿归属" },
+      );
+      process.stderr.write(
+        `VP17 draft admission: ${JSON.stringify({ initial: initialDraftOwner, settled: draftOwner })}\n`,
+      );
       await writeFile(
         join(process.env.ZCODE_E2E_ARTIFACT_DIR!, "VP17-draft.json"),
         JSON.stringify(draftOwner, null, 2),
@@ -1112,6 +1181,13 @@ describe("虚拟项目", () => {
         timeout: 60_000,
       });
       const captured = await waitForUpstreamNetworkCapture("E2E_VP17_REMOTE");
+      // identity 的 /C:/ 前缀不能进入 Windows cwd；先核对真实请求，再检查 skill 发现。
+      expect(JSON.stringify(captured.requestJson)).toContain(
+        JSON.stringify(`Primary working directory: ${join(serverHome, "work", "repo")}`).slice(
+          1,
+          -1,
+        ),
+      );
       expect(JSON.stringify(captured.requestJson).includes("E2E_VP17_REMOTE_EXTRA_SKILL")).toBe(
         true,
       );
@@ -1176,6 +1252,12 @@ describe("虚拟项目", () => {
       child.stdin.write("refresh-skills-and-dispose\n");
       await browser.waitUntil(() => output.includes("E2E_VP18_DISPOSED"), { timeout: 30_000 });
       await renamed.$(`[data-testid="${testId(TID_TASK_ITEM, remoteTaskId)}"]`).click();
+      // Windows 新进程启动后仍需握手和历史水合；5 秒 DOM 默认预算曾先于控制面就绪失败。
+      await waitForV4Pane(
+        (snapshot) =>
+          snapshot.sessionId === remoteTaskId && snapshot.timelineText.includes("E2E_VP17_READY"),
+        "VP18 冷恢复未把目标任务历史交付到主 pane",
+      );
       await $('//*[normalize-space(.)="E2E_VP17_READY" and not(*)]').waitForDisplayed();
       await setInputValueByTestIdDom(
         TID_V4_COMPOSER_INPUT,
@@ -1188,6 +1270,12 @@ describe("虚拟项目", () => {
       });
       const coldCapture = await waitForUpstreamNetworkCapture("E2E_VP18_COLD");
       const initialMessages = (captured.requestJson as { messages: unknown[] }).messages;
+      expect(JSON.stringify(coldCapture.requestJson)).toContain(
+        JSON.stringify(`Primary working directory: ${join(serverHome, "work", "repo")}`).slice(
+          1,
+          -1,
+        ),
+      );
       const coldMessages = (coldCapture.requestJson as { messages: unknown[] }).messages;
       // Skill 公告只追加，冷恢复不改写旧历史；全文排除旧 marker 会把正确恢复误报成失败。
       // cache_control 是本次请求的缓存断点，会移到新消息；它不属于持久化历史内容。

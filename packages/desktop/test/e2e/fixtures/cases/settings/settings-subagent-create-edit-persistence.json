@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "caseName": "settings-subagent-create-edit-persistence",
+  "spec": "./test/e2e/settings/agent/settings-subagent-create-edit-persistence.test.ts",
+  "providerFixtures": [
+    "./test/e2e/fixtures/upstream/common.json",
+    "./test/e2e/fixtures/upstream/settings/settings-subagent-create-edit-persistence.json"
+  ],
+  "fileFixtures": [],
+  "providerRequestPolicy": "none",
+  "noProviderRequests": true,
+  "providerRequestReason": "验证子智能体设置表单的校验、创建、编辑与模型覆盖落盘，不发送模型请求。",
+  "requests": []
+}

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { SQLITE_MIGRATIONS } from "../src/storage/session-store/migrations.js";
+import { fork } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,6 +36,53 @@ import {
   resetStorageFsFaultInjectorForTests,
   setStorageFsFaultInjectorForTests,
 } from "../src/storage/fs-fault-injection.js";
+
+interface ConcurrentStartupResult {
+  kind?: string;
+  message?: string;
+  migrationIds?: string[];
+  ok: boolean;
+}
+
+const CONCURRENT_STARTUP_ATTEMPTS = 5;
+// 五轮真实进程冷启动的加载时间已接近十秒，整组预算按轮数计算，避免把加载耗时误报为迁移失败。
+const CONCURRENT_STARTUP_TEST_TIMEOUT_MS = CONCURRENT_STARTUP_ATTEMPTS * 10_000;
+
+function openSessionStoreInConcurrentProcesses(dbPath: string): Promise<ConcurrentStartupResult[]> {
+  const workerUrl = new URL("./fixtures/session-store-concurrent-process.ts", import.meta.url);
+  const children = [0, 1].map(() =>
+    fork(workerUrl, {
+      env: { ...process.env, NODE_NO_WARNINGS: "1" },
+      execArgv: ["--import", "tsx"],
+      stdio: ["ignore", "ignore", "inherit", "ipc"],
+    }),
+  );
+  const ready = children.map(
+    (child) =>
+      new Promise<void>((resolve, reject) => {
+        child.once("error", reject);
+        child.once("exit", (code) => reject(new Error(`startup child exited early: ${code}`)));
+        child.on("message", (message: { type?: unknown }) => {
+          if (message.type === "ready") resolve();
+        });
+      }),
+  );
+  const results = children.map(
+    (child) =>
+      new Promise<ConcurrentStartupResult>((resolve, reject) => {
+        child.once("error", reject);
+        child.once("exit", (code) => reject(new Error(`startup child exited early: ${code}`)));
+        child.on("message", (message: { result?: ConcurrentStartupResult; type?: unknown }) => {
+          if (message.type === "result" && message.result) resolve(message.result);
+        });
+      }),
+  );
+
+  return Promise.all(ready).then(() => {
+    for (const child of children) child.send({ dbPath, type: "start" });
+    return Promise.all(results);
+  });
+}
 
 afterEach(() => {
   resetStorageFsFaultInjectorForTests();
@@ -849,6 +897,116 @@ describe("SQLite session store", () => {
     expect(numbers).toEqual([...numbers].sort((left, right) => left - right));
   });
 
+  it("records ordered schema migrations and keeps reopening idempotent", async () => {
+    const tempRoot = await mkdtemp(join(tmpdir(), "zcode-session-migrations-"));
+    const dbPath = join(tempRoot, "session.sqlite");
+    const expectedMigrations = [
+      "0001_base_session_store",
+      "0002_local_setting",
+      "0003_backfill_permission_local_setting",
+      "0004_session_target",
+      "0005_session_target_accounting",
+      "0006_input_history_attachments",
+      "0007_workflow_script_runtime",
+      "0008_workflow_definition_scope",
+      "0009_session_title_metadata",
+      "0010_usage_observability",
+      "0011_session_target_summary_title",
+      "0012_session_trace_id",
+      "0013_session_target_active_run_accounting",
+      "0014_message_part_sequence",
+      "0015_message_part_sequence_backfill_and_guard",
+      "0016_session_input_ledger",
+      "0017_session_input_start_now_delivery",
+      "0018_session_input_failed_status",
+      "0019_dwf_journal",
+      "0020_provider_model_selection",
+      "0021_official_glm_selection",
+      "0022_backfilled_session_reasoning",
+      "0023_session_soft_delete_outcome",
+      "0024_session_database_identity",
+      "0025_session_permanent_deletion",
+    ];
+
+    try {
+      const firstStore = await createSqliteSessionStore({ dbPath });
+      expect(firstStore.debugMigrationIds()).toEqual(expectedMigrations);
+      expect(firstStore.debugCounts().schemaMigrations).toBe(expectedMigrations.length);
+      expect(firstStore.debugCounts().localSettings).toBe(0);
+      firstStore.close();
+
+      const db = new DatabaseSync(dbPath, { readOnly: true });
+      const rows = db
+        .prepare("select app_version from schema_migration order by id")
+        .all() as Array<{ app_version: string }>;
+      expect(rows.map((row) => row.app_version)).toEqual([
+        "0.2.0",
+        "0.2.0",
+        "0.2.0",
+        "0.7.0",
+        "0.7.0",
+        "0.11.0",
+        "0.13.0",
+        "0.13.0",
+        "0.14.0",
+        "0.15.0",
+        "0.15.0",
+        "0.15.0",
+        "0.15.0",
+        "0.15.0",
+        "0.15.2",
+        "0.15.2",
+        "0.15.2",
+        "0.15.2",
+        "0.16.5",
+        "0.16.5",
+        "0.16.5",
+        "0.16.5",
+        "0.16.9",
+        "0.16.9",
+        "0.17.1",
+      ]);
+
+      db.close();
+
+      const secondStore = await createSqliteSessionStore({ dbPath });
+      expect(secondStore.debugMigrationIds()).toEqual(expectedMigrations);
+      expect(secondStore.debugCounts().schemaMigrations).toBe(expectedMigrations.length);
+      expect(secondStore.debugCounts().localSettings).toBe(0);
+      secondStore.close();
+    } finally {
+      await rm(tempRoot, { force: true, recursive: true });
+    }
+  });
+
+  it(
+    "allows two Agent processes to migrate the same new database concurrently",
+    async () => {
+      const attempts: ConcurrentStartupResult[][] = [];
+
+      for (let attempt = 0; attempt < CONCURRENT_STARTUP_ATTEMPTS; attempt += 1) {
+        const tempRoot = await mkdtemp(join(tmpdir(), "zcode-session-concurrent-startup-"));
+        try {
+          attempts.push(
+            await openSessionStoreInConcurrentProcesses(join(tempRoot, "session.sqlite")),
+          );
+        } finally {
+          await rm(tempRoot, { force: true, recursive: true });
+        }
+      }
+
+      expect(attempts.flat()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ ok: true }),
+          expect.objectContaining({ ok: true }),
+        ]),
+      );
+      expect(attempts.flat().filter((result) => !result.ok)).toEqual([]);
+      expect(attempts.flat().every((result) => result.migrationIds?.length === 25)).toBe(true);
+    },
+    CONCURRENT_STARTUP_TEST_TIMEOUT_MS,
+  );
+
   it("returns a structured timeout when the startup database lock is not released", async () => {
     const tempRoot = await mkdtemp(join(tmpdir(), "zcode-session-startup-lock-timeout-"));
     const dbPath = join(tempRoot, "session.sqlite");
@@ -1035,6 +1193,45 @@ describe("SQLite session store", () => {
         expect(migrationError.dbPath).toBe(dbPath);
         expect(migrationError.migrationId).toBe("0001_base_session_store");
       }
+    } finally {
+      await rm(tempRoot, { force: true, recursive: true });
+    }
+  });
+
+  it("exposes a startup gate opener for migrated session stores", async () => {
+    const tempRoot = await mkdtemp(join(tmpdir(), "zcode-startup-session-store-"));
+    const dbPath = join(tempRoot, "session.sqlite");
+
+    try {
+      const store = await openStartupSqliteSessionStore({ dbPath });
+      expect(store.debugMigrationIds()).toEqual([
+        "0001_base_session_store",
+        "0002_local_setting",
+        "0003_backfill_permission_local_setting",
+        "0004_session_target",
+        "0005_session_target_accounting",
+        "0006_input_history_attachments",
+        "0007_workflow_script_runtime",
+        "0008_workflow_definition_scope",
+        "0009_session_title_metadata",
+        "0010_usage_observability",
+        "0011_session_target_summary_title",
+        "0012_session_trace_id",
+        "0013_session_target_active_run_accounting",
+        "0014_message_part_sequence",
+        "0015_message_part_sequence_backfill_and_guard",
+        "0016_session_input_ledger",
+        "0017_session_input_start_now_delivery",
+        "0018_session_input_failed_status",
+        "0019_dwf_journal",
+        "0020_provider_model_selection",
+        "0021_official_glm_selection",
+        "0022_backfilled_session_reasoning",
+        "0023_session_soft_delete_outcome",
+        "0024_session_database_identity",
+        "0025_session_permanent_deletion",
+      ]);
+      store.close();
     } finally {
       await rm(tempRoot, { force: true, recursive: true });
     }
@@ -2486,6 +2683,62 @@ describe("SQLite session store", () => {
     } finally {
       store.close();
       await rm(tempRoot, { force: true, recursive: true });
+    }
+  });
+
+  it("commits a rewind and restores the old goal atomically without migrating stored data", async () => {
+    const tempRoot = await mkdtemp(join(tmpdir(), "zcode-rewind-target-"));
+    const store = await createSqliteSessionStore({ dbPath: join(tempRoot, "session.sqlite") });
+    const sessionID = createSessionId("rewind-target");
+    try {
+      await store.createSession({
+        id: sessionID,
+        projectID: createProjectId("rewind-target"),
+        slug: "rewind-target",
+        directory: tempRoot,
+        title: "rewind target",
+        version: "0.1.0",
+      });
+      const old = await store.setTarget({ objective: "Old goal", sessionID });
+      await store.setTarget({ objective: "Replacement to remove", sessionID });
+      const messageID = createMessageId("rewind-target");
+      const revert = {
+        messageID,
+        targetMessageID: messageID,
+        kind: "conversation_rewind" as const,
+        branchGeneration: 1,
+        keptMessageIDs: [],
+      };
+      const restored = await store.commitConversationRewind({
+        sessionID,
+        revert,
+        restoreGoal: old,
+      });
+      expect(restored).toMatchObject({
+        targetID: old.targetID,
+        objective: "Old goal",
+        status: "paused",
+        activeInputId: null,
+      });
+      expect((await store.getSession(sessionID))?.revert).toMatchObject(revert);
+      await expect(
+        store.commitConversationRewind({
+          sessionID,
+          revert: { ...revert, branchGeneration: 2 },
+          restoreGoal: { ...old, sessionID: createSessionId("other-session") },
+        }),
+      ).rejects.toThrow("Goal snapshot belongs to another session");
+      expect((await store.getSession(sessionID))?.revert?.branchGeneration).toBe(1);
+      expect((await store.readTarget({ sessionID }))?.targetID).toBe(old.targetID);
+      await store.commitConversationRewind({
+        sessionID,
+        revert: { ...revert, branchGeneration: 2 },
+        restoreGoal: null,
+      });
+      expect(await store.readTarget({ sessionID })).toBeNull();
+    } finally {
+      await store.close();
+      await rm(tempRoot, { recursive: true, force: true });
     }
   });
 

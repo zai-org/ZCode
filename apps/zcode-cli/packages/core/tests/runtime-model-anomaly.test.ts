@@ -287,7 +287,8 @@ describe("AgentRuntime model anomaly guards", () => {
       },
       handler: async () => {
         executedToolCount += 1;
-        return "ok";
+        // 每次结果不同：本用例只验证 §4.1 的连续 streak，不触发 §4.3 的「相同调用拿到相同结果」。
+        return `ok-${executedToolCount}`;
       },
     });
 
@@ -376,7 +377,8 @@ describe("AgentRuntime model anomaly guards", () => {
       },
       handler: async () => {
         executedToolCount += 1;
-        return "ok";
+        // 每次结果不同：本用例只验证 §4.1 的连续 streak，不触发 §4.3 的「相同调用拿到相同结果」。
+        return `ok-${executedToolCount}`;
       },
     });
 

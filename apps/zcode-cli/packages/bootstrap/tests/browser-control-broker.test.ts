@@ -84,6 +84,38 @@ describe("createProtocolBrowserControlBroker", () => {
     expect(requestOptions).toMatchObject({ signal: abortController.signal });
   });
 
+  it("worktree 任务下发项目 workspaceKey，workspacePath 仍是 worktree 目录", async () => {
+    // 根因：worktree 的 workspacePath 是会话 cwd，key 属于原项目；旧逻辑用 path 当 key，Host 报
+    // "Request workspace is not owned by this CLI"。
+    const requestClient = vi.fn(async (method: string) =>
+      method === zcodeProtocolMethods.interactionBrowserList
+        ? { browsers: [IAB_DESCRIPTOR] }
+        : { ok: true, elapsedMs: 1 },
+    );
+    const broker = createProtocolBrowserControlBroker(
+      createContext(requestClient, {
+        workspaceKey: "/repo",
+        workspacePath: "/repo/.worktrees/task-a",
+      }),
+    );
+
+    await broker.list({ sessionId: "sess-1" });
+    await broker.execute({
+      browserId: "iab-runtime-1",
+      browserGeneration: 1,
+      sessionId: "sess-1",
+      command: { method: "screenshot" },
+    });
+
+    expect(requestClient).toHaveBeenCalledTimes(2);
+    for (const [, params] of requestClient.mock.calls) {
+      expect(params).toMatchObject({
+        workspaceKey: "/repo",
+        workspacePath: "/repo/.worktrees/task-a",
+      });
+    }
+  });
+
   it("execute 贯穿 browserId、turnId、command、signal 与 trace", async () => {
     const requestClient = vi.fn(async () => ({
       ok: true,

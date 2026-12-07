@@ -28,6 +28,21 @@ export interface EffectiveModelSelectionResult {
     | "reasoning-level-not-supported";
 }
 
+/** 解析时由调用方显式声明的意图；不声明时「缺档位不补」的规则不变。 */
+export interface EffectiveModelSelectionResolveOptions {
+  /**
+   * 这个模型是系统替用户选的（如内置子智能体的默认模型规则），没有用户档位可沿用：
+   * 按「用户主动选模型」的同一规则补该模型的档位。用户已保存的显式选择缺档位时不要传。
+   */
+  readonly completeMissingReasoningLevel?: boolean;
+}
+
+/** 宿主注入给 Agent 的解析能力：把一份 Selection 解析成当前 Registry 下可执行的 Selection。 */
+export type EffectiveModelSelectionResolver = (
+  selection: ModelSelection,
+  options?: EffectiveModelSelectionResolveOptions,
+) => EffectiveModelSelectionResult;
+
 export const ZCODE_MODEL_REASONING_SEPARATOR = "$";
 
 /** UI Picker/legacy CLI 的展示值；不是可逆的 ModelSelection 序列化格式。 */

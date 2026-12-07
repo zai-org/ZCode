@@ -69,6 +69,71 @@ function createUpdater(session: SessionInfo) {
 }
 
 describe("repairPersistedRemoteSessionPaths", () => {
+  it("Windows 旧盘符目录按 identity 修复，POSIX 保持原义", async () => {
+    const session = createSession({
+      workspaceID: "remote:ssh:example.test:22:dev:/C:/work/project" as WorkspaceId,
+      directory: "/C:/work/project",
+      path: "/C:/work/project",
+    });
+    const { store, repairRemoteSessionPaths } = createUpdater(session);
+    await expect(
+      repairPersistedRemoteSessionPaths(store, session, { platform: "linux" }),
+    ).resolves.toBe(session);
+    expect(repairRemoteSessionPaths).not.toHaveBeenCalled();
+    const repaired = await repairPersistedRemoteSessionPaths(store, session, { platform: "win32" });
+    expect(repaired).toMatchObject({
+      directory: "C:\\work\\project",
+      path: "C:\\work\\project",
+      workspaceID: session.workspaceID,
+      time: session.time,
+    });
+    await expect(
+      repairPersistedRemoteSessionPaths(store, repaired, { platform: "win32" }),
+    ).resolves.toBe(repaired);
+    expect(repairRemoteSessionPaths).toHaveBeenCalledTimes(1);
+  });
+
+  it("Windows 修复失败仍用原生 cwd，CAS 身份变化拒绝沿用旧归属", async () => {
+    const session = createSession({
+      workspaceID: "remote:server:source:/D:/work/project" as WorkspaceId,
+      directory: "/D:/work/project",
+      path: "/D:/work/project",
+    });
+    const { store } = createUpdater(session);
+    const onPersistenceFailure = vi.fn();
+    store.repairRemoteSessionPaths.mockRejectedValueOnce(new Error("database is locked"));
+    expect(
+      await repairPersistedRemoteSessionPaths(store, session, {
+        platform: "win32",
+        onPersistenceFailure,
+      }),
+    ).toMatchObject({ directory: "D:\\work\\project", path: "D:\\work\\project" });
+    expect(onPersistenceFailure).toHaveBeenCalledOnce();
+    store.repairRemoteSessionPaths.mockResolvedValueOnce(false);
+    store.getSession.mockResolvedValueOnce({
+      ...session,
+      workspaceID: "remote:server:other:/D:/work/project" as WorkspaceId,
+    });
+    await expect(
+      repairPersistedRemoteSessionPaths(store, session, { platform: "win32" }),
+    ).rejects.toMatchObject({ type: CoreErrorType.SessionCorrupted });
+  });
+
+  it("Windows 无关目录和原生路径不因兼容逻辑被重写", async () => {
+    for (const directory of ["D:\\work\\project", "/D:/work/project/child", "/C:/work/project"]) {
+      const session = createSession({
+        workspaceID: "remote:server:source:/D:/work/project" as WorkspaceId,
+        directory,
+        path: directory,
+      });
+      const { store, repairRemoteSessionPaths } = createUpdater(session);
+      await expect(
+        repairPersistedRemoteSessionPaths(store, session, { platform: "win32" }),
+      ).resolves.toBe(session);
+      expect(repairRemoteSessionPaths).not.toHaveBeenCalled();
+    }
+  });
+
   it("repairs and persists the known WSL identity-appended paths", async () => {
     const identity = "remote:wsl:Debian:dev:/home/dev/project";
     const polluted = `/home/dev/project/${identity}`;

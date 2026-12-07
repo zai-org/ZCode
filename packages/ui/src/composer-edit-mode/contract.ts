@@ -34,9 +34,11 @@ export interface ComposerEditSession {
   loadedText: string;
   /** 投影已显示本编辑器的锁；之前锁缺失只是 delta 未到，不能判为被解除。 */
   lockConfirmed: boolean;
-  /** 目标 user 行上报的「对话 + 文件重置」可用性；状态条按它渲染。 */
+  /** 目标轮能否回退文件；状态条据此禁用选项并提示原因。 */
   workspaceRewind?: ComposerEditWorkspaceRewind;
-  /** 「对话 + 文件重置」遇到文件冲突时的预览，状态条打开冲突对话框。 */
+  /** 只影响本次编辑的发送；新 edit scope 不继承文件回退选择。 */
+  rewindSelected?: boolean;
+  /** 编辑重发被文件冲突阻止时，用此预览展示冲突对话框。 */
   conflictPreview?: V4ConversationFileRewindPreviewResult;
   /** 每次点击占位递增；composer 订阅后聚焦输入框。 */
   focusRequest: number;

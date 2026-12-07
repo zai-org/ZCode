@@ -55,6 +55,46 @@ after(async () => {
   await server?.close();
 });
 
+for (const [width, locale, theme] of [
+  [390, "zh-CN", "dark"],
+  [1200, "en-US", "light"],
+]) {
+  for (const provider of ["personal", "team", "custom", "start"]) {
+    test(`SPB05 concurrent model error and MCP notice ${provider}/${width}`, async () => {
+      const page = await browser.newPage({ viewport: { width, height: 700 } });
+      page.setDefaultTimeout(10000);
+      try {
+        await page.goto(`${origin}fixture?concurrent=${provider}&locale=${locale}&theme=${theme}`);
+        const error = page.getByTestId("chat-error-banner");
+        const banner = page.getByTestId("v4-session-quota-banner");
+        if (provider === "start") {
+          await banner.waitFor();
+          assert.equal(await page.getByTestId("kind").textContent(), "concurrent-limit");
+          assert.equal(await error.count(), 0);
+          assert.doesNotMatch(await banner.innerText(), /Fixture MCP/u);
+        } else {
+          await error.waitFor();
+          assert.equal(await banner.count(), 0);
+          await error
+            .getByRole("button", {
+              name: locale === "zh-CN" ? "关闭错误提示" : "Dismiss error",
+              exact: true,
+            })
+            .click();
+          await banner.waitFor();
+          assert.equal(await page.getByTestId("kind").textContent(), "mcp-quota-exhausted");
+          assert.match(await banner.innerText(), /Fixture MCP/u);
+          assert.equal(await error.count(), 0);
+        }
+        assert.equal(await banner.getByTestId("conversation-credits-buy").count(), 0);
+        await page.screenshot({ path: join(artifacts, `concurrent-${provider}-${width}.png`) });
+      } finally {
+        await page.close();
+      }
+    });
+  }
+}
+
 for (const width of [390, 1200])
   for (const locale of ["zh-CN", "en-US"])
     for (const theme of ["light", "dark"]) {

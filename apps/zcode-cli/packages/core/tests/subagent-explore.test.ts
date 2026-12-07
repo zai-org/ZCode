@@ -89,9 +89,14 @@ const exploreSystemMessages = [
   `\n${exploreAgentPrompt}\n\n${subagentLauncherMessages}\n\n${subagentCommonNotes}`,
 ];
 
-async function waitForCondition(check: () => boolean, timeoutMs = 1_000): Promise<void> {
+// 也接受异步检查。修复原因：原来只按同步结果判断，传入 async 回调时 Promise 总是真值，等待立即返回、什么都没等；
+// 收尾改为先入队通知、再写结果文件和终态事件后，通知那一轮可能先于 SubagentStopped，用例因此偶发失败。
+async function waitForCondition(
+  check: () => boolean | Promise<boolean>,
+  timeoutMs = 1_000,
+): Promise<void> {
   const startedAt = Date.now();
-  while (!check()) {
+  while (!(await check())) {
     if (Date.now() - startedAt > timeoutMs) {
       throw new Error("Timed out waiting for condition");
     }
@@ -4314,6 +4319,7 @@ describe("Explore subagent", () => {
     });
     expect((await internal.subagentPort.waitForTask(first.agentId))?.status).toBe("failed");
     expect(requests.at(-1)?.model).toBe("old");
+    await waitForPreviousRunEnd(internal, first.agentId);
     await prepare();
     const resumed = await internal.subagentPort.sendMessage({
       ...context,
@@ -4362,6 +4368,7 @@ describe("Explore subagent", () => {
       ]),
     );
 
+    await waitForPreviousRunEnd(internal, first.agentId);
     scenario.load.mockResolvedValueOnce({ activeAgents: [] });
     await prepare();
     const missing = await internal.subagentPort.sendMessage({
@@ -4483,6 +4490,7 @@ describe("Explore subagent", () => {
     expect(firstTurn.status).toBe("completed");
 
     const resumeChild = async (message: string, suffix: string) => {
+      await waitForPreviousRunEnd(runtime, firstTurn.agentId);
       const result = await subagentPort.sendMessage({
         message,
         parentToolCallId: `call_subagent_compact_${suffix}`,
@@ -5061,6 +5069,27 @@ async function waitFor(
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   throw new Error("Timed out waiting for condition");
+}
+
+// 上一次执行的工作（含终态事件）写完之前，SendMessage 拒绝恢复（07-subagent.md「SendMessage 当前范围」）；
+// waitForTask 在终态提交时就返回。这里等这次执行的 SubagentStopped 写进父级事件，再让收尾剩下的微任务走完。
+async function waitForPreviousRunEnd(runtime: any, agentId: string): Promise<void> {
+  const executionId = runtime.runtimeTaskRegistry.get(agentId)?.executionId;
+  const deadline = Date.now() + 2_500;
+  while (Date.now() < deadline) {
+    const events = await runtime.getSessionEventStore().getEvents(runtime.sessionId);
+    const ended = events.some(
+      (event: { payload?: { executionId?: string }; type: string }) =>
+        event.type === SessionEventType.SubagentStopped &&
+        event.payload?.executionId === executionId,
+    );
+    if (ended) {
+      await new Promise((resolve) => setImmediate(resolve));
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`Timed out waiting for the previous run of ${agentId} to end`);
 }
 
 function skillMetadata(name: string, path: string): SkillLoadOutcome["skills"][number] {

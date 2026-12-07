@@ -18,7 +18,7 @@
 | 状态与动作      | `packages/ui/src/browser-use/useBrowserDesignMode.ts`                                                                       | 设计工具是否显示、选中集合、面板、方案、页码的唯一 owner（每个浏览器 tab 一份）                                                                       |
 | 写文件与撤销    | `packages/ui/src/browser-use/useBrowserDesignSourceWriter.ts` + `IFileService.readDesignSourceFile / writeDesignSourceFile` | 读源码、算改动、带「文件仍是读到的那份」校验写回；撤销 / 重做栈                                                                                       |
 | 界面            | `BrowserDesignToolbar.tsx`、`BrowserDesignInspector.tsx`                                                                    | 设计工具行；画布右侧固定的属性面板                                                                                                                    |
-| 进输入框        | 网页元素引用（`dispatchWebElementContextAddToChat`，`inline: true`）+ `ElementMentionSyncPlugin`                            | 点选的元素以 token 进输入框正文，截图隐藏随消息发出（人类 tab 所有页面都走这一套；Agent tab 仍是原来的元素卡片）                                                               |
+| 进输入框        | 网页元素引用（`dispatchWebElementContextAddToChat`，`inline: true`）+ `ElementMentionSyncPlugin`                            | 点选的元素以 token 进输入框正文，截图隐藏随消息发出（人类 tab 所有页面都走这一套；Agent tab 仍是原来的元素卡片）                                      |
 
 ## 二、通信
 
@@ -108,7 +108,9 @@
    - 页面上不能直接改（!3450 CR-01）：页面脚本能伪造发给宿主的消息，所以会引起写回的操作都在宿主侧——面板字段与
      preload 收下的真实按键；页面消息只有选中、翻页、退出点选。以前的双击改字、拖圆点改留白已去掉。
 3. 写回：页面先立即预览，提交时写源文件：
-   - 只对本机 HTML 文件（`file://…/*.html|htm`）。运行时给出元素从 `<html>` 往下每一级的标签、序号和兄弟数（不算运行时自己的节点），
+   - 只对本机 HTML 文件（`file://…/*.html|htm`）。源文件路径由 main 对预览地址验签后还原，不按页面当前地址解码
+     （页面可用 `history.replaceState` 改写地址，见 [本地 HTML 预览](local-html-preview.md#源文件还原特权动作)）；验签失败时只读。
+     运行时给出元素从 `<html>` 往下每一级的标签、序号和兄弟数（不算运行时自己的节点），
      宿主用 parse5 解析源码沿同一路径走，每级标签与兄弟数都对得上、最后一级 id / class 也一样才算找到；
      然后只改这个元素开始标签里的 `style` 属性（合并改动的声明，没有就插入），文字只在源码里该元素只含文字时替换。
    - 页面变量改 `<style>` 里 `:root` / `html` 规则中那条声明的值；找不到或不止一处则不写。

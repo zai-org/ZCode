@@ -12,6 +12,7 @@ import type {
 import { ModelApiActorKind, ModelApiOperation, ModelRequestSessionType } from "@zcode/contracts";
 import { isOpenCodeGoBaseUrl } from "./opencode-session.js";
 import {
+  MODEL_ANOMALY_GUARD_HEADER,
   MODEL_QUERY_SOURCE_HEADER,
   MODEL_SESSION_FEATURES_HEADER,
 } from "./model-request-headers.js";
@@ -32,6 +33,10 @@ const QUERY_SOURCE_HEADER_VALUE_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/u;
 const SESSION_FEATURE_VALUE_PATTERN = /^[a-z0-9_]{1,64}$/u;
 const SESSION_FEATURES_HEADER_MAX_LENGTH = 256;
 const SESSION_FEATURES_SEPARATOR = ",";
+const ANOMALY_GUARD_MARKER_VALUES = new Set([
+  "repetition_loop_resend",
+  "repeated_tool_result_reminder",
+]);
 
 export function createModelRequestAttributionHeaders(
   statusContext: ModelStatusContext,
@@ -45,6 +50,7 @@ export function createModelRequestAttributionHeaders(
   const sessionFeaturesHeaderValue = sessionFeaturesHeaderValueOf(
     statusContext.modelRequestSessionFeatures,
   );
+  const anomalyGuardHeaderValue = anomalyGuardHeaderValueOf(statusContext.anomalyGuardMarkers);
   const openCodeSessionHeaderValue = isOpenCodeGoBaseUrl(statusContext.baseURL)
     ? sessionHeaderValue
     : undefined;
@@ -60,6 +66,7 @@ export function createModelRequestAttributionHeaders(
     ...(sessionFeaturesHeaderValue
       ? { [MODEL_SESSION_FEATURES_HEADER]: sessionFeaturesHeaderValue }
       : {}),
+    ...(anomalyGuardHeaderValue ? { [MODEL_ANOMALY_GUARD_HEADER]: anomalyGuardHeaderValue } : {}),
     ...(sessionHeaderValue ? { [MODEL_SESSION_HEADER]: sessionHeaderValue } : {}),
     ...(openCodeSessionHeaderValue ? { "x-opencode-session": openCodeSessionHeaderValue } : {}),
   };
@@ -74,6 +81,13 @@ function sessionFeaturesHeaderValueOf(features: readonly string[] | undefined): 
   if (!features.every((feature) => SESSION_FEATURE_VALUE_PATTERN.test(feature))) return undefined;
   const value = [...new Set(features)].sort().join(SESSION_FEATURES_SEPARATOR);
   return value.length <= SESSION_FEATURES_HEADER_MAX_LENGTH ? value : undefined;
+}
+
+/** 已知标记去重、字典序拼接；出现未知值时整头省略，与 session-features 一致不阻断请求。 */
+function anomalyGuardHeaderValueOf(markers: readonly string[] | undefined): string | undefined {
+  if (markers === undefined || markers.length === 0) return undefined;
+  if (!markers.every((marker) => ANOMALY_GUARD_MARKER_VALUES.has(marker))) return undefined;
+  return [...new Set(markers)].sort().join(SESSION_FEATURES_SEPARATOR);
 }
 
 export function resolveModelRequestSessionType(

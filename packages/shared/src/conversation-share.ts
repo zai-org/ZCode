@@ -600,8 +600,27 @@ export const conversationShareManagedItemSchema = z.object({
   expires_at: z.number().int().nonnegative(),
   /** 发布时上传的来源会话 ID；旧服务端或旧分享没有该字段。 */
   source_session_id: z.string().min(1).optional(),
+  /**
+   * 已签发的附件下载地址最长还能用多少秒（服务端与签发同源取 min(签名时长, 分享剩余有效期)，向上取整）。
+   * OSS 签名地址无法撤销，撤销/删除确认据此告知访问者最长还能下载多久。新服务端每项都下发：
+   * 0 表示没有附件或已无有效地址；撤销、私有的分享按保守上限给出。旧服务端没有该字段。
+   */
+  artifact_url_max_ttl_seconds: z.number().int().nonnegative().optional(),
 });
 export type ConversationShareManagedItem = z.infer<typeof conversationShareManagedItemSchema>;
+
+/**
+ * 撤销/删除确认文案里「访问者最长还能下载附件多少分钟」，向上取整，只能偏长不能偏短。
+ * - undefined：旧服务端未下发，调用方用原来的通用文案；
+ * - 0：没有仍有效的附件下载地址，调用方用不提附件下载的文案；
+ * - 正数：调用方明确写出最长分钟数。
+ */
+export function conversationShareArtifactUrlMaxMinutes(
+  item: Pick<ConversationShareManagedItem, "artifact_url_max_ttl_seconds">,
+): number | undefined {
+  const seconds = item.artifact_url_max_ttl_seconds;
+  return seconds === undefined ? undefined : Math.ceil(seconds / 60);
+}
 
 export const conversationShareManagedListSchema = z.object({
   items: z.array(conversationShareManagedItemSchema),
@@ -629,4 +648,19 @@ export function createConversationShareSuccessEnvelopeSchema<TSchema extends z.Z
     msg: z.string(),
     data: dataSchema,
   });
+}
+
+/** 内容降级类 warning：分享仍包含原行文字或摘要，只是展示简化，不是没进入链接的文件。 */
+const CONVERSATION_SHARE_DEGRADED_ISSUE_CODES: ReadonlySet<string> = new Set([
+  "content_unavailable",
+  "tool_presentation_unavailable",
+  "tool_presentation_limit",
+]);
+
+/**
+ * 非阻断 warning 的唯一分类来源：true 为「以简化形式显示」，false 为「未上传的文件」。
+ * services 的截断前排序与 UI 分组共用，不能在别处另写一份分类表。
+ */
+export function isConversationShareDegradedIssue(issue: { code: string }): boolean {
+  return CONVERSATION_SHARE_DEGRADED_ISSUE_CODES.has(issue.code);
 }

@@ -20,7 +20,11 @@ import {
   waitForV4Pane,
   waitForV4TimelineContaining,
   waitForLatestV4CommandAck,
+  beginFirstV4UserQueryEdit,
+  getV4PaneSnapshot,
 } from "#e2e/helpers/v4-conversation";
+import { getV4ComposerEditState, waitForV4ComposerEditClosed } from "#e2e/helpers/v4-composer-edit";
+import { waitForToastContaining } from "#e2e/helpers/conversation-session-toast";
 
 describe("v4 M4 门禁：sendGoalCommand（/goal slash）", () => {
   after(async () => {
@@ -126,5 +130,39 @@ describe("v4 M4 门禁：sendGoalCommand（/goal slash）", () => {
       },
       { timeout: 45000, timeoutMsg: "resumeGoal 后目标没有恢复或完成" },
     );
+  });
+
+  it("编辑普通文本为 Goal，再编辑为普通文本：目标类型和状态随新输入转换", async () => {
+    await prepareV4ConversationE2E();
+    await sendV4Prompt("E2E_V4_GOAL_SEED editable seed");
+    await waitForV4TimelineContaining("V4_GOAL_SEED_OK", 60000);
+    await waitForV4Pane((snapshot) => !snapshot.canStop, "seed must finish", 60000);
+    await beginFirstV4UserQueryEdit("/goal pause");
+    await clickV4Send();
+    await waitForToastContaining([
+      "此处不支持该 Goal 命令",
+      "This Goal command is not supported here",
+    ]);
+    expect((await getV4ComposerEditState())?.state).toBe("editing");
+    expect((await getV4PaneSnapshot()).timelineText).toContain("editable seed");
+    expect(await getV4GoalProjection()).toBeNull();
+    await setInputValueByTestIdDom(
+      TID_V4_COMPOSER_INPUT,
+      "/goal E2E_V4_GOAL_OBJECTIVE editable target",
+    );
+    await clickV4Send();
+    await waitForV4ComposerEditClosed("text-to-goal did not settle", 30000);
+    await browser.waitUntil(
+      async () => (await getV4GoalProjection())?.objective?.includes("editable target") === true,
+      { timeout: 30000, timeoutMsg: "replacement goal not set" },
+    );
+    expect((await getV4PaneSnapshot()).timelineText).not.toContain("editable seed");
+    // Goal is the latest real-user input; changing it to text removes the Goal state.
+    await beginFirstV4UserQueryEdit("E2E_V4_GOAL_REPLACEMENT normal text");
+    await clickV4Send();
+    await waitForV4ComposerEditClosed("goal-to-text did not settle", 30000);
+    await waitForV4TimelineContaining("V4_GOAL_REPLACEMENT_REPLY", 60000);
+    expect(await getV4GoalProjection()).toBeNull();
+    expect((await getV4PaneSnapshot()).timelineText).not.toContain("E2E_V4_GOAL_OBJECTIVE");
   });
 });

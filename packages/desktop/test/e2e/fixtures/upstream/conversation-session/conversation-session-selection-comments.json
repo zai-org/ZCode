@@ -102,6 +102,44 @@
         "statusCode": 200,
         "text": "E2E_SCM_SEND_DONE"
       }
+    },
+    {
+      "id": "scm-many-seed",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "固定上游回复以复现选区批注的 UI 与模型输入；真实 Agent、rewind、引用协议与 UI 不被替换。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_SCM_MANY_SEED"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": "第 1 段：E2E_SCM_MANY_01\n\n第 2 段：E2E_SCM_MANY_02\n\n第 3 段：E2E_SCM_MANY_03\n\n第 4 段：E2E_SCM_MANY_04\n\n第 5 段：E2E_SCM_MANY_05\n\n第 6 段：E2E_SCM_MANY_06\n\n第 7 段：E2E_SCM_MANY_07\n\n第 8 段：E2E_SCM_MANY_08\n\n第 9 段：E2E_SCM_MANY_09\n\n第 10 段：E2E_SCM_MANY_10\n\n"
+      }
+    },
+    {
+      "id": "scm-many-send",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "固定上游回复以复现选区批注的 UI 与模型输入；真实 Agent、rewind、引用协议与 UI 不被替换。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_SCM_MANY_SEND"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": "E2E_SCM_MANY_SEND_DONE"
+      }
     }
   ]
 }

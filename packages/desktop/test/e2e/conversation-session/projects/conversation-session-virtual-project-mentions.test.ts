@@ -26,6 +26,16 @@ import {
 const cssString = (value: string) => value.replace(/[\\"]/g, "\\$&");
 
 describe("虚拟项目 Composer 候选", () => {
+  afterEach(async function () {
+    if (this.currentTest?.state !== "failed") return;
+    await browser.saveScreenshot(join(process.env.ZCODE_E2E_ARTIFACT_DIR!, "VP14-failure.png"));
+    console.log(
+      "[VP14-dialogs]",
+      await browser.execute(() =>
+        [...document.querySelectorAll('[role="dialog"]')].map((node) => node.textContent),
+      ),
+    );
+  });
   after(async () => {
     await clearAppData();
   });
@@ -85,7 +95,7 @@ describe("虚拟项目 Composer 候选", () => {
         theme,
       );
       const toggle = project.$('[data-testid="virtual-project-toggle"]');
-      await toggle.$(".lucide-folders-open").waitForExist();
+      await toggle.$(".lucide-folders").waitForExist();
       await project.saveScreenshot(
         join(process.env.ZCODE_E2E_ARTIFACT_DIR!, `VP14-folders-open-${theme}.png`),
       );
@@ -102,7 +112,30 @@ describe("虚拟项目 Composer 候选", () => {
       // 的偏移相对元素中心，CI 窗口 1024×768 时 body 中心正好落在 hover 卡内，卡片一直不关
       // （Windows CI 失败录像末帧可见）。
       await browser.action("pointer").move({ x: 0, y: 0, origin: "viewport" }).perform();
-      await workspaceTrigger.waitForClickable({ timeout: 15000 });
+      try {
+        await workspaceTrigger.waitForClickable({ timeout: 15000 });
+      } catch (error) {
+        await browser.saveScreenshot(
+          join(process.env.ZCODE_E2E_ARTIFACT_DIR!, "VP14-blocked-trigger.png"),
+        );
+        console.log(
+          "[VP14-trigger-hit]",
+          await browser.execute(() => {
+            const trigger = document.querySelector('[data-testid="composer-workspace-trigger"]');
+            const bounds = trigger?.getBoundingClientRect();
+            return {
+              trigger: trigger?.outerHTML,
+              hit: bounds
+                ? document.elementFromPoint(
+                    bounds.x + bounds.width / 2,
+                    bounds.y + bounds.height / 2,
+                  )?.outerHTML
+                : null,
+            };
+          }),
+        );
+        throw error;
+      }
       await workspaceTrigger.click();
       const menu = $('[data-testid="composer-project-menu"]');
       await menu.$('[data-project-name="E2E_VP14_PROJECT"] .lucide-folders').waitForDisplayed();

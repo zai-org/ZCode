@@ -56,6 +56,7 @@
   "packages/desktop/test/e2eNetworkCaptureRedaction.test.ts",
   "packages/desktop/test/e2eNetworkCaptureReplay.test.ts",
   "packages/desktop/test/e2eNodeCoverageNormalization.test.ts",
+  "packages/desktop/test/e2ePdfPageLimitFixture.test.ts",
   "packages/desktop/test/e2ePrelaunchedElectron.test.ts",
   "packages/desktop/test/e2eProcessCleanup.test.ts",
   "packages/desktop/test/e2ePromotionAuditTransaction.test.ts",

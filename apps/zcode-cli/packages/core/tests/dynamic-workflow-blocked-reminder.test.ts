@@ -459,6 +459,7 @@ function queueRuntime(clock: WorkflowBlockedReminderClock): AgentRuntimeInternal
     foregroundPromotionLease: undefined,
     runtimeCommandDrainActive: false,
     runtimeCommandQueue: createRuntimeCommandQueue(),
+    workChanged: new Set(),
     workflowBlockedReminder: clock,
   } as unknown as AgentRuntimeInternal;
 }

@@ -2,7 +2,10 @@ import type { IRemoteProjectService } from "#src/remote-projects/contract.js";
 import type { ITaskGroupService } from "#src/task-groups/contract.js";
 import type { WindowProjectDirectoryServices } from "#src/window-project-directory/contract.js";
 import type { IProjectService } from "#src/project/contract.js";
-import type { IManagedWorktreeService } from "#src/managed-worktree-tasks/contract.js";
+import type {
+  IManagedWorktreeInventoryService,
+  IManagedWorktreeService,
+} from "#src/managed-worktree-tasks/contract.js";
 import type { IGenUiService } from "./gen-ui/contract.js";
 import { IOffPeakTaskService } from "./session/offPeakTask.js";
 import type { IHighspeedCardService } from "./highspeed/highspeedCard.js";
@@ -67,8 +70,10 @@ import type { IConversationShareService } from "./conversation-share/conversatio
 export interface IServiceAccessor {
   readonly taskGroupService?: ITaskGroupService;
   readonly projectService?: IProjectService;
-  /** 受管 worktree 管理；仅本地桌面 Host 提供，手机与旧 Host 缺省。 */
+  /** 受管 worktree 的创建编排；只有桌面 base attachment 提供，手机与旧 Host 缺省。 */
   readonly managedWorktreeService?: IManagedWorktreeService;
+  /** 受管 worktree 的设备级管理（设置页）；本机 base 或远端设备的 source-settings attachment 提供。 */
+  readonly managedWorktreeInventoryService?: IManagedWorktreeInventoryService;
   readonly remoteProjectService?: IRemoteProjectService;
   readonly windowProjectDirectory?: WindowProjectDirectoryServices;
   readonly fileService: IFileService;

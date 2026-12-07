@@ -1,0 +1,147 @@
+{
+  "version": 1,
+  "caseName": "conversation-session-pdf-page-limit",
+  "spec": "./test/e2e/conversation-session/attachments/conversation-session-pdf-page-limit.test.ts",
+  "fixtures": [
+    {
+      "id": "pdf-page-limit-title",
+      "description": "PDF07 会话的标题生成固定响应，避免标题 sidecar 消费功能请求 fixture。",
+      "metadata": {
+        "kind": "common",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "标题内容不属于 PDF 页数上限合同，只需与主请求隔离。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/chat/completions",
+        "bodyIncludes": ["Generate a concise title", "E2E_PDF_PAGE_LIMIT_"]
+      },
+      "response": {
+        "statusCode": 200,
+        "statusMessage": "OK",
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": "{\"id\":\"chatcmpl-pdf-page-limit-title\",\"object\":\"chat.completion\",\"created\":0,\"model\":\"e2e-pdf-page-limit-model\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"title\\\":\\\"PDF Page Limit\\\"}\"},\"finish_reason\":\"stop\"}]}"
+      }
+    },
+    {
+      "id": "pdf-page-limit-first",
+      "description": "PDF07 首轮：12 页 PDF 只剩含路径的引用文字，10 页 PDF 整份发送，同一 user content 末尾只有它的 path text。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "响应只稳定收口；E2E 对真实捕获 requestJson 断言 12 页 PDF 的数据被含路径的引用文字替换、10 页 PDF 整份发送并保留路径行。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/chat/completions",
+        "lastUserMessageIncludes": ["E2E_PDF_PAGE_LIMIT_FIRST"],
+        "bodyIncludes": [
+          "E2E_PDF_PAGE_LIMIT_FIRST",
+          "e2e-pdf-page-limit-model",
+          "PDF file: ",
+          "This PDF is too large to read all at once.",
+          "[PDF: source:",
+          "data:application/pdf;base64,JVBERi0xLjQKJUUyRSBwZGYgcGFnZSBsaW1pdCAxMCBwYWdlcwoxIDAgb2JqCjw8IC9UeXBlIC9DYXRhbG9nIC9QYWdlcyAy",
+          "(12 pages, "
+        ],
+        "bodyExcludes": [
+          "data:application/pdf;base64,JVBERi0xLjQKJUUyRSBwZGYgcGFnZSBsaW1pdCAxMiBwYWdlcwoxIDAgb2JqCjw8IC9UeXBlIC9DYXRhbG9nIC9QYWdlcyAy",
+          "(10 pages,",
+          "does not support PDF input",
+          "Generate a concise title",
+          "CRITICAL: Respond with TEXT ONLY"
+        ]
+      },
+      "response": {
+        "statusCode": 200,
+        "statusMessage": "OK",
+        "headers": {
+          "content-type": "text/event-stream; charset=utf-8"
+        },
+        "body": "data: {\"id\":\"chatcmpl-pdf-page-limit-first\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"e2e-pdf-page-limit-model\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-pdf-page-limit-first\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"e2e-pdf-page-limit-model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"E2E_PDF_PAGE_LIMIT_FIRST_OK\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-pdf-page-limit-first\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"e2e-pdf-page-limit-model\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":180,\"completion_tokens\":12,\"total_tokens\":192}}\n\ndata: [DONE]\n\n"
+      }
+    },
+    {
+      "id": "pdf-page-limit-cold",
+      "description": "PDF07 冷重启后续聊：引用文字不变，文字里的路径和保留的 path text 都改用 artifact 派生的 pdf-cache 路径。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "响应只稳定收口；E2E 断言冷恢复后引用文字不变，文字里的路径和保留的路径行改用 pdf-cache 派生路径。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/chat/completions",
+        "lastUserMessageIncludes": ["E2E_PDF_PAGE_LIMIT_COLD"],
+        "bodyIncludes": [
+          "E2E_PDF_PAGE_LIMIT_COLD",
+          "e2e-pdf-page-limit-model",
+          "PDF file: ",
+          "This PDF is too large to read all at once.",
+          "[PDF: source:",
+          "pdf-cache",
+          "data:application/pdf;base64,JVBERi0xLjQKJUUyRSBwZGYgcGFnZSBsaW1pdCAxMCBwYWdlcwoxIDAgb2JqCjw8IC9UeXBlIC9DYXRhbG9nIC9QYWdlcyAy",
+          "(12 pages, "
+        ],
+        "bodyExcludes": [
+          "data:application/pdf;base64,JVBERi0xLjQKJUUyRSBwZGYgcGFnZSBsaW1pdCAxMiBwYWdlcwoxIDAgb2JqCjw8IC9UeXBlIC9DYXRhbG9nIC9QYWdlcyAy",
+          "Generate a concise title",
+          "CRITICAL: Respond with TEXT ONLY",
+          "(10 pages,"
+        ]
+      },
+      "response": {
+        "statusCode": 200,
+        "statusMessage": "OK",
+        "headers": {
+          "content-type": "text/event-stream; charset=utf-8"
+        },
+        "body": "data: {\"id\":\"chatcmpl-pdf-page-limit-cold\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"e2e-pdf-page-limit-model\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-pdf-page-limit-cold\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"e2e-pdf-page-limit-model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"E2E_PDF_PAGE_LIMIT_COLD_OK\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-pdf-page-limit-cold\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"e2e-pdf-page-limit-model\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":180,\"completion_tokens\":12,\"total_tokens\":192}}\n\ndata: [DONE]\n\n"
+      }
+    },
+    {
+      "id": "pdf-page-limit-text-only",
+      "description": "PDF07 切到 text-only 模型续聊：两份 PDF 都只有既有的能力省略文本和路径行，没有页数说明。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "响应只稳定收口；E2E 断言模型不支持 PDF 时只有能力省略文本和路径行，没有引用文字。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/chat/completions",
+        "lastUserMessageIncludes": ["E2E_PDF_PAGE_LIMIT_TEXT_ONLY"],
+        "bodyIncludes": [
+          "E2E_PDF_PAGE_LIMIT_TEXT_ONLY",
+          "e2e-pdf-page-limit-text-only-model",
+          "does not support PDF input",
+          "[PDF: source:"
+        ],
+        "bodyExcludes": [
+          "data:application/pdf",
+          "This PDF is too large",
+          "PDF file: ",
+          "Generate a concise title",
+          "CRITICAL: Respond with TEXT ONLY"
+        ]
+      },
+      "response": {
+        "statusCode": 200,
+        "statusMessage": "OK",
+        "headers": {
+          "content-type": "text/event-stream; charset=utf-8"
+        },
+        "body": "data: {\"id\":\"chatcmpl-pdf-page-limit-text-only\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"e2e-pdf-page-limit-text-only-model\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-pdf-page-limit-text-only\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"e2e-pdf-page-limit-text-only-model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"E2E_PDF_PAGE_LIMIT_TEXT_ONLY_OK\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-pdf-page-limit-text-only\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"e2e-pdf-page-limit-text-only-model\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":180,\"completion_tokens\":12,\"total_tokens\":192}}\n\ndata: [DONE]\n\n"
+      }
+    }
+  ]
+}

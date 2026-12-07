@@ -30,6 +30,11 @@ import {
 } from "./desktopContextPromptRollout.js";
 import { buildBrowserViewCloseTabNotification } from "./browserView/browserCloseTabNotification.js";
 import { BrowserGuestManager } from "./browserView/browserGuestManager.js";
+import {
+  createChromeExtensionBrowserBridge,
+  registerChromeExtensionIpcHandlers,
+  syncChromeExtensionDirectory,
+} from "./browserView/chromeExtension/index.js";
 import { createElectronBrowserWebmRecorder } from "./browserView/electronBrowserWebmRecorder.js";
 import { installBrowserRestoreBootstrapProtocol } from "./browserView/browserRestoreBootstrapProtocol.js";
 import {
@@ -84,7 +89,9 @@ import {
 } from "@zcode/services/node";
 import {
   desktopMenuMessageIds,
+  dataBaseDirRecoveryRequestSchema,
   type HostQuitBlocker,
+  type HostDataBaseDirUpdateResult,
   type Locale,
   type AppSettings,
   type appSettingsPatchSchema,
@@ -168,7 +175,12 @@ import {
   resolveSystemApplicationLocale,
   updateZCodeStdioTapDevMenuState,
 } from "./desktopApplicationMenu.js";
-import { applyAppIcon, guardWindowNavigation } from "./desktopWindowChrome.js";
+import {
+  applyAppIcon,
+  getWindowOverlayTheme,
+  guardWindowNavigation,
+} from "./desktopWindowChrome.js";
+import { buildWindowsTitleBarOverlayColors } from "./desktopWindowButtonPosition.js";
 import { resolveWindowsAppUserModelIdForFlavor } from "../../scripts/desktop-product-identity.mjs";
 import type { DesktopWindowSize } from "./desktopWindowSize.js";
 import { maybeWarnArchitectureMismatch } from "./desktopArchitectureGuard.js";
@@ -220,6 +232,7 @@ import { createExtensionHostSupervisor } from "#src/main/extensionHostSupervisor
 import {
   clearOAuthRoutesForWindow,
   handleDeepLink,
+  handleOpenAttachmentPaths,
   handleOpenWorkspacePath,
   registerDeepLinkProtocol,
   resolveExternalWorkspaceOpenDialogCopy,
@@ -231,6 +244,8 @@ import {
   createDeepLinkSingleInstanceData,
   extractWorkspaceOpenPath,
   extractDeepLinkUrlFromArgs,
+  extractOpenAttachmentPathsFromArgs,
+  extractOpenAttachmentPathsFromSingleInstanceData,
   extractOpenWorkspacePathFromArgs,
   isWorkspaceOpenUrl,
 } from "./desktopDeepLinkUrl.js";
@@ -295,6 +310,7 @@ import {
   setActiveEmbeddedBrowserPermissionUiBridge,
 } from "./embeddedBrowserPermissionUiBridge.js";
 import { mapZCodeEnvToArmsRumEnv } from "@zcode/shared";
+import type { BrowserCommand } from "@zcode/shared";
 import {
   findWindowsProcessesReferencingResourceMarkers,
   probeWindowsPackagedResourceWritable,
@@ -336,7 +352,8 @@ const fallbackEnabled = enablePrivateFileKeyFallback({
     }),
   onReset: ({ status, ...event }) => {
     const detail = { ...event, platform: process.platform };
-    if (status === "reset") logger.info("[credential] 凭据密钥不可用，已备份并重置凭据存储", detail);
+    if (status === "reset")
+      logger.info("[credential] 凭据密钥不可用，已备份并重置凭据存储", detail);
     else if (status === "failed") logger.warn("[credential] 凭据存储自动重置失败", detail);
     else logger.info("[credential] 凭据存储自动重置已放弃（锁内复核不再满足）", detail);
   },
@@ -460,6 +477,22 @@ const browserScreenshotSurfaceCoordinator = createDesktopBrowserScreenshotSurfac
   log: (message) => logger.debug(message),
   warn: (message) => logger.warn(message),
 });
+/** 高分辨率截图降采样到 CSS 像素；内置浏览器与 Chrome 扩展 backend 共用同一个宿主图像引擎实现。 */
+function resizeBrowserScreenshotToCssPixels(
+  base64Png: string,
+  target: { width: number; height: number },
+): string | undefined {
+  const source = nativeImage.createFromBuffer(Buffer.from(base64Png, "base64"));
+  if (source.isEmpty()) return undefined;
+  const resized = source.resize({
+    width: target.width,
+    height: target.height,
+    quality: "best",
+  });
+  if (resized.isEmpty()) return undefined;
+  return resized.toPNG().toString("base64");
+}
+
 const browserGuestManager = new BrowserGuestManager(
   (msg) => logger.debug(msg),
   undefined,
@@ -513,17 +546,7 @@ const browserGuestManager = new BrowserGuestManager(
       });
     }
   },
-  (base64Png, target) => {
-    const source = nativeImage.createFromBuffer(Buffer.from(base64Png, "base64"));
-    if (source.isEmpty()) return undefined;
-    const resized = source.resize({
-      width: target.width,
-      height: target.height,
-      quality: "best",
-    });
-    if (resized.isEmpty()) return undefined;
-    return resized.toPNG().toString("base64");
-  },
+  resizeBrowserScreenshotToCssPixels,
   browserScreenshotSurfaceCoordinator,
   {
     // Browser shell/pageState 不跨进程恢复，以保持“完整退出即清空”的语义，
@@ -571,6 +594,24 @@ const browserGuestManager = new BrowserGuestManager(
 );
 setBrowserUseGuestWebContentsIdsProvider(() => browserGuestManager.listGuestWebContentsIds());
 
+// Chrome 扩展 backend：用户 Chrome 里的「ZCode 浏览器连接器」经 127.0.0.1 WebSocket 连进来，
+// 与内置浏览器并列出现在 browser discovery 中。会话与 tab 归属只在 bridge 内维护（唯一事实源）。
+const chromeExtensionBrowserBridge = createChromeExtensionBrowserBridge({
+  appName: app.getName(),
+  logger: {
+    info: (message) => logger.info(message),
+    warn: (message) => logger.warn(message),
+    debug: (message) => logger.debug(message),
+  },
+  resizeScreenshotToCssPixels: resizeBrowserScreenshotToCssPixels,
+});
+chromeExtensionBrowserBridge.onDescriptorsChanged(() => {
+  const browsers = chromeExtensionBrowserBridge.descriptors();
+  for (const child of windowHostProcessMap.values()) {
+    child.postMessage({ type: HostMessageTypes.BrowserExtensionBackendsChanged, browsers });
+  }
+});
+
 // browser-use：带诊断日志地执行 browser 命令（两处 spawnHostProcess wiring 共用）。
 // 打入口/出口便于定位卡点（如 navigate loadURL 挂起、CDP 报错等）。
 // CDP-on-guest pivot：execute 走 browserGuestManager（不再传 win —— guest 已由 attachGuest 关联）。
@@ -590,6 +631,26 @@ async function runBrowserCommandOnView(params: {
   sessionContext?: "live" | "cached";
   command: unknown;
 }): Promise<{ ok: boolean; [k: string]: unknown }> {
+  if (chromeExtensionBrowserBridge.ownsBrowserId(params.browserId)) {
+    // Chrome 扩展 tab 不属于任何 ZCode 窗口：不点亮内置浏览器操作图标，也不接管内置浏览器弹窗。
+    // command 已由 hostBrowserExecuteRequestResponseSchema 在 IPC 边界校验。
+    return await chromeExtensionBrowserBridge.execute(
+      {
+        requestId: params.requestId,
+        browserId: params.browserId ?? "",
+        browserGeneration: params.browserGeneration ?? 0,
+        sessionId: params.sessionId,
+        ...(params.turnId ? { turnId: params.turnId } : {}),
+        workspaceKey:
+          params.workspaceIdentity?.trim() ||
+          params.workspaceKey ||
+          params.workspacePath ||
+          params.sessionId,
+        ...(params.remoteSessionId ? { remoteSessionId: params.remoteSessionId } : {}),
+      },
+      params.command as BrowserCommand,
+    );
+  }
   const endDialogAutomation = embeddedBrowserDialogController.beginAutomation(params.win.id);
   const command = params.command as { method?: string; tabId?: unknown } | null;
   const method = command?.method ?? "?";
@@ -744,6 +805,122 @@ const windowWorkspaceMap = new Map<number, Set<string>>();
 const windowTaskRealtimeHostIdMap = new Map<number, string>();
 const windowUnreadCountMap = new Map<number, number>();
 const windowHostProcessMap = new Map<number, ElectronUtilityProcess>();
+const closingWindows = new WeakSet<BrowserWindow>();
+let quitConfirmationOpen = false;
+let activeDataBaseDirMigration: {
+  host: ElectronUtilityProcess;
+  requestId: string;
+  settle: (error?: Error) => void;
+} | null = null;
+
+function updateDataBaseDirForWindow(win: BrowserWindow, dataBaseDir: string | undefined) {
+  if (forceQuitRef.current || quitConfirmationOpen || activeDataBaseDirMigration) {
+    throw new Error("Data directory migration or shutdown is already in progress");
+  }
+  const host = windowHostProcessMap.get(win.webContents.id);
+  if (!host?.pid || closingWindows.has(win) || listDisposingHostProcesses().includes(host)) {
+    throw new Error("Data directory migration requires a live window Host");
+  }
+
+  return new Promise<void>((resolve, reject) => {
+    const requestId = randomUUID();
+    const windowId = win.webContents.id;
+    const { port1, port2 } = new MessageChannelMain();
+    const promptAbort = new AbortController();
+    const closeConfirmation = () => {
+      promptAbort.abort();
+      port1.close();
+    };
+    const canConfirm = () =>
+      activeDataBaseDirMigration?.requestId === requestId &&
+      activeDataBaseDirMigration.host === host &&
+      windowHostProcessMap.get(windowId) === host &&
+      !win.isDestroyed() &&
+      !closingWindows.has(win) &&
+      !promptAbort.signal.aborted &&
+      !forceQuitRef.current &&
+      !quitConfirmationOpen;
+    const onExit = () => settle(new Error("Window Host exited during data directory migration"));
+    const settle = (error?: Error) => {
+      if (activeDataBaseDirMigration?.requestId !== requestId) return;
+      activeDataBaseDirMigration = null;
+      host.off("exit", onExit);
+      win.off("closed", closeConfirmation);
+      closeConfirmation();
+      logger.info(`[data-directory-migration] ${error ? "failed" : "completed"} (${requestId})`);
+      if (error) reject(error);
+      else resolve();
+    };
+    // Renderer 的保存状态不随窗口/Host 生命周期延续。先在 Main 同步登记，再向唯一 Host 发令；
+    // 不因 Renderer 重载、隐藏或超时释放，只接受同一 Host 的对应结果或真实退出。
+    activeDataBaseDirMigration = { host, requestId, settle };
+    host.once("exit", onExit);
+    win.once("closed", closeConfirmation);
+    port1.once("message", ({ data }) => {
+      const request = dataBaseDirRecoveryRequestSchema.safeParse(data);
+      if (
+        !canConfirm() ||
+        !request.success ||
+        request.data.requestId !== requestId ||
+        request.data.dataBaseDir !== dataBaseDir
+      ) {
+        closeConfirmation();
+        return;
+      }
+      const isZh = currentApplicationLocale === "zh-CN";
+      void dialog
+        .showMessageBox(win, {
+          type: "warning",
+          title: isZh ? "恢复数据存储路径" : "Recover data directory",
+          message: isZh
+            ? "目标任务库已损坏。要移开它并继续吗？"
+            : "The target task database is corrupt. Move it aside and continue?",
+          detail: isZh
+            ? "原有任务库及其配套文件将保留在同一磁盘的恢复目录。迁移不会合并坏库中的数据。"
+            : "The original database and its companion files will stay in a recovery folder on the same drive. Migration does not merge data from the corrupt database.",
+          buttons: isZh
+            ? ["移开坏库并继续", "取消"]
+            : ["Move corrupt database and continue", "Cancel"],
+          defaultId: 1,
+          cancelId: 1,
+          noLink: true,
+          signal: promptAbort.signal,
+        })
+        .then(({ response }) => {
+          // 弹窗等待不改变迁移归属。旧窗口/Host 退出后，即便原生弹窗晚返回也不能授权。
+          if (canConfirm())
+            port1.postMessage({ requestId, dataBaseDir, confirmed: response === 0 });
+          else closeConfirmation();
+        })
+        .catch((error) => {
+          logger.warn(`[data-directory-migration] confirmation unavailable (${requestId})`, error);
+          closeConfirmation();
+        });
+    });
+    port1.start();
+    logger.info(`[data-directory-migration] admitted (${requestId}), webContents=${windowId}`);
+    try {
+      host.postMessage({ type: HostMessageTypes.UpdateDataBaseDir, requestId, dataBaseDir }, [
+        port2,
+      ]);
+    } catch {
+      port2.close();
+      settle(new Error("Could not request data directory migration from window Host"));
+    }
+  });
+}
+
+function onDataBaseDirUpdateResult(
+  host: ElectronUtilityProcess,
+  result: HostDataBaseDirUpdateResult,
+) {
+  const migration = activeDataBaseDirMigration;
+  if (!migration || migration.host !== host || migration.requestId !== result.requestId) return;
+  migration.settle(
+    result.ok ? undefined : new Error(result.errorCode ?? "Data directory migration failed"),
+  );
+}
+
 const cuaPipFocusRouter = createCuaPipFocusRouter({
   send: (windowId, event) => {
     windowHostProcessMap.get(windowId)?.postMessage({
@@ -1187,6 +1364,18 @@ app
   .whenReady()
   .then(() => powerMonitor.on("resume", () => void webRemoteControlManager.refreshNotifications()));
 app.on("will-quit", () => webRemoteControlManager.disposeNotifications());
+registerChromeExtensionIpcHandlers({ bridge: chromeExtensionBrowserBridge, logger });
+// E2E 运行不监听扩展端口：开发者本机 Chrome 若装了扩展，会连进测试实例并改变 browser discovery 结果。
+if (!process.env.ZCODE_E2E_RUN_ID?.trim()) {
+  void app.whenReady().then(async () => {
+    await chromeExtensionBrowserBridge.start();
+    // 用户已加载过扩展时，把稳定目录同步到当前 App 版本；Chrome 下次重启扩展即生效。
+    await syncChromeExtensionDirectory({ onlyIfInstalled: true }).catch((error: unknown) =>
+      logger.warn("[chrome-extension] sync extension directory failed", error),
+    );
+  });
+}
+app.on("will-quit", () => void chromeExtensionBrowserBridge.close());
 
 let forceUpdateMainWindowCreationBlocked = false;
 
@@ -1667,53 +1856,117 @@ async function prepareWindowsProcessesForUpdateInstall() {
   logWindowsPackagedResourceWritableProbe("after-taskkill");
 }
 
-/** 正在新 worktree 中启动的任务数；hosts 缺省为全部 Host（docs/git/worktree.md §6.4）。 */
-function getCreatingWorktreeCount(
+type WorktreeQuitBlockerCounts = Record<HostQuitBlocker["kind"], number>;
+
+/** 正在新 worktree 中启动的任务数与正在删除的 worktree 数；hosts 缺省为全部 Host（docs/git/worktree.md §6.4）。 */
+function getWorktreeQuitBlockerCounts(
   hosts: Iterable<ElectronUtilityProcess> = hostQuitBlockersMap.keys(),
-) {
-  let count = 0;
+): WorktreeQuitBlockerCounts {
+  const counts: WorktreeQuitBlockerCounts = { "worktree-creating": 0, "worktree-removing": 0 };
   for (const host of hosts)
     for (const blocker of hostQuitBlockersMap.get(host) ?? [])
-      if (blocker.kind === "worktree-creating") count += blocker.count;
-  return count;
+      counts[blocker.kind] += blocker.count;
+  return counts;
+}
+
+function hasWorktreeQuitBlockers(counts: WorktreeQuitBlockerCounts): boolean {
+  return counts["worktree-creating"] > 0 || counts["worktree-removing"] > 0;
 }
 
 function shouldConfirmAppQuit() {
   // 开发环境里的普通会话经常需要重启 Electron，只在 production 下拦截，避免打断调试。
-  // 正在创建的 worktree 关闭后无法恢复，任何环境都要确认。
+  // 正在创建或删除的 worktree 关闭后无法恢复，任何环境都要确认。
   return (
+    activeDataBaseDirMigration !== null ||
     (ZCODE_ENV === "production" && getRunningAgentSessionCount() > 0) ||
-    getCreatingWorktreeCount() > 0
+    hasWorktreeQuitBlockers(getWorktreeQuitBlockerCounts())
   );
 }
 
-function worktreeCreatingDetailLine(count: number, isZh: boolean): string | null {
-  if (count <= 0) return null;
-  return isZh
-    ? `正在新 worktree 中启动的任务：${count} 个，关闭后会丢失。`
-    : `Tasks starting in new worktrees: ${count}. They will be lost after closing.`;
+function worktreeQuitBlockerDetailLines(
+  counts: WorktreeQuitBlockerCounts,
+  isZh: boolean,
+): string[] {
+  const creating = counts["worktree-creating"];
+  const removing = counts["worktree-removing"];
+  return [
+    creating > 0
+      ? isZh
+        ? `正在新 worktree 中启动的任务：${creating} 个，关闭后会丢失。`
+        : `Tasks starting in new worktrees: ${creating}. They will be lost after closing.`
+      : null,
+    removing > 0
+      ? isZh
+        ? `正在删除的 worktree：${removing} 个，关闭后删除会中断。`
+        : `Worktrees being deleted: ${removing}. Deletion will be interrupted after closing.`
+      : null,
+  ].filter((line): line is string => line !== null);
 }
 
-/** 只关闭一个窗口时：仅当该窗口的 Host 有正在创建的 worktree 才确认，否则直接放行。 */
+function dataBaseDirMigrationQuitDetail(isZh: boolean): string {
+  return isZh
+    ? "正在迁移数据目录。继续关闭会中断迁移。"
+    : "Data directory migration is in progress. Closing will interrupt it.";
+}
+
+function showQuitConfirmation(
+  targetWindow: BrowserWindow | null,
+  options: Pick<Electron.MessageBoxSyncOptions, "buttons" | "title" | "message" | "detail">,
+): boolean {
+  if (quitConfirmationOpen) return false;
+  quitConfirmationOpen = true;
+  try {
+    const dialogOptions = {
+      type: "question" as const,
+      defaultId: 1,
+      cancelId: 1,
+      icon: nativeImage.createFromPath(iconPath),
+      ...options,
+    };
+    // 托盘退出时主窗口可能都已隐藏，不能把确认框绑在不可见窗口上。
+    const result =
+      targetWindow && !targetWindow.isDestroyed() && targetWindow.isVisible()
+        ? dialog.showMessageBoxSync(targetWindow, dialogOptions)
+        : dialog.showMessageBoxSync(dialogOptions);
+    return result === 0;
+  } finally {
+    quitConfirmationOpen = false;
+  }
+}
+
+/** 只关闭一个窗口时，只确认会在该窗口的 Host 中断的事项。 */
 function confirmWindowCloseWithQuitBlockers(win: BrowserWindow): boolean {
-  const host = windowHostProcessMap.get(win.id);
-  const count = host ? getCreatingWorktreeCount([host]) : 0;
-  if (count === 0) return true;
+  if (quitConfirmationOpen) return false;
+  // Host map 以 webContents.id 为键，不是 BrowserWindow.id；混用会漏掉本窗口的退出保护。
+  const host = windowHostProcessMap.get(win.webContents.id);
   const isZh = currentApplicationLocale === "zh-CN";
-  const result = dialog.showMessageBoxSync(win, {
-    type: "question",
-    buttons: isZh ? ["关闭", "取消"] : ["Close", "Cancel"],
-    defaultId: 1,
-    cancelId: 1,
-    title: isZh ? "关闭确认" : "Confirm Close",
-    message: isZh ? "确认关闭这个窗口？" : "Close this window?",
-    detail: worktreeCreatingDetailLine(count, isZh) ?? "",
-    icon: nativeImage.createFromPath(iconPath),
-  });
-  return result === 0;
+  const details = host
+    ? worktreeQuitBlockerDetailLines(getWorktreeQuitBlockerCounts([host]), isZh)
+    : [];
+  if (host && activeDataBaseDirMigration?.host === host) {
+    details.push(dataBaseDirMigrationQuitDetail(isZh));
+  }
+  if (
+    details.length > 0 &&
+    !showQuitConfirmation(win, {
+      buttons: isZh ? ["关闭", "取消"] : ["Close", "Cancel"],
+      title: isZh ? "关闭确认" : "Confirm Close",
+      message: isZh ? "确认关闭这个窗口？" : "Close this window?",
+      detail: details.join("\n"),
+    })
+  ) {
+    return false;
+  }
+  // close 已获准，但 closed 尚未清理 Host：不能让此间隙内的旧 renderer 再发起迁移。
+  if (!closingWindows.has(win) && !win.isDestroyed()) {
+    closingWindows.add(win);
+    win.webContents.once("will-prevent-unload", () => closingWindows.delete(win));
+  }
+  return true;
 }
 
 function confirmAppQuit(originWindow?: BrowserWindow | null) {
+  if (quitConfirmationOpen) return false;
   if (!shouldConfirmAppQuit()) {
     logger.info(`[app-quit] quit confirmation skipped in ${ZCODE_ENV}`);
     return true;
@@ -1727,7 +1980,8 @@ function confirmAppQuit(originWindow?: BrowserWindow | null) {
         ? `正在进行的会话：${runningAgentSessionCount} 个，退出后会被中断。`
         : `In-progress sessions: ${runningAgentSessionCount}. They will be interrupted after quitting.`
       : null,
-    worktreeCreatingDetailLine(getCreatingWorktreeCount(), isZh),
+    ...worktreeQuitBlockerDetailLines(getWorktreeQuitBlockerCounts(), isZh),
+    activeDataBaseDirMigration ? dataBaseDirMigrationQuitDetail(isZh) : null,
   ].filter((line): line is string => line !== null);
   const targetWindow =
     originWindow && !originWindow.isDestroyed()
@@ -1735,21 +1989,12 @@ function confirmAppQuit(originWindow?: BrowserWindow | null) {
       : (BrowserWindow.getFocusedWindow() ??
         getApplicationWindowsExcludingCuaIndicator()[0] ??
         null);
-  const dialogOptions = {
-    type: "question" as const,
+  return showQuitConfirmation(targetWindow, {
     buttons: isZh ? ["退出", "取消"] : ["Quit", "Cancel"],
-    defaultId: 1,
-    cancelId: 1,
     title: isZh ? "退出确认" : "Confirm Quit",
     message: isZh ? "确认退出 Z Code?" : "Quit Z Code?",
     detail: detailLines.join("\n"),
-    icon: nativeImage.createFromPath(iconPath),
-  };
-
-  const result = targetWindow
-    ? dialog.showMessageBoxSync(targetWindow, dialogOptions)
-    : dialog.showMessageBoxSync(dialogOptions);
-  return result === 0;
+  });
 }
 
 async function executeDesktopCommandForApp(
@@ -1770,11 +2015,19 @@ async function executeDesktopCommandForApp(
     onZCodeEndpointChanged: handleZCodeEndpointChanged,
     zcodeEndpointEnvBaseOrigin: resolveZCodeEndpointEnvBaseOrigin(hostProcessLocalEnv),
     onRelaunchApp: async () => {
+      if (quitConfirmationOpen || (activeDataBaseDirMigration && !confirmAppQuit(senderWindow))) {
+        return;
+      }
       await prepareAppQuit("desktop-command-relaunch");
       app.relaunch();
       app.quit();
     },
-    beforeClearAllData: () => prepareAppQuit("desktop-command-clear-all-data"),
+    beforeClearAllData: () => {
+      if (activeDataBaseDirMigration || quitConfirmationOpen || forceQuitRef.current) {
+        throw new Error("Cannot clear data during data directory migration or shutdown");
+      }
+      return prepareAppQuit("desktop-command-clear-all-data");
+    },
     credentialsDir: getCredentialsDir(),
     currentApplicationLocale,
     pullMobileLogs: (windowId) =>
@@ -1906,7 +2159,9 @@ function resolveUpdateStatusWindowHeight(state: UpdateStatePayload) {
     return UPDATE_STATUS_WINDOW_PROGRESS_HEIGHT;
   }
   if (state.kind === "update-downloaded") {
-    return UPDATE_STATUS_WINDOW_READY_HEIGHT;
+    return state.installVerification
+      ? UPDATE_STATUS_WINDOW_PROGRESS_HEIGHT
+      : UPDATE_STATUS_WINDOW_READY_HEIGHT;
   }
   return UPDATE_STATUS_WINDOW_COMPACT_HEIGHT;
 }
@@ -1994,7 +2249,8 @@ function openUpdateStatusWindow() {
       : process.platform === "win32"
         ? {
             titleBarStyle: "hidden" as const,
-            titleBarOverlay: true,
+            // 显示窗口本身的底色，避免深色正文上出现浅色的原生窗控底板。
+            titleBarOverlay: buildWindowsTitleBarOverlayColors(getWindowOverlayTheme()),
           }
         : {}),
     transparent: false,
@@ -2111,7 +2367,7 @@ function createWindowInstance(startupBootstrap: StartupWindowBootstrap = {}) {
         isLastWindow: getMainApplicationWindows().length === 1,
         label,
         logger,
-        shouldConfirmQuit: shouldConfirmAppQuit(),
+        shouldConfirmQuit: quitConfirmationOpen || shouldConfirmAppQuit(),
         confirmQuit: () => confirmAppQuit(win),
         confirmWindowClose: () => confirmWindowCloseWithQuitBlockers(win),
         requestQuit: () => {
@@ -2135,6 +2391,7 @@ function createWindowInstance(startupBootstrap: StartupWindowBootstrap = {}) {
         {
           ...initMessage,
           browserBackendIdentity: browserGuestManager.getBackendIdentity(win.id),
+          browserExtensionBackends: chromeExtensionBrowserBridge.descriptors(),
           zcodeBuiltinProviderConfigFilePath: resolveZCodeBuiltinProviderConfigFilePath(),
         },
         {
@@ -2146,6 +2403,7 @@ function createWindowInstance(startupBootstrap: StartupWindowBootstrap = {}) {
           windowHostProcessMap,
           hostRunningTaskCountMap,
           hostQuitBlockersMap,
+          onDataBaseDirUpdateResult,
           onCuaOperationStateChanged: (source, event) =>
             windowsCuaOperationIndicator.handleState(source, event),
           onCuaOperationStateSourceExited: (source) =>
@@ -2259,6 +2517,47 @@ function createWindowInstance(startupBootstrap: StartupWindowBootstrap = {}) {
 }
 
 registerDeepLinkProtocol(logger, { iconPath: linuxDesktopIntegrationIconPath });
+
+// 系统「用 ZCode 打开」文件（docs/desktop/open-file-with-zcode.md）：文件放进当前会话输入框作为附件。
+// 从微信等外部应用打开时 ZCode 不在前台，getFocusedWindow() 为空；记下最近一次聚焦的主窗口，
+// 多窗口时附件进用户最后在用的那个窗口，而不是窗口列表里的第一个（评审 CR-01）。
+let lastFocusedMainWindow: BrowserWindow | null = null;
+app.on("browser-window-focus", (_event, win) => {
+  if (getMainApplicationWindows().includes(win)) lastFocusedMainWindow = win;
+});
+function resolveOpenAttachmentTargetWindow(): BrowserWindow | null {
+  const windows = getMainApplicationWindows();
+  const focused = BrowserWindow.getFocusedWindow();
+  if (focused && windows.includes(focused)) return focused;
+  if (lastFocusedMainWindow && windows.includes(lastFocusedMainWindow)) {
+    return lastFocusedMainWindow;
+  }
+  return windows[0] ?? null;
+}
+function routeOpenAttachmentPaths(paths: readonly string[], source: string): void {
+  if (paths.length === 0) return;
+  if (forceUpdateMainWindowCreationBlocked) {
+    logger.warn("[force-update] 已忽略强制升级期间的打开文件请求", { source });
+    focusForceUpdateGateWindow();
+    return;
+  }
+  if (app.isReady() && getApplicationWindowsExcludingCuaIndicator().length === 0) {
+    // macOS 关掉所有窗口后应用仍在运行，要先建窗口，附件等它的 renderer ready 后投递。
+    void primaryWindowCoordinator.ensurePrimaryWindow("open-file");
+  }
+  void handleOpenAttachmentPaths(paths, logger, {
+    resolveApplicationWindow: resolveOpenAttachmentTargetWindow,
+    authorizePreviewPath: localMediaPreviewPathRegistry.authorize,
+  });
+}
+// macOS 冷启动时 open-file 早于 ready，必须在这里（模块顶层）就注册，否则文件会丢。
+app.on("open-file", (event, path) => {
+  event.preventDefault();
+  routeOpenAttachmentPaths(extractOpenAttachmentPathsFromArgs(["", path]), "open-file");
+});
+// Windows / Linux 冷启动：文件关联把路径作为启动参数传进来。
+routeOpenAttachmentPaths(extractOpenAttachmentPathsFromArgs(process.argv), "startup-argv");
+
 app.on("open-url", (event, url) => {
   event.preventDefault();
   const workspacePath = extractOpenWorkspacePathFromDeepLinkUrl(url);
@@ -2286,28 +2585,35 @@ if (!gotTheLock) {
   app.quit();
 }
 app.on("second-instance", (_event, argv, _workingDirectory, additionalData) => {
-  if (
-    handleSecondInstanceWorkspaceRequest({
-      additionalData,
-      argv,
-      focusForceUpdateGateWindow,
-      forceUpdateBlocked: forceUpdateMainWindowCreationBlocked,
-      handleDeepLink: (url, options) => handleDeepLink(url, logger, options),
-      handleOpenWorkspacePath: (path, options) =>
-        handleOpenWorkspacePath(path, logger, {
-          allowWithoutReadyWindow: true,
-          ...options,
-          resolveApplicationWindow:
-            options?.resolveApplicationWindow ??
-            (() => getApplicationWindowsExcludingCuaIndicator()[0] ?? null),
-        }),
-      resolveApplicationWindow: () => getApplicationWindowsExcludingCuaIndicator()[0] ?? null,
-      logger,
-      workspaceConfirmationCopy: resolveExternalWorkspaceConfirmationCopy(),
-    })
-  ) {
+  const openAttachmentPaths =
+    extractOpenAttachmentPathsFromSingleInstanceData(additionalData) ??
+    extractOpenAttachmentPathsFromArgs(argv);
+  // 附件和 deep link / 打开目录可能在同一次启动里一起来（第二实例数据两样都带），
+  // 早退会把 deep link 丢掉（OAuth、支付回调不处理），所以两样都处理：先路由 deep link / 目录，再投递附件。
+  const handledWorkspaceRequest = handleSecondInstanceWorkspaceRequest({
+    additionalData,
+    argv,
+    focusForceUpdateGateWindow,
+    forceUpdateBlocked: forceUpdateMainWindowCreationBlocked,
+    handleDeepLink: (url, options) => handleDeepLink(url, logger, options),
+    handleOpenWorkspacePath: (path, options) =>
+      handleOpenWorkspacePath(path, logger, {
+        allowWithoutReadyWindow: true,
+        ...options,
+        resolveApplicationWindow:
+          options?.resolveApplicationWindow ??
+          (() => getApplicationWindowsExcludingCuaIndicator()[0] ?? null),
+      }),
+    resolveApplicationWindow: () => getApplicationWindowsExcludingCuaIndicator()[0] ?? null,
+    logger,
+    workspaceConfirmationCopy: resolveExternalWorkspaceConfirmationCopy(),
+  });
+  if (openAttachmentPaths.length > 0) {
+    // 附件路由自己负责把目标窗口切到前台。
+    routeOpenAttachmentPaths(openAttachmentPaths, "second-instance");
     return;
   }
+  if (handledWorkspaceRequest) return;
 
   const win = getApplicationWindowsExcludingCuaIndicator()[0];
   if (win) {
@@ -2508,7 +2814,15 @@ app.whenReady().then(async () => {
   // （见 docs/desktop/build-time-optional-capabilities.md）。
   void initAutoUpdater({
     enabled: ZCODE_PRODUCT_FLAVOR === "production" && ZCODE_AUTO_UPDATE_ENABLED,
+    onInstallVerificationFailed: () => openUpdateStatusWindow(),
     onBeforeQuitAndInstall: async () => {
+      // 更新安装不弹第二个退出框。若迁移先获准，保留已下载更新，等用户稍后重试。
+      if (activeDataBaseDirMigration || quitConfirmationOpen) {
+        logger.info(
+          "[auto-update] install deferred during data directory migration or quit confirmation",
+        );
+        return false;
+      }
       notifyStabilityLifecycle("update_install");
       await prepareAppQuit("auto-update quitAndInstall", "update-install");
       if (process.platform === "win32") {
@@ -2586,6 +2900,7 @@ app.whenReady().then(async () => {
   );
   registerPlatformIpcHandlers({
     fetchHelpConfig: readHelpConfig,
+    updateDataBaseDir: updateDataBaseDirForWindow,
     logger,
     confirmExecutableFileOpen,
     // CDP-on-guest pivot：renderer `<webview>` dom-ready 上报 guest webContentsId → attach。
@@ -2915,7 +3230,11 @@ app.on("window-all-closed", () => {
 app.on("before-quit", (event) => {
   // Windows 最后窗口关闭会在 close 阶段提前确认并标记 forceQuit；
   // macOS 的 Cmd+Q / 菜单退出不会走该窗口关闭确认，必须在 before-quit 保留应用级确认兜底。
-  if (!forceQuitRef.current && shouldConfirmAppQuit() && !confirmAppQuit()) {
+  if (
+    !forceQuitRef.current &&
+    (quitConfirmationOpen || shouldConfirmAppQuit()) &&
+    !confirmAppQuit()
+  ) {
     event.preventDefault();
     // 托盘退出等显式退出如果被确认框取消，不能继续保留 explicitQuit。
     // 否则用户下一次点 Windows 关闭按钮会绕过“隐藏到托盘”设置，误触发完整退出路径。

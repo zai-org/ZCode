@@ -1,12 +1,18 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const root = resolve(import.meta.dirname, "..");
 const source = join(root, "scripts/windows-runtime-host");
+export const windowsUpdateSignatureFilename = "zcode-update-signature.exe";
+const binaryDigests = {
+  "zcode-runtime-host.exe": "binary",
+  "zcode-installer-process-helper.exe": "installerProcessHelper",
+};
+const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 export function resolveRuntimeHostBuild(
   arch,
@@ -47,6 +53,22 @@ async function sourceDigest() {
   return hash.digest("hex");
 }
 
+async function buildSourceDigests(withUpdateSignature) {
+  return {
+    source: await sourceDigest(),
+    ...(withUpdateSignature
+      ? { updateSignatureSource: digest(await readFile(join(source, "update-signature.cpp"))) }
+      : {}),
+  };
+}
+
+function runtimeHostBinaries(withUpdateSignature) {
+  return Object.entries({
+    ...binaryDigests,
+    ...(withUpdateSignature ? { [windowsUpdateSignatureFilename]: "updateSignature" } : {}),
+  });
+}
+
 function run(args) {
   return new Promise((resolveRun, reject) => {
     const child = spawn(process.env.CMAKE || "cmake", args, { stdio: "inherit" });
@@ -57,25 +79,27 @@ function run(args) {
   });
 }
 
-export async function isRuntimeHostReady(outputDir, arch) {
+export async function isRuntimeHostReady(outputDir, arch, { withUpdateSignature = false } = {}) {
   try {
-    const hostBytes = await readFile(join(outputDir, "zcode-runtime-host.exe"));
-    const helperBytes = await readFile(join(outputDir, "zcode-installer-process-helper.exe"));
-    verifyRuntimeHostPe(hostBytes, arch);
-    verifyRuntimeHostPe(helperBytes, arch);
     const manifest = JSON.parse(await readFile(join(outputDir, "build.json"), "utf8"));
-    return (
-      manifest.source === (await sourceDigest()) &&
-      manifest.binary === createHash("sha256").update(hostBytes).digest("hex") &&
-      manifest.installerProcessHelper === createHash("sha256").update(helperBytes).digest("hex")
-    );
+    for (const [key, value] of Object.entries(await buildSourceDigests(withUpdateSignature))) {
+      if (manifest[key] !== value) return false;
+    }
+    for (const [name, key] of runtimeHostBinaries(withUpdateSignature)) {
+      const bytes = await readFile(join(outputDir, name));
+      verifyRuntimeHostPe(bytes, arch);
+      if (manifest[key] !== digest(bytes)) return false;
+    }
+    return true;
   } catch {
     return false;
   }
 }
 
-export async function buildRuntimeHost({ arch, outputDir }) {
+export async function buildRuntimeHost({ arch, outputDir, withUpdateSignature = false }) {
   const plan = resolveRuntimeHostBuild(arch);
+  const binaries = runtimeHostBinaries(withUpdateSignature);
+  const manifest = await buildSourceDigests(withUpdateSignature);
   const work = await mkdtemp(join(tmpdir(), "zcode-runtime-host-"));
   try {
     await run(["-S", source, "-B", work, ...plan.configureArgs, "-DCMAKE_BUILD_TYPE=Release"]);
@@ -85,31 +109,20 @@ export async function buildRuntimeHost({ arch, outputDir }) {
       "--config",
       "Release",
       "--target",
-      "zcode-runtime-host",
-      "zcode-installer-process-helper",
+      ...binaries.map(([name]) => name.slice(0, -4)),
     ]);
     const releaseDir = join(work, ...(process.platform === "win32" ? ["Release"] : []));
-    const hostBytes = await readFile(join(releaseDir, "zcode-runtime-host.exe"));
-    const helperBytes = await readFile(join(releaseDir, "zcode-installer-process-helper.exe"));
-    verifyRuntimeHostPe(hostBytes, arch);
-    verifyRuntimeHostPe(helperBytes, arch);
-    await mkdir(outputDir, { recursive: true });
-    await copyFile(
-      join(releaseDir, "zcode-runtime-host.exe"),
-      join(outputDir, "zcode-runtime-host.exe"),
-    );
-    await copyFile(
-      join(releaseDir, "zcode-installer-process-helper.exe"),
-      join(outputDir, "zcode-installer-process-helper.exe"),
-    );
-    await writeFile(
-      join(outputDir, "build.json"),
-      JSON.stringify({
-        source: await sourceDigest(),
-        binary: createHash("sha256").update(hostBytes).digest("hex"),
-        installerProcessHelper: createHash("sha256").update(helperBytes).digest("hex"),
+    const outputs = await Promise.all(
+      binaries.map(async ([name, key]) => {
+        const bytes = await readFile(join(releaseDir, name));
+        verifyRuntimeHostPe(bytes, arch);
+        manifest[key] = digest(bytes);
+        return [name, bytes];
       }),
     );
+    await mkdir(outputDir, { recursive: true });
+    for (const [name, bytes] of outputs) await writeFile(join(outputDir, name), bytes);
+    await writeFile(join(outputDir, "build.json"), JSON.stringify(manifest));
   } finally {
     await rm(work, { recursive: true, force: true });
   }
@@ -124,9 +137,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const outputDir =
     args.find((arg) => arg.startsWith("--output-dir="))?.slice(13) ||
     join(root, "packages/desktop/bundled-tools", `win32-${arch}`, "runtime-host");
+  const withUpdateSignature = args.includes("--with-update-signature");
   if (!args.includes("--if-windows") || process.platform === "win32") {
-    if (!args.includes("--ensure") || !(await isRuntimeHostReady(outputDir, arch))) {
-      await buildRuntimeHost({ arch, outputDir });
+    if (
+      !args.includes("--ensure") ||
+      !(await isRuntimeHostReady(outputDir, arch, { withUpdateSignature }))
+    ) {
+      await buildRuntimeHost({ arch, outputDir, withUpdateSignature });
     }
   }
 }

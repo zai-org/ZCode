@@ -8,6 +8,7 @@ import {
   RESPOND_TO_COORDINATOR_TOOL_NAME,
   RESUME_WORKFLOW_RUN_TOOL_NAME,
   SAVE_WORKFLOW_TOOL_NAME,
+  TASK_OUTPUT_TOOL_NAME,
   type SessionTaskType,
 } from "@zcode/contracts";
 import { EXPLORE_AGENT_ALLOWED_TOOLS } from "../../subagent/explore-tools.js";
@@ -76,21 +77,33 @@ const CHILD_TASK_TYPES_WITHOUT_RUN_PORT: ReadonlySet<SessionTaskType> = new Set<
 ]);
 
 /**
+ * 注册 TaskOutput 的 runtime：只有 workflow actor（2026-11-20，07-subagent.md「ZCode 当前实现」）。
+ *
+ * main 与后台启动的子代理等后台工作的方式是结束本轮、等完成通知唤醒（子代理进入 parked）。TaskOutput(block=true)
+ * 让本轮阻塞在后台任务上，连续超时时整轮卡住，后台运行没有意义。workflow actor 必须在这次 ask 里交出结果，
+ * 本轮结束后没有读通知的一方，在本轮内等自己的后台任务是它唯一的等待方式。按 taskType 判，不写进 main 的
+ * toolDisallowlist：`/expert` 的节点展开 main 的配置，会把禁令继承过去。
+ */
+const TASK_OUTPUT_TASK_TYPES: ReadonlySet<SessionTaskType> = new Set<SessionTaskType>([
+  "workflow_child",
+  "nested_workflow_child",
+]);
+
+/**
  * 运行时最终的工具禁用名单：turn 级 `toolDisallowlist` 叠加按 taskType 推导出的结构性禁用。
  * 放在这里而不是各个 child runtime 的构造点，是因为构造点有两个
  * （`workflow-facade.ts` 与 `script-workflow-child-runtime.ts`），两份名单必然漂移。
  */
-export function resolveRuntimeDisallowedTools(
-  config: AgentRuntimeConfig,
-): readonly string[] | undefined {
+export function resolveRuntimeDisallowedTools(config: AgentRuntimeConfig): readonly string[] {
   const structural = [
     ...(config.taskType === "workflow_child" ? WORKFLOW_CHILD_DISALLOWED_TOOLS : []),
+    ...(config.taskType !== undefined && TASK_OUTPUT_TASK_TYPES.has(config.taskType)
+      ? []
+      : [TASK_OUTPUT_TOOL_NAME]),
     ...(config.taskType !== undefined && CHILD_TASK_TYPES_WITHOUT_RUN_PORT.has(config.taskType)
       ? RUN_INTROSPECTION_TOOLS
       : []),
   ];
-  if (structural.length === 0) return config.toolDisallowlist;
-
   const disallowed = new Set(config.toolDisallowlist ?? []);
   for (const toolName of structural) disallowed.add(toolName);
   return [...disallowed];

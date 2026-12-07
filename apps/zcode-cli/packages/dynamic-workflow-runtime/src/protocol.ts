@@ -166,6 +166,83 @@ export interface CompleteMessage {
 export type ChildMessage = CreateActorMessage | RequestMessage | EventMessage | CompleteMessage;
 
 // ————————————————————————————————————————————————————————————————
+// 线形状校验（child → parent 的接收端）
+// ————————————————————————————————————————————————————————————————
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const isString = (value: unknown): boolean => typeof value === "string";
+const isText = (value: unknown): boolean => value === undefined || isString(value);
+const REQUEST_TYPES = ["ask", "world-read", "publish-artifact", "hole"];
+
+/**
+ * 校验一条 child → parent 消息的线形状：合格返回 `undefined`，不合格返回一句点名字段与期望的英文。
+ *
+ * 修 bug（2026-12-01）：以前接收端只有 `JSON.parse(line) as ChildMessage`，形状全靠类型断言。cell 不可信，
+ * 它发来 `args: {}` 的 world-read 时，宿主在 readline 的 line 回调里同步抛出 `args is not iterable`，外面
+ * 没有 try/catch：成了进程级未捕获异常，这条请求永远没有应答，run 永远停在 pending。
+ * 形状在边界上校验一次，宿主侧才能放心地按类型用字段。值本身仍是脚本说了算：op 合不合法、实参的元数
+ * 对不对，还是 driver 的事。
+ */
+export function malformedChildMessage(message: unknown): string | undefined {
+  if (!isRecord(message)) return "the message must be an object";
+  // 错误文本只用固定字段名和预期类型。把不可信 JSON 值转成字符串也可能抛异常。
+  const malformed = (field: string, expected: string): string => `${field} must be ${expected}`;
+  switch (message.kind) {
+    case "create-actor":
+      if (!isString(message.localId) || !isString(message.siteId)) {
+        return malformed("create-actor localId and siteId", "strings");
+      }
+      return isText(message.name) ? undefined : malformed("create-actor name", "a string");
+    case "request": {
+      if (!isString(message.id) || !isString(message.siteId)) {
+        return malformed("request id and siteId", "strings");
+      }
+      if (typeof message.type !== "string" || !REQUEST_TYPES.includes(message.type)) {
+        return malformed("request type", "a supported value");
+      }
+      if (message.args !== undefined && !Array.isArray(message.args)) {
+        return malformed("request args", "an array");
+      }
+      const textField = ["actor", "instructions", "name", "prompt", "op", "artifactOp"].find(
+        (field) => !isText(message[field]),
+      );
+      return textField === undefined ? undefined : malformed(textField, "a string");
+    }
+    case "event":
+      switch (message.type) {
+        case "log":
+          return isString(message.message) ? undefined : malformed("log message", "a string");
+        case "phase-entered":
+          return isString(message.name) ? undefined : malformed("phase-entered name", "a string");
+        case "report":
+          if (!isString(message.siteId)) return malformed("report siteId", "a string");
+          return isText(message.artifactId)
+            ? undefined
+            : malformed("report artifactId", "a string");
+        case "declare-artifact":
+          return isString(message.siteId) && isString(message.op) && Array.isArray(message.args)
+            ? undefined
+            : malformed("declare-artifact siteId and op, and args", "strings and an array");
+        default:
+          return malformed("event type", "a supported value");
+      }
+    case "complete": {
+      if (typeof message.ok !== "boolean") return malformed("complete ok", "a boolean");
+      const error = message.error;
+      if (message.ok || error === undefined) return undefined;
+      // 宿主会用 error.message 构造 Error。先检查它和宿主读取的其他字段，避免构造错误时再次抛异常。
+      if (!isRecord(error)) return malformed("complete error", "an object");
+      if (!isString(error.name)) return malformed("complete error.name", "a string");
+      if (!isString(error.message)) return malformed("complete error.message", "a string");
+      return isText(error.stack) ? undefined : malformed("complete error.stack", "a string");
+    }
+    default:
+      return malformed("message kind", "a supported value");
+  }
+}
+
+// ————————————————————————————————————————————————————————————————
 // parent → child
 // ————————————————————————————————————————————————————————————————
 

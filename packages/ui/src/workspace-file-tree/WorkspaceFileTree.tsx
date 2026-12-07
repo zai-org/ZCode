@@ -66,10 +66,7 @@ import {
   useWorkspaceFileSearchIndex,
   useWorkspaceFileSearchResults,
 } from "@/workspace-file-tree/useWorkspaceFileSearchIndex.js";
-import {
-  WORKSPACE_FILE_TREE_MASK_OFFSET_PROPERTY,
-  WorkspaceFileTreeList,
-} from "@/workspace-file-tree/WorkspaceFileTreeList.js";
+import { WorkspaceFileTreeList } from "@/workspace-file-tree/WorkspaceFileTreeList.js";
 import { WorkspaceFileTreeStickyFolders } from "@/workspace-file-tree/WorkspaceFileTreeStickyFolders.js";
 import {
   createWorkspaceFileTreeRowsFromSearchEntries,
@@ -105,7 +102,6 @@ export function WorkspaceFileTree({
   const { settings: localSettings } = useSettings({ services: useBaseWorkspaceServices() });
   const platform = usePlatform();
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const listRef = useRef<HTMLDivElement | null>(null);
   const pendingActivePreviewRevealPathRef = useRef<string | null>(null);
   const pendingSearchDirectoryRevealPathRef = useRef<string | null>(null);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
@@ -113,15 +109,6 @@ export function WorkspaceFileTree({
   const [showChangedOnly, setShowChangedOnly] = useState(false);
   const [showScrollBottomMask, setShowScrollBottomMask] = useState(false);
   const [hasScrollableFileTree, setHasScrollableFileTree] = useState(false);
-  const handleListRef = useCallback((node: HTMLDivElement | null) => {
-    listRef.current = node;
-    if (node) {
-      node.style.setProperty(
-        WORKSPACE_FILE_TREE_MASK_OFFSET_PROPERTY,
-        `${scrollRef.current?.scrollTop ?? 0}px`,
-      );
-    }
-  }, []);
   const treeData = useWorkspaceFileTreeData({
     workspacePath,
     workspaceIdentity,
@@ -366,12 +353,6 @@ export function WorkspaceFileTree({
     }
     const contentNode = scrollNode.firstElementChild;
     const updateScrollMask = () => {
-      // virtualizer 的 scrollOffset 需要经过 React 重渲染，拖拽滚动条时
-      // mask 会落后一帧。原生 scroll 回调直接更新 CSS 变量，与浏览器滚动同步绘制。
-      listRef.current?.style.setProperty(
-        WORKSPACE_FILE_TREE_MASK_OFFSET_PROPERTY,
-        `${scrollNode.scrollTop}px`,
-      );
       const hasOverflow = scrollNode.scrollHeight > scrollNode.clientHeight + 1;
       const isAtBottom =
         scrollNode.scrollTop + scrollNode.clientHeight >= scrollNode.scrollHeight - 1;
@@ -780,8 +761,6 @@ export function WorkspaceFileTree({
             }
             rows={visibleRows}
             virtualItems={virtualItems}
-            listRef={handleListRef}
-            stickyFolderCount={stickyFolderItems.length}
             totalSize={rowVirtualizer.getTotalSize()}
             emptyTitle={intl.formatMessage({
               id: hasActiveFileTreeFilter

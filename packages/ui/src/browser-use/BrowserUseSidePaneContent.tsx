@@ -8,6 +8,7 @@ import type { BrowserSidePaneMetadata, BrowserUseSidePaneTab } from "@/lib/works
 export interface BrowserUseSidePaneContentProps {
   tab: BrowserUseSidePaneTab;
   onOpenPermissionSettings?: (origin: string) => void;
+  onOpenLocalFile?: (path: string) => void;
   isPanelVisible: boolean;
   isSelected: boolean;
   isCurrentTask: boolean;
@@ -25,6 +26,7 @@ export interface BrowserUseSidePaneContentProps {
 export function BrowserUseSidePaneContent({
   tab,
   onOpenPermissionSettings,
+  onOpenLocalFile,
   isPanelVisible,
   isSelected,
   isCurrentTask,
@@ -80,6 +82,7 @@ export function BrowserUseSidePaneContent({
       <UnifiedBrowserView
         browserKey={tab.tabId}
         onOpenPermissionSettings={onOpenPermissionSettings}
+        onOpenLocalFile={onOpenLocalFile}
         isResidencyRestore={tab.residency === "restoring"}
         isVisible={isPanelVisible && isSelected}
         isSelected={isSelected}

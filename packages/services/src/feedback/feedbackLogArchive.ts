@@ -6,6 +6,7 @@ import { pipeline } from "node:stream/promises";
 import { ZipFile } from "yazl";
 import { parseAgentProcessExitDiagnostic } from "@zcode/shared/agent-crash-diagnostic";
 import {
+  redactDiagnosticLogText,
   redactFeedbackText,
   ZCODE_VERSION,
   ZCODE_COMMIT,
@@ -26,8 +27,11 @@ export interface FeedbackLogSource {
   includeFileNames?: readonly string[];
   /** 默认只收集本地当天修改的文件；配置文件可关闭该限制。 */
   onlyCurrentDay?: boolean;
-  /** 配置文件使用结构化安全投影，避免把插件自定义敏感项上传。 */
-  contentPolicy?: "diagnostic" | "cli-config" | "cli-memory";
+  /**
+   * 配置文件使用结构化安全投影，避免把插件自定义敏感项上传。
+   * diagnostic（默认）与手动导出共用日志脱敏；model-io 是 CLI rollout 的模型请求/回复原文，仍按严格规则删除正文。
+   */
+  contentPolicy?: "diagnostic" | "model-io" | "cli-config" | "cli-memory";
 }
 
 function diagnosticEncoding(buffer: Buffer): "utf-8" | "utf-16le" | "utf-16be" {
@@ -203,7 +207,7 @@ function sanitizeCliConfig(text: string): string | null {
     );
     if (section) projection[sectionDefinition.key] = section;
   }
-  return redactFeedbackText(JSON.stringify(projection, null, 2), { diagnostic: true });
+  return redactDiagnosticLogText(JSON.stringify(projection, null, 2));
 }
 
 function sanitizeCliMemory(text: string): string | null {
@@ -216,7 +220,7 @@ function sanitizeCliMemory(text: string): string | null {
 }
 
 function sanitizeDiagnosticLog(text: string): string {
-  // stderr 整体属于敏感正文，不能放宽通用脱敏。只从已有的异常退出记录投影有界错误证据。
+  // 原始 stderr 不上传，只从已有的异常退出记录投影有界错误证据。
   const projected = text
     .split(/\r?\n/)
     .map((line) => {
@@ -224,16 +228,18 @@ function sanitizeDiagnosticLog(text: string): string {
         /^(\[\d{4}-\d{2}-\d{2}[ T][^\]]+\] \[error\].*?ZCode agent process exited unexpectedly[^{}]*)(\{.*\})$/,
       );
       if (!match) return line;
+      // 崩溃记录形态不符时不能原样放行：新脱敏不认 stderr 键，原始 stderr 会进上传包，只留前缀。
+      const dropped = match[1] + "[REDACTED]";
       try {
         const record: unknown = JSON.parse(match[2]!);
         if (!isRecord(record) || !isRecord(record.stderr) || !Array.isArray(record.stderr.tail))
-          return line;
+          return dropped;
         if (
           record.code !== null &&
           (typeof record.code !== "number" || !Number.isFinite(record.code))
         )
-          return line;
-        if (record.signal !== null && typeof record.signal !== "string") return line;
+          return dropped;
+        if (record.signal !== null && typeof record.signal !== "string") return dropped;
         const stderrTail = record.stderr.tail
           .slice(-20)
           .filter((value): value is string => typeof value === "string")
@@ -257,8 +263,8 @@ function sanitizeDiagnosticLog(text: string): string {
           stderrTail,
           workspacePath: "",
         });
-        // 错误头后常附带 token=... 等上下文；通用规则会删除整行。先舍弃附加字段，
-        // 再走完整脱敏，保留错误前缀；不为原始 stderr 或未知正文开例外。
+        // 错误头后常附带 token=... 等上下文。先舍弃附加字段，再走完整脱敏，
+        // 保留错误前缀；不为原始 stderr 或未知正文开例外。
         const withoutContext = (value: string) =>
           value.replace(/(^|[ \t]+)["']?[\w.-]+["']?[ \t]*(?:=|:[ \t]+)[^\r\n]*/g, "$1[REDACTED]");
         // 原先对整段栈剥离字段，ERROR:、编号帧和后续错误头会被误删，\s 还会吞掉换行。
@@ -286,11 +292,13 @@ function sanitizeDiagnosticLog(text: string): string {
           })
         );
       } catch {
-        return line;
+        return dropped;
       }
     })
     .join("\n");
-  return redactFeedbackText(projected, { diagnostic: true });
+  // ZCT-2127738000349102080：原先用工单正文的 redactFeedbackText diagnostic 规则，私钥缺 END 时删到文件末尾、
+  // message 等正文字段整值删除、URL 路径一律删除，日志无法排障。改为与手动导出共用的日志脱敏。
+  return redactDiagnosticLogText(projected);
 }
 
 /** 反馈上传唯一归档入口：白名单来源、有界读取、无法安全解码时禁止原文兜底。 */
@@ -469,7 +477,10 @@ export async function createFeedbackDiagnosticArchive(options: {
                 ? sanitizeCliMemory(text)
                 : source.contentPolicy === "cli-config"
                   ? sanitizeCliConfig(text)
-                  : sanitizeDiagnosticLog(text);
+                  : source.contentPolicy === "model-io"
+                    ? // 模型请求/回复原文保持严格规则，正文字段不放宽。
+                      redactFeedbackText(text, { diagnostic: true })
+                    : sanitizeDiagnosticLog(text);
             if (sanitizedText === null) {
               skipLogFile(
                 source.contentPolicy === "cli-memory"
@@ -521,7 +532,7 @@ export async function createFeedbackDiagnosticArchive(options: {
           `truncatedLogFiles: ${truncatedLogFiles}`,
           `skippedLogFiles: ${Object.values(skippedLogFilesByReason).reduce((sum, count) => sum + count, 0)}`,
           `skippedLogFilesByReason: ${JSON.stringify(skippedLogFilesByReason)}`,
-          "Scope: diagnostic text logs modified today (oversized logs retain complete tail records), bounded CLI memory evidence and a non-sensitive CLI config projection; credentials and payloads redacted.",
+          "Scope: diagnostic text logs modified today (oversized logs retain complete tail records), bounded CLI memory evidence and a non-sensitive CLI config projection; credentials redacted, model I/O payloads removed.",
         ].join("\n"),
       ),
       "about.txt",

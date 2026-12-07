@@ -28,7 +28,7 @@
   - 实施票 [02](../issues/remote-connection-ux/02-connection-log-and-error-contract.md)～[14](../issues/remote-connection-ux/14-visual-polish-and-accessibility.md)，编号按依赖先后排列，每张票写明其阻塞项
 - [3.16.2 远程（SSH）会话卡顿：根因与优化方案](../issues/remote-performance-3-16/01-remote-session-lag-analysis.md)
 - [3.16.2 Source Server 启动阶段失败：工单分诊与修复记录](../issues/remote-startup-failures-3-16/01-source-server-startup-failure-triage.md)
-  - 已修复 [02](../issues/remote-startup-failures-3-16/02-service-registration-failure-fallback.md)、[03](../issues/remote-startup-failures-3-16/03-corrupted-release-recovery.md)（损坏 release 可由「重新安装远端服务」修复，损坏来源仍未知）；未决项 [04](../issues/remote-startup-failures-3-16/04-shared-home-across-hosts.md)～[06](../issues/remote-startup-failures-3-16/06-legacy-lock-pid-reuse-after-upgrade.md)：需要产品决定或用户补充材料
+  - 已修复 [02](../issues/remote-startup-failures-3-16/02-service-registration-failure-fallback.md)、[03](../issues/remote-startup-failures-3-16/03-corrupted-release-recovery.md)（损坏 release 可由「重新安装远端服务」修复，损坏来源仍未知）、[07](../issues/remote-startup-failures-3-16/07-damaged-release-without-integrity-record.md)（4.0.0：完整性记录也损坏时重装仍冲突）；未决项 [04](../issues/remote-startup-failures-3-16/04-shared-home-across-hosts.md)～[06](../issues/remote-startup-failures-3-16/06-legacy-lock-pid-reuse-after-upgrade.md)：需要产品决定或用户补充材料
 - [3.16.2 远程连接工单分诊（2026-10-22 批次）](../issues/remote-tickets-3-16-2-1022/01-ticket-triage.md)
   - 已修复 [02](../issues/remote-tickets-3-16-2-1022/02-startup-reconnect-cancel-hangs-ssh-flight.md)、[03](../issues/remote-tickets-3-16-2-1022/03-install-confirm-drops-ssh-password.md)；未决项 [04](../issues/remote-tickets-3-16-2-1022/04-wsl-stale-failure-handoff-and-profile-split.md)～[09](../issues/remote-tickets-3-16-2-1022/09-remote-devices-settings-typography.md)：需要产品/设计决定或用户补充材料
 - [在设备卡上停止和重启远端服务](../issues/remote-daemon-lifecycle/01-stop-restart-remote-service.md)：CLI `stop --wait` / 整棵进程树 `restart`、Host 生命周期操作 flight 与设备卡「更多」菜单入口
@@ -58,4 +58,5 @@
 - 插件 UI 页生命周期（2026-11-13 修复市场开关作用域时发现，发布基线已存在）：[01 后台页被禁用撤销后，重新启用再打开仍停在错误态](../issues/plugin-ui-page-lifecycle/01-disabled-page-stays-error-after-reenable.md)（needs-triage）
 - 静默提醒条目时间（2026-11-15 改为按时间计时时发现，暂不修复）：[01 带工具调用的响应，冷恢复后条目时间比 live 晚](../issues/silent-reminder-entry-time/01-tool-call-response-time-after-cold-resume.md)（needs-triage）
 - mac conversation E2E 分诊发现的疑似产品问题（2026-11-17）：[01 ToolSearch 禁用工具被重新声明](../issues/mac-e2e-1116/01-toolsearch-disallowed-tool-redeclared.md)（wontfix：设计如此）、[02 从设置页再开插件商店被关闭](../issues/mac-e2e-1116/02-plugin-store-reopen-from-settings-closes.md)（needs-triage）、[03 Bot 群聊串轮](../issues/mac-e2e-1116/03-bot-group-streaming-card-not-reset.md)（done：根因是 `turn.started` 被 strict schema 丢弃，已修）
+- 会话工具的模型引用（2026-11-24 修复 App 位置 `CreateSession` 选不了档位时发现，CLI 位置暂不修复）：[01 独立 CLI 位置的 CreateSession 不支持选择推理档位](../issues/session-control-model-reference/01-cli-create-session-reasoning-level.md)（needs-triage）
 

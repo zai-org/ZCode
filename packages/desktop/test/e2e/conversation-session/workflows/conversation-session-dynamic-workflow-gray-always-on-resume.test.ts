@@ -241,7 +241,7 @@ async function expectActivityAvatarSummary(running: boolean) {
         };
       });
       return (
-        snapshot.label === (running ? "活跃中" : "已完成") &&
+        snapshot.label === (running ? "活跃中" : "已结束") &&
         snapshot.count === "1" &&
         snapshot.faces.length === 2 &&
         snapshot.faces[0]?.state === "content" &&
@@ -254,7 +254,7 @@ async function expectActivityAvatarSummary(running: boolean) {
       timeout: 30_000,
       timeoutMsg: running
         ? "活动胶囊未显示活跃中 1 和完成/运行头像"
-        : "活动胶囊未显示已完成 1 和两个完成头像",
+        : "活动胶囊未显示完成 1 和两个完成头像",
     },
   );
 }
@@ -462,13 +462,13 @@ describe("动态工作流 · 恢复停下的 run", () => {
     await waitForDigest(runId, (card) => card.status === "stopped", "被拒之后 run 不该变状态");
 
     // 已结束明细在真实输入被接纳后收起；同 runId 恢复不能继承旧清除标记。
-    // 旧实现把目录入口误标为活跃；没有成功项时显示已完成 0，停止不算成功。
+    // 旧实现把目录入口误标为活跃；没有成功项时显示活动历史，停止不算成功。
     const activityCapsule = $('[data-status-capsule="activity"]');
     await browser.waitUntil(
       async () =>
         (await activityCapsule.isDisplayed()) &&
-        (await activityCapsule.$("[data-status-capsule-secondary]").getText()) === "0",
-      { timeout: 30_000, timeoutMsg: "历史目录胶囊没有显示已完成 0" },
+        /Activity history|活动历史/.test(await activityCapsule.getText()),
+      { timeout: 30_000, timeoutMsg: "历史目录胶囊没有显示活动历史" },
     );
     await activityCapsule.click();
     const workflowDirectory = $(

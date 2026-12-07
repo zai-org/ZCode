@@ -43,6 +43,8 @@ describe("App 初始化旧 Subagent 身份", () => {
       await writeFile(
         stateFile,
         JSON.stringify({
+          // 已有修订标记：本用例验证旧双 map 的身份迁移，不是「全部重置为新默认」。
+          builtInModelDefaultsRevision: 1,
           builtInModelOverrides: { Explore: "builtin:zai-coding-plan/glm-4.6" },
           builtInThoughtLevelOverrides: { Explore: "high" },
         }),

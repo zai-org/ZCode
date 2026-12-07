@@ -207,6 +207,9 @@ async function fillOnce(
     script: { text: spliced.text, hash: compiled.scriptHash },
     askSpecs: compiled.askSpecs,
     sitePhases: compiled.sitePhases,
+    // 授权表随规格表一起换成有效脚本的：补全的函数体里可以第一次出现 world.run，只认种子脚本的表
+    // 会把它当未声明拒绝（d66dadeb45 当时正因此删掉了不换表的运行期名单）。
+    worldRunCommands: compiled.worldRunCommands,
     phaseNames: compiled.phases.phaseNames,
     ...(compiled.phases.holes.length === 0 ? {} : { holes: compiled.phases.holes }),
     ...filledBy,

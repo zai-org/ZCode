@@ -538,6 +538,7 @@
         "timingPolicy": "delayed-text",
         "syntheticReason": "child Bash 在真实后台运行时保持 child 模型请求在途，以验证现有子会话条目及 Stop。"
       },
+      "maxMatches": 1,
       "match": {
         "method": "POST",
         "pathIncludes": "/messages",
@@ -555,6 +556,37 @@
           "text": "CHILD_READY"
         },
         "delayMs": 60000
+      }
+    },
+    {
+      "id": "CHILD-new-turn",
+      "metadata": {
+        "kind": "subagent",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "writer 退出后，它的 Bash 通知让 parked 的 child 开始新的一轮（07-subagent.md「子代理自己的后台工作」）；立即回复，让终态通知在用例结束前送达父会话。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_BGV_CHILD_WORK:", "toolu_bgv_CHILD"],
+        "bodyExcludes": [
+          "Generate a concise title",
+          "CRITICAL: Respond with TEXT ONLY",
+          "toolu_bgv_parent"
+        ],
+        "lastUserMessageIncludes": [
+          "<task-notification>",
+          "<tool-use-id>toolu_bgv_CHILD</tool-use-id>"
+        ]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "child-new-turn",
+          "text": "CHILD_REPORTED"
+        }
       }
     }
   ]

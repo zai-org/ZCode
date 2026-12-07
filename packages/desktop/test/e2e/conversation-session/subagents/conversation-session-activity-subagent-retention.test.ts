@@ -58,8 +58,9 @@ describe("Activity Subagent retention candidate", () => {
     await $(`${panel} [data-activity-result="completed"]`).waitForDisplayed({ timeout: 30000 });
     expect((await $$(`${panel} [data-activity-result]`)).length).toBe(2);
     expect((await $$(`${panel} [data-testid="v4-running-subagent-stop"]`)).length).toBe(0);
-    expect(await $(trigger).getText()).toMatch(/Completed|已完成/);
-    expect(await $(`${trigger} [data-status-capsule-secondary]`).getText()).toBe("1");
+    expect(await $(trigger).getAttribute("aria-label")).toMatch(/Finished|已结束/);
+    expect(await $(`${trigger} [data-activity-summary-state="completed"]`).getText()).toBe("1");
+    expect(await $(`${trigger} [data-activity-summary-state="stopped"]`).isExisting()).toBe(false);
     expect(await $('[data-testid="activity-subagent-directory"]').isExisting()).toBe(false);
     const completedId = await $(`${panel} [data-activity-result="completed"]`)
       .parentElement()
@@ -82,8 +83,8 @@ describe("Activity Subagent retention candidate", () => {
     await $(trigger).click();
     await $('[data-testid="activity-subagent-directory"]').waitForDisplayed({ timeout: 30000 });
     expect((await $$(`${panel} [data-activity-result]`)).length).toBe(0);
-    expect(await $(trigger).getText()).toMatch(/Completed|已完成/);
-    expect(await $(`${trigger} [data-status-capsule-secondary]`).getText()).toBe("1");
+    expect(await $(trigger).getAttribute("aria-label")).toMatch(/Finished|已结束/);
+    expect(await $(`${trigger} [data-activity-summary-state="completed"]`).getText()).toBe("1");
     await browser.keys("Escape");
     await waitForV4AssistantMessageContaining("E2E_ACTIVITY_SUBAGENT_CLEARED", 60000);
     const clearedCount = (await getV4Messages()).filter(
@@ -102,6 +103,8 @@ describe("Activity Subagent retention candidate", () => {
       { timeout: 60000, timeoutMsg: "第二次普通输入尚未完成" },
     );
     await $(trigger).waitForDisplayed({ timeout: 10000 });
+    // 两轮纯文本不清掉最近成功头像。
+    expect(await $$(`${trigger} [data-subagent-avatar]`).length).toBe(1);
     await sendV4PromptAndWaitAccepted(
       "E2E_ACTIVITY_RESUME_START",
       "E2E_ACTIVITY_RESUME_START",
@@ -172,10 +175,32 @@ describe("Activity Subagent retention candidate", () => {
         ),
       { timeout: 30000, timeoutMsg: "编辑未生效" },
     );
-    expect(await $(`${trigger} [data-status-capsule-secondary]`).getText()).toBe("1");
+    expect(await $(`${trigger} [data-activity-summary-state="completed"]`).getText()).toBe("1");
     await restartIntoWorkspacePreservingProfile(DEFAULT_WORKSPACE);
     await selectTaskById(sessionId);
     await $(trigger).waitForDisplayed({ timeout: 60000 });
-    expect(await $(`${trigger} [data-status-capsule-secondary]`).getText()).toBe("1");
+    expect(await $(`${trigger} [data-activity-summary-state="completed"]`).getText()).toBe("1");
+    expect(await $$(`${trigger} [data-subagent-avatar]`).length).toBe(1);
+    await sendV4PromptAndWaitAccepted(
+      "E2E_ACTIVITY_AVATAR_BASH",
+      "E2E_ACTIVITY_AVATAR_BASH",
+      "新活动轮未接纳",
+    );
+    await waitForV4AssistantMessageContaining("E2E_ACTIVITY_AVATAR_STARTED", 60000);
+    await browser.waitUntil(
+      async () => (await $$(`${trigger} [data-subagent-avatar]`).length) === 0,
+      { timeout: 30000, timeoutMsg: "新活动未清除上一轮成功头像" },
+    );
+    // 新批次只有成功 Bash，不能加上历史成功 child 变成 2。
+    await browser.waitUntil(
+      async () => /^(Finished|已结束) 1$/.test((await $(trigger).getAttribute("aria-label")) ?? ""),
+      { timeout: 30000, timeoutMsg: "新 Bash 批次混入历史成功数量" },
+    );
+    await restartIntoWorkspacePreservingProfile(DEFAULT_WORKSPACE);
+    await selectTaskById(sessionId);
+    await $(trigger).waitForDisplayed({ timeout: 60000 });
+    expect(await $$(`${trigger} [data-subagent-avatar]`).length).toBe(0);
+    await $(trigger).click();
+    await $('[data-testid="activity-subagent-directory"]').waitForDisplayed({ timeout: 30000 });
   });
 });

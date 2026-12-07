@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { resolveStoredWorkspaceDirectories, workspaceRefWithCwd } from "./workspace.js";
 import { SessionLifecycleError } from "../session-lifecycle/index.js";
 import { closeSessionRuntime, getSessionLifecycle } from "./session-residency.js";
 import { isReadonlyAgentSessionKind } from "@zcode/shared";
@@ -33,6 +34,7 @@ import {
   type SessionSummary,
 } from "@zcode/shared/zcode-protocol-v4";
 import { V4CommandExecutor } from "../zcode-protocol-v4/commands/executor.js";
+import { resolveEditedInput } from "../zcode-protocol-v4/commands/input-intent.js";
 import {
   V4QueueItemEditLockedError,
   V4QueuePromotionLeaseUnavailableError,
@@ -71,6 +73,7 @@ import {
 import {
   loadPersistentCommandFacts,
   savePersistentCommandFact,
+  settleCompactCommandInput,
 } from "../zcode-protocol-v4/persistent-command-facts.js";
 import {
   ConversationV4Gateway,
@@ -103,7 +106,6 @@ import type {
 import { HYDRATION_TRACE_ID } from "../zcode-protocol-v4/projection-state.js";
 import { cloneModelSelection, derivedSessionModelSelection } from "./fork-model-selection.js";
 import { resolveWorkspaceRefFromId } from "./mapper.js";
-import { workspaceRefWithCwd } from "./workspace.js";
 import { projectIdFromDirectory } from "../app/paths.js";
 import { resolveWorkspaceHookTrustIdentityForWorkspace } from "@zcode/adapters/config";
 import { buildLiveWorkspaceConfigStateV4 } from "./v4-workspace-config.js";
@@ -274,6 +276,7 @@ interface InputCommandForAdmission {
   fallbackReasonCode?: string;
   highspeed?: ConversationInputIntent["highspeed"];
   provenance?: ConversationInputIntent["provenance"];
+  source?: ConversationInputIntent["source"];
 }
 
 type ResolveAdmissionRowTarget = (
@@ -349,6 +352,7 @@ export function resolveInputCommandForAdmission(
       inputOrigin?: "desktop" | "mobile";
       conversationQuotes?: import("@zcode/contracts").TurnInputIntentMetadata["conversationQuotes"];
       botGroupSource?: ConversationInputIntent["botGroupSource"];
+      source?: ConversationInputIntent["source"];
     };
     return {
       kind: envelope.type,
@@ -361,6 +365,7 @@ export function resolveInputCommandForAdmission(
       ...(payload.inputOrigin ? { inputOrigin: payload.inputOrigin } : {}),
       ...(payload.conversationQuotes ? { conversationQuotes: payload.conversationQuotes } : {}),
       ...(payload.botGroupSource ? { botGroupSource: payload.botGroupSource } : {}),
+      ...(payload.source ? { source: payload.source } : {}),
     };
   }
   if (envelope.type === "compact") {
@@ -377,37 +382,60 @@ export function resolveInputCommandForAdmission(
   const resolution = resolveRowTarget(envelope.sessionId, payload.target, envelope.type);
   if (!resolution?.ok || !resolution.editTarget) return null;
   const canonical = resolution.editTarget;
+  const replacement =
+    envelope.type === "editUserQuery"
+      ? resolveEditedInput(
+          envelope.payload as import("@zcode/shared/zcode-protocol-v4").CommandPayloadMap["editUserQuery"],
+          canonical,
+        )
+      : undefined;
+  // Side's first input belongs to the child; resumeGoal is a control command, not a parent user input.
+  if (replacement?.kind === "createSelectionSideSession" || replacement?.kind === "resumeGoal")
+    return null;
+  const editPayload =
+    envelope.type === "editUserQuery"
+      ? (envelope.payload as import("@zcode/shared/zcode-protocol-v4").CommandPayloadMap["editUserQuery"])
+      : undefined;
 
-  // 会先提交 append-only branch cut，不再为 edit 创建 hidden child。
+  // Normal replacements stay in the original branch; explicit Side admission belongs to the child.
   const originalSourceCommandId =
     canonical.intent.provenance?.sourceCommandId ?? canonical.intent.sourceCommandId;
+  const sharedContextRefs = editPayload?.replacementKind
+    ? editPayload.context_refs
+    : (editPayload?.context_refs ?? canonical.intent.sharedContextRefs);
+  const source = editPayload?.replacementKind ? editPayload.source : canonical.intent.source;
   return {
-    kind: canonical.intent.kind,
-    ...(canonical.intent.genUiContext !== undefined
-      ? { genUiContext: canonical.intent.genUiContext }
+    kind: replacement?.kind ?? canonical.intent.kind,
+    ...((editPayload?.genUiContext ?? canonical.intent.genUiContext) !== undefined
+      ? { genUiContext: editPayload?.genUiContext ?? canonical.intent.genUiContext }
       : {}),
+    ...(sharedContextRefs ? { sharedContextRefs: [...sharedContextRefs] } : {}),
+    ...(source ? { source } : {}),
     ...(canonical.intent.inputOrigin ? { inputOrigin: canonical.intent.inputOrigin } : {}),
     ...((payload.conversationQuotes ?? canonical.intent.conversationQuotes)
       ? { conversationQuotes: payload.conversationQuotes ?? canonical.intent.conversationQuotes }
       : {}),
-    ...(canonical.intent.botGroupSource ? { botGroupSource: canonical.intent.botGroupSource } : {}),
-    text:
-      envelope.type === "editUserQuery"
-        ? (payload.newText ?? canonical.intent.text)
-        : canonical.intent.text,
+    ...(!editPayload?.replacementKind && canonical.intent.botGroupSource
+      ? { botGroupSource: canonical.intent.botGroupSource }
+      : {}),
+    text: replacement?.canonicalText ?? canonical.intent.text,
     attachments:
       envelope.type === "editUserQuery" && payload.attachments
         ? payload.attachments
         : admissionAttachmentRefs(canonical.intent.attachments),
-    ...(canonical.intent.requestedDelivery
-      ? { requestedDelivery: canonical.intent.requestedDelivery }
-      : {}),
-    ...(canonical.intent.admittedDelivery
-      ? { admittedDelivery: canonical.intent.admittedDelivery }
-      : {}),
-    ...(canonical.intent.fallbackReasonCode
-      ? { fallbackReasonCode: canonical.intent.fallbackReasonCode }
-      : {}),
+    ...(editPayload?.replacementKind || replacement?.kind === "compact"
+      ? { requestedDelivery: "startNow" as const, admittedDelivery: "startNow" as const }
+      : {
+          ...(canonical.intent.requestedDelivery
+            ? { requestedDelivery: canonical.intent.requestedDelivery }
+            : {}),
+          ...(canonical.intent.admittedDelivery
+            ? { admittedDelivery: canonical.intent.admittedDelivery }
+            : {}),
+          ...(canonical.intent.fallbackReasonCode
+            ? { fallbackReasonCode: canonical.intent.fallbackReasonCode }
+            : {}),
+        }),
     ...(originalSourceCommandId
       ? {
           provenance: canonical.intent.provenance ?? {
@@ -920,6 +948,7 @@ export function createConversationV4Gateway(
         admittedAt: admission.admittedAt,
         ...(input.highspeed ? { highspeed: input.highspeed } : {}),
         ...(input.provenance ? { provenance: input.provenance } : {}),
+        ...(input.source ? { source: input.source } : {}),
       });
       await context.deps.sessionStore.saveSessionInput({
         id: admission.queueItemId,
@@ -1106,6 +1135,20 @@ export function createConversationV4Gateway(
         throw new Error("fault.command.persistentFactSessionNotFound");
       }
       await savePersistentCommandFact(store, sessionId as SessionId, source, ack, metadata);
+      if (source === "timeline") {
+        // The receipt is now durable. A compact never emits a user-message promotion, so
+        // settle the existing input ledger against its actual marker and release the memory pin.
+        try {
+          await settleCompactCommandInput(
+            store,
+            sessionId as SessionId,
+            queueItemIdForCommand(ack.commandId),
+            ack.commandId,
+          );
+        } finally {
+          context.v4Gateway?.settleTimelineCommand(sessionId, ack.commandId);
+        }
+      }
       const workspacePath = live?.workspace.workspacePath ?? stored?.directory;
       if (!workspacePath) throw new Error("fault.command.persistentFactWorkspaceMissing");
       const workspaceIdentity = live?.workspace.workspaceIdentity ?? stored?.workspaceID;
@@ -1362,19 +1405,22 @@ export function createConversationV4Gateway(
       const record = context.sessions.get(sessionId);
       if (!record) throw new Error("proto.sessionNotFound");
       // 先校验再读历史：远程 workspace 在任何持久化之前结构化拒绝。
-      const targetCwd = options.targetCwd
-        ? {
-            directory: workspaceRefWithCwd(record.workspace, options.targetCwd.cwd).workspacePath,
-            // 权限与记忆的项目身份按映射回源仓库的路径派生（docs/git/worktree.md §6.6.3）。
-            projectID: projectIdFromDirectory(
-              await resolveWorkspaceHookTrustIdentityForWorkspace({
-                workspacePath: options.targetCwd.cwd,
-                ...(context.deps.env ? { env: context.deps.env } : {}),
-              }),
-            ),
-            worktreeCreation: options.targetCwd.worktreeCreation,
-          }
+      const ownerProjectPath = options.targetCwd
+        ? await resolveWorkspaceHookTrustIdentityForWorkspace({
+            workspacePath: options.targetCwd.cwd,
+            ...(context.deps.env ? { env: context.deps.env } : {}),
+          })
         : undefined;
+      const targetCwd =
+        options.targetCwd && ownerProjectPath
+          ? {
+              directory: workspaceRefWithCwd(record.workspace, options.targetCwd.cwd).workspacePath,
+              // 权限与记忆的项目身份按映射回源仓库的路径派生（docs/git/worktree.md §6.6.3）。
+              projectID: projectIdFromDirectory(ownerProjectPath),
+              ownerProjectPath,
+              worktreeCreation: options.targetCwd.worktreeCreation,
+            }
+          : undefined;
       const store = context.deps.sessionStore;
       if (!store) throw new Error("fault.command.stableForkStoreUnavailable");
       const messages = await store.messages({ sessionID: sessionId as SessionId });
@@ -1567,39 +1613,43 @@ export function createConversationV4Gateway(
   };
   nativeExecutor = new V4CommandExecutor(coreHost);
   // 存储元信息 → SessionSummary；目录扫描与受管 worktree 白名单两条读取路径共用。
-  const storedSessionSummary = (
-    session: SessionInfo,
-    workspaceId: string,
-  ) => ({
-        sessionId: String(session.id),
-        workspaceId,
-        ...(session.parentID ? { parentSessionId: String(session.parentID) } : {}),
-        title: session.title ?? "",
-        titleSource: normalizeStoredTitleSource(session.titleSource),
-        phase:
-          session.lastOutcome === "error"
-            ? ("error" as const)
-            : session.lastOutcome === "interrupted"
-              ? ("completedInterrupted" as const)
-              : ("completedSuccess" as const),
-        ...(session.lastOutcome ? { lastOutcome: session.lastOutcome } : {}),
-        sessionEnded: true,
-        hasBackgroundWork: false,
-        hasCompactWork: false,
-        lastActivityAt: session.time?.updated ?? 0,
-        createdAt: session.time?.created ?? 0,
-      });
+  const storedSessionSummary = (session: SessionInfo, workspaceId: string) => ({
+    sessionId: String(session.id),
+    workspaceId,
+    ...(session.parentID ? { parentSessionId: String(session.parentID) } : {}),
+    title: session.title ?? "",
+    titleSource: normalizeStoredTitleSource(session.titleSource),
+    phase:
+      session.lastOutcome === "error"
+        ? ("error" as const)
+        : session.lastOutcome === "interrupted"
+          ? ("completedInterrupted" as const)
+          : ("completedSuccess" as const),
+    ...(session.lastOutcome ? { lastOutcome: session.lastOutcome } : {}),
+    sessionEnded: true,
+    hasBackgroundWork: false,
+    hasCompactWork: false,
+    lastActivityAt: session.time?.updated ?? 0,
+    createdAt: session.time?.created ?? 0,
+  });
   /**
-   * 本地 workspace 下 cwd 位于受管 worktree 的会话（docs/git/worktree.md §6.6.2）：目录扫描看不到，
-   * Host 从 tasks-index 精确提供 id。只读：逐个读取，校验 cwd 映射回该 workspace 目录后才返回，
-   * 不改写任何存储字段，Host 传入的外来 id 被忽略。
+   * cwd 位于受管 worktree 的会话（docs/git/worktree.md §6.6.2）：目录扫描看不到，Host 从 tasks-index
+   * 精确提供 id。只读：逐个读取，校验 workspace 身份一致、cwd 映射回该 workspace 目录后才返回，
+   * 不改写任何存储字段，Host 传入的外来 id 被忽略。本地与远程相同（§3.13）：远程会话的 workspaceID
+   * 必须等于请求的 identity，目录取 identity 中的路径在本机的执行路径。
    */
   const loadWorktreeSessionSummaries = async (
     workspaceId: string,
     sessionIds: readonly string[],
   ): Promise<SessionSummary[]> => {
     const store = context.deps.sessionStore;
-    if (!store || parseRemoteWorkspaceIdentity(workspaceId)) return [];
+    if (!store) return [];
+    const remote = parseRemoteWorkspaceIdentity(workspaceId);
+    if (!remote && workspaceId.startsWith("remote:")) return [];
+    // 修复原因：合并 staging 后，identity 中的 /C:/ 已规定只是跨端表示（Windows 执行端还原为 C:\）。
+    // 这里曾直接用 identity 路径做归属判定，Windows 远端 worktree 映射回的源仓库是 C:\，会被判为
+    // 不属于该项目。与 resolveWorkspaceRefFromId 同一规则取执行路径。
+    const directory = resolveWorkspaceRefFromId(workspaceId).workspacePath;
     const summaries = await Promise.all(
       [...new Set(sessionIds)].map(async (sessionId) => {
         try {
@@ -1607,9 +1657,9 @@ export function createConversationV4Gateway(
           if (
             !session ||
             session.time.deleted !== undefined ||
-            session.workspaceID ||
+            (remote ? session.workspaceID !== workspaceId : Boolean(session.workspaceID)) ||
             !isTaskListSessionType(session.taskType) ||
-            !(await sessionBelongsToLocalWorkspace(session, workspaceId))
+            !(await sessionBelongsToLocalWorkspace(session, directory))
           )
             return null;
           return storedSessionSummary(session, workspaceId);
@@ -1646,7 +1696,7 @@ export function createConversationV4Gateway(
       // authority 的会话会被误标成当前 workspace。legacy 空 identity 不能只凭路径
       // claim，只允许使用 host task-index 给出的精确 taskId 归属证明。
       const parsedRemote = parseRemoteWorkspaceIdentity(workspaceId);
-      const persistedWorkspacePath = parsedRemote?.workspacePath ?? workspaceId;
+      const directories = resolveStoredWorkspaceDirectories(workspaceId);
       if (
         parsedRemote &&
         legacyTaskIds &&
@@ -1654,11 +1704,14 @@ export function createConversationV4Gateway(
         context.deps.sessionStore.claimLegacySessionWorkspace
       ) {
         try {
-          const claimedCount = await context.deps.sessionStore.claimLegacySessionWorkspace({
-            sessionIDs: legacyTaskIds as SessionId[],
-            directory: persistedWorkspacePath,
-            workspaceID: workspaceId as WorkspaceId,
-          });
+          let claimedCount = 0;
+          for (const directory of directories) {
+            claimedCount += await context.deps.sessionStore.claimLegacySessionWorkspace({
+              sessionIDs: legacyTaskIds as SessionId[],
+              directory,
+              workspaceID: workspaceId as WorkspaceId,
+            });
+          }
           if (claimedCount > 0) {
             context.logger?.info("legacy remote sessions claimed by task-index allowlist", {
               claimedCount,
@@ -1678,14 +1731,20 @@ export function createConversationV4Gateway(
           });
         }
       }
-      const stored = await context.deps.sessionStore.listSessions({
-        directory: persistedWorkspacePath,
-        limit: 200,
-        // parentID 只表达会话层级，不能作为左侧任务 membership。
-        // 显式 fork 必然带 parentID，但重启后仍应由 taskType 投影进 sessions-index。
-        taskTypes: [...TASK_LIST_SESSION_TYPES],
-        workspaceID: parsedRemote ? (workspaceId as WorkspaceId) : null,
-      });
+      // 查询精确旧目录而非放宽 identity；混合新旧记录后统一排序和限额。
+      const batches = await Promise.all(
+        directories.map((directory) =>
+          context.deps.sessionStore!.listSessions({
+            directory,
+            limit: 200,
+            taskTypes: [...TASK_LIST_SESSION_TYPES],
+            workspaceID: parsedRemote ? (workspaceId as WorkspaceId) : null,
+          }),
+        ),
+      );
+      const stored = [...new Map(batches.flat().map((session) => [session.id, session])).values()]
+        .sort((a, b) => b.time.updated - a.time.updated || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
+        .slice(0, 200);
       return stored.map((session) => storedSessionSummary(session, workspaceId));
     } catch (error) {
       context.logger?.warn("sessions-index stored summaries failed", {
@@ -1705,15 +1764,19 @@ export function createConversationV4Gateway(
       const store = context.deps.sessionStore;
       if (!store) throw new Error("Session store is unavailable");
       const remote = parseRemoteWorkspaceIdentity(workspaceId);
-      const directory = remote?.workspacePath ?? workspaceId;
+      const directories = resolveStoredWorkspaceDirectories(workspaceId);
+      const directory = directories[0]!;
       const sessions = await Promise.all(
         [...new Set(sessionIds)].map(async (sessionId) => {
           const session = await store.getSession(sessionId as SessionId);
-          // 本地 workspace 还包含 cwd 位于受管 worktree、映射回该目录的会话（§6.6.2）。
+          // workspace 还包含 cwd 位于受管 worktree、映射回该目录的会话（§6.6.2）；本地与远程相同（§3.13）。
           const sameWorkspace =
             session &&
             (remote
-              ? session.directory === directory && session.workspaceID === workspaceId
+              ? session.workspaceID === workspaceId &&
+                // 精确目录含 Windows 旧记录的 identity 路径；cwd 位于受管 worktree 时映射回该目录（§3.13）。
+                (directories.includes(session.directory) ||
+                  (await sessionBelongsToLocalWorkspace(session, directory)))
               : (!session.workspaceID || session.workspaceID === workspaceId) &&
                 (await sessionBelongsToLocalWorkspace(session, directory)));
           if (!sameWorkspace) return { sessionId, exists: false as const, deleted: false as const };
@@ -1829,6 +1892,8 @@ export function createConversationV4Gateway(
       }),
     emitTurnAdmissionTelemetry: (fact) =>
       context.notify({ method: V4_NOTIFICATIONS.turnAdmissionTelemetry, params: fact }),
+    emitTurnFailureTelemetry: (fact) =>
+      context.notify({ method: V4_NOTIFICATIONS.turnFailureTelemetry, params: fact }),
     emitModelRequestMetrics: (fact) =>
       context.notify({ method: V4_NOTIFICATIONS.modelRequestMetrics, params: fact }),
     emitPluginUiToolResult: (result) =>

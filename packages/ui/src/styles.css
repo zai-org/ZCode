@@ -33,6 +33,8 @@
 /* Bugfix: Linux desktop 的窗口标题栏由 renderer 自绘，部分 overlay 需要只在该平台避开标题栏点击区。 */
 @custom-variant platform-linux-desktop (&:where(.platform-linux-desktop, .platform-linux-desktop *));
 @custom-variant platform-linux-window-maximized (&:where(.platform-linux-desktop.window-maximized, .platform-linux-desktop.window-maximized *));
+/* Linux 窗口正在拖动 / 缩放且没有最大化：外壳临时加 clip-path 兜底圆角（DesktopWindowFrame）。 */
+@custom-variant platform-linux-window-transforming (&:where(.platform-linux-desktop.window-transforming:not(.window-maximized), .platform-linux-desktop.window-transforming:not(.window-maximized) *));
 
 /* Bugfix: macOS desktop 使用 hidden 原生标题栏，右上角浮层操作必须避开其原生命中区域。 */
 @custom-variant platform-mac-desktop (&:where(.platform-mac-desktop, .platform-mac-desktop *));
@@ -965,36 +967,28 @@ body {
   --color-plugin-paid-plan-badge-foreground: #ffd8b8;
 }
 
-/*
- * 修复原因：之前只有 task 列表单独定制了滚动条，其他面板、下拉列表、代码区仍然保留系统默认样式，
- * 同一套界面里会出现粗细、圆角和轨道背景都不一致的问题。这里把这套透明轨道 + 圆角 thumb
- * 提升成全局原生滚动条样式，让 desktop/web、明暗主题下的视觉表现保持统一。
- */
+/* 只对导航留白插值，避免拖动窗口时整个内容层滞后。 */
+@property --conversation-inset {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 16px;
+}
+
+/* 以滚动区外的会话容器计宽，系统切换覆盖式/占位式时正文和输入框保持对齐。 */
+:is(.platform-mac-desktop, .platform-windows-desktop, .platform-linux-desktop) .v4-conversation-inset {
+  width: min(100%, calc(100cqw - 2 * var(--conversation-inset, 16px)));
+  margin-inline: auto;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.platform-mac-desktop, .platform-windows-desktop, .platform-linux-desktop) .v4-conversation-inset {
+    transition: --conversation-inset 150ms ease-out;
+  }
+}
+
+/* 固定伪元素宽度会干扰系统自动隐藏，使用原生细滚动条。 */
 * {
-  scrollbar-width: auto;
+  scrollbar-width: thin;
   scrollbar-color: var(--color-border) transparent;
-}
-
-*::-webkit-scrollbar {
-  width: 14px;
-  height: 14px;
-}
-
-*::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-*::-webkit-scrollbar-thumb {
-  min-height: 32px;
-  min-width: 32px;
-  border: 3px solid transparent;
-  border-radius: 9999px;
-  background: var(--color-border);
-  background-clip: padding-box;
-}
-
-*::-webkit-scrollbar-corner {
-  background: transparent;
 }
 
 /*
@@ -2450,64 +2444,6 @@ body {
   }
 }
 
-/* thumb 伪元素需继承容器颜色；每个真实子元素重置透明，隔离嵌套滚动区。 */
-@property --zcode-scrollbar-thumb {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: transparent;
-}
-:is([data-project-sidebar-panel], [data-workspace-conversation-frame], [data-workspace-side-frame]),
-:is([data-project-sidebar-panel], [data-workspace-conversation-frame], [data-workspace-side-frame])
-  * {
-  --zcode-scrollbar-thumb: transparent;
-  scrollbar-color: auto;
-}
-:is(
-  [data-project-sidebar-panel],
-  [data-workspace-conversation-frame],
-  [data-workspace-side-frame]
-)::-webkit-scrollbar-thumb,
-:is([data-project-sidebar-panel], [data-workspace-conversation-frame], [data-workspace-side-frame])
-  *::-webkit-scrollbar-thumb {
-  background-color: var(--zcode-scrollbar-thumb);
-}
-[data-scrollbar-active] {
-  --zcode-scrollbar-thumb: var(--color-border);
-}
-
-/* 只在滑块本身悬停/拖动时增强反馈，不改变轨道与内容尺寸。 */
-:is(
-    [data-project-sidebar-panel],
-    [data-workspace-conversation-frame],
-    [data-workspace-side-frame]
-  )::-webkit-scrollbar-thumb:hover,
-:is([data-project-sidebar-panel], [data-workspace-conversation-frame], [data-workspace-side-frame])
-  *::-webkit-scrollbar-thumb:hover {
-  background-color: color-mix(in oklab, var(--color-foreground) 30%, transparent);
-}
-:is(
-    [data-project-sidebar-panel],
-    [data-workspace-conversation-frame],
-    [data-workspace-side-frame]
-  )::-webkit-scrollbar-thumb:active,
-:is([data-project-sidebar-panel], [data-workspace-conversation-frame], [data-workspace-side-frame])
-  *::-webkit-scrollbar-thumb:active {
-  background-color: color-mix(in oklab, var(--color-foreground) 45%, transparent);
-}
-
-[data-scrollbar-hover]::-webkit-scrollbar-thumb {
-  background-color: color-mix(in oklab, var(--color-foreground) 30%, transparent);
-}
-[data-scrollbar-dragging]::-webkit-scrollbar-thumb {
-  background-color: color-mix(in oklab, var(--color-foreground) 45%, transparent);
-}
-
-[data-scrollbar-active][data-scrollbar-hover] {
-  --zcode-scrollbar-thumb: color-mix(in oklab, var(--color-foreground) 30%, transparent);
-}
-[data-scrollbar-active][data-scrollbar-dragging] {
-  --zcode-scrollbar-thumb: color-mix(in oklab, var(--color-foreground) 45%, transparent);
-}
 /* 文字填充与图标分别控制，避免箭头和身份头像随摘要文字变色；扫光保留自身透明填充。 */
 @media (hover: hover) {
   .summary-hover-text:hover {

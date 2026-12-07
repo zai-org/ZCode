@@ -7,6 +7,7 @@ import {
   TID_TASK_SETTINGS_BUTTON,
   testId,
 } from "@zcode/shared/test-ids";
+import { selectTaskById } from "#e2e/helpers/conversation-session";
 import { clickTestIdByDom, readSettings } from "#e2e/helpers/desktop-app";
 import {
   prepareV4ConversationE2E,
@@ -16,12 +17,16 @@ import {
 } from "#e2e/helpers/v4-conversation";
 
 const MOBILE_PUSH_SWITCH = "settings-mobile-push-switch";
+// packages/ui/src/v4/commandFactory.ts 的 clientId 持久化键；模块内另有缓存，改写后必须刷新渲染进程。
+const V4_CLIENT_ID_STORAGE_KEY = "zcode-v4-client-id:v1";
+const ZBOT_CLIENT_ID = "zworker-dispatch-e2e-mp14";
+const USER_CLIENT_ID = "client-e2e-mp14-user";
 
 interface PushEvidence {
   queries: number;
   notifications: Array<{
     device_sid: string;
-    event: { kind: string; run_id: string; event_id: string };
+    event: { kind: string; run_id: string; event_id: string; session_id: string };
   }>;
 }
 /** E2E 的 Main 日志有独立目录，不能用生产配置目录推测测试日志位置。 */
@@ -77,7 +82,35 @@ async function sendAndWaitComplete(prompt: string) {
   );
 }
 
-/** MP01/MP02：真实 Electron Main/凭据/HTTP/WS，只替换外部 server。MP13：本机推送开关。 */
+/**
+ * 以指定 clientId 作为提交端：真实 Renderer → Host → CLI 链路，与 ZBot 经远控发出的信封同构
+ * （Desktop 原样转发 clientId）。刷新后重新准备草稿与模型。
+ */
+async function switchCommandClientId(clientId: string) {
+  await browser.execute(
+    (key, value) => localStorage.setItem(key, value),
+    V4_CLIENT_ID_STORAGE_KEY,
+    clientId,
+  );
+  await browser.refresh();
+  await prepareV4ConversationE2E();
+}
+/** 发送并等待本轮完成；同一会话续轮时按固定回复出现次数判断，返回会话 ID。 */
+async function sendAndWaitReplies(prompt: string, replies: number): Promise<string> {
+  await sendV4Prompt(prompt);
+  const pane = await waitForV4Pane(
+    (snapshot) =>
+      snapshot.sessionId !== "draft" &&
+      !snapshot.canStop &&
+      snapshot.timelineText.includes(prompt) &&
+      snapshot.timelineText.split("mobile-push-ok").length - 1 >= replies,
+    `该轮没有完成: ${prompt}`,
+    60_000,
+  );
+  return pane.sessionId!;
+}
+
+/** MP01/MP02：真实 Electron Main/凭据/HTTP/WS，只替换外部 server。MP13：本机推送开关。MP14：ZBot 派发不推。 */
 describe("移动端事件通知连接", () => {
   it("自动 HTTP 资格查询不连接远控，关闭远控后释放连接且仍有通知资格", async function () {
     this.timeout(120_000);
@@ -204,6 +237,77 @@ describe("移动端事件通知连接", () => {
     await writeFile(
       join(artifacts, "mobile-push-switch-evidence.json"),
       JSON.stringify({ afterDisabled, afterEnabled }, null, 2),
+    );
+  });
+  it("MP14 ZBot 启动的执行不推送，用户启动的执行照常推送", async function () {
+    this.timeout(360_000);
+    const origin = process.env.ZCODE_E2E_REMOTE_AUTH_GATE_URL,
+      artifacts = process.env.ZCODE_E2E_ARTIFACT_DIR;
+    if (!origin || !artifacts) throw new Error("missing mobile push fixture");
+    const evidence = async () =>
+      (await (await fetch(`${origin}/__e2e/push`)).json()) as PushEvidence;
+    await browser.keys("Escape");
+    await prepareV4ConversationE2E();
+    await browser.waitUntil(async () => (await evidence()).queries > 0, {
+      timeout: 45_000,
+      timeoutMsg: "未查询 HTTP 通知资格",
+    });
+    await setMobilePushSwitch(true);
+
+    const completedPosts = async (sessionId: string) =>
+      (await evidence()).notifications.filter(
+        (posted) => posted.event.kind === "task_completed" && posted.event.session_id === sessionId,
+      ).length;
+    /** Host 跳过日志是 ZBot 轮事件已处理完的唯一信号；之后再断言没有上报。 */
+    const waitZBotSkipped = async (sessionId: string, count: number) =>
+      browser.waitUntil(
+        async () =>
+          (await readPushLogLines()).filter(
+            ({ fields }) =>
+              fields.reason === "zbot_dispatch" &&
+              fields.kind === "task_completed" &&
+              fields.session_id === sessionId,
+          ).length >= count,
+        { timeout: 30_000, timeoutMsg: `会话 ${sessionId} 没有 zbot_dispatch 跳过日志` },
+      );
+    const waitPosted = async (sessionId: string, count: number) =>
+      browser.waitUntil(async () => (await completedPosts(sessionId)) >= count, {
+        timeout: 30_000,
+        timeoutMsg: `会话 ${sessionId} 没有上报第 ${count} 次 task_completed`,
+      });
+
+    // ① ZBot 建会话并发 prompt：不推。
+    await switchCommandClientId(ZBOT_CLIENT_ID);
+    await startNewV4Draft();
+    const zbotSession = await sendAndWaitReplies("E2E_MOBILE_PUSH_ZBOT_FIRST", 1);
+    await waitZBotSkipped(zbotSession, 1);
+    expect(await completedPosts(zbotSession)).toBe(0);
+
+    // ② 用户在 ZBot 建的会话里续一轮：推。
+    await switchCommandClientId(USER_CLIENT_ID);
+    await selectTaskById(zbotSession);
+    await sendAndWaitReplies("E2E_MOBILE_PUSH_USER_FOLLOWUP", 2);
+    await waitPosted(zbotSession, 1);
+
+    // ③ 用户自己的会话：推；④ ZBot 在用户会话续一轮：不推。
+    await startNewV4Draft();
+    const userSession = await sendAndWaitReplies("E2E_MOBILE_PUSH_USER_FIRST", 1);
+    await waitPosted(userSession, 1);
+    await switchCommandClientId(ZBOT_CLIENT_ID);
+    await selectTaskById(userSession);
+    await sendAndWaitReplies("E2E_MOBILE_PUSH_ZBOT_FOLLOWUP", 2);
+    await waitZBotSkipped(userSession, 1);
+    expect(await completedPosts(userSession)).toBe(1);
+    expect(await completedPosts(zbotSession)).toBe(1);
+
+    // 恢复普通提交端，避免影响同进程后续用例。
+    await switchCommandClientId(USER_CLIENT_ID);
+    const logs = (await readPushLogLines()).map((entry) => entry.line).join("\n");
+    expect(logs).not.toContain("mock-token");
+    await writeFile(join(artifacts, "mobile-push-zbot-logs.txt"), logs);
+    await writeFile(
+      join(artifacts, "mobile-push-zbot-evidence.json"),
+      JSON.stringify({ zbotSession, userSession, evidence: await evidence() }, null, 2),
     );
   });
 });

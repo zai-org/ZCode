@@ -109,6 +109,7 @@ describe("TaskOutput tool", () => {
           last_progress_at: new Date(lastProgressAt).toISOString(),
           running_tools: [{ tool_name: "Bash", summary: "sleep 590" }],
           waiting_for_permission: false,
+          parked: false,
         },
       },
     });
@@ -117,6 +118,31 @@ describe("TaskOutput tool", () => {
     expect(text).toMatch(
       /<running_tool name="Bash" running_for_ms="\d+">sleep 590<\/running_tool>/,
     );
+    expect(text).not.toContain("<parked>");
+  });
+
+  it("marks a parked background Agent in the activity block", async () => {
+    // parked：这一轮已结束，在等它自己的后台工作（07-subagent.md「子代理自己的后台工作」）。无进展时长照常增长，
+    // 这一行告诉主代理它不是卡住。
+    const lastProgressAt = Date.now() - 16 * 60_000;
+    const registry = registryWithTask(
+      runtimeTask({
+        activity: { lastProgressAt, runningTools: [], waitingForPermission: false },
+        parked: true,
+      }),
+    );
+
+    const output = await taskOutputToolEntry.handler(
+      { task_id: "agent_1", block: false },
+      toolContext(registry),
+    );
+
+    expect(output).toMatchObject({
+      retrieval_status: "not_ready",
+      task: { status: "running", activity: { parked: true, running_tools: [] } },
+    });
+    const text = formatTaskOutputModelContent(output);
+    expect(text).toMatch(/<no_progress_for_ms>\d+<\/no_progress_for_ms>\n<parked>true<\/parked>/);
   });
 
   it("escapes child tool names and summaries inside the activity block", async () => {
@@ -837,16 +863,50 @@ describe("TaskOutput tool", () => {
     }
   });
 
-  it("uses the Agent output file and error when no completed result is available", async () => {
-    const outputRoot = await mkdtemp(join(tmpdir(), "zcode-task-output-agent-failed-"));
+  // 07-subagent.md 后台流程第 7 步（2026-11-21）：收尾先认领终态再写结果文件，终态时文件可能还没写完或是上一次运行的
+  // 内容。终态的输出取 registry：failed、killed 的 error 与收尾写进 output.txt 的文字相同。
+  it.each(["failed", "killed"] as const)(
+    "uses the registry error, not the output file, for a %s Agent",
+    async (status) => {
+      const outputRoot = await mkdtemp(join(tmpdir(), "zcode-task-output-agent-failed-"));
+      const outputFile = join(outputRoot, "agent.output");
+      await writeFile(outputFile, "output of the previous run", "utf8");
+      const registry = registryWithTask(
+        runtimeTask({
+          status,
+          error: "agent failed",
+          outputFile,
+        }),
+      );
+
+      try {
+        const output = await taskOutputToolEntry.handler(
+          { task_id: "agent_1", block: false },
+          toolContext(registry),
+        );
+
+        expect(output).toMatchObject({
+          retrieval_status: "success",
+          task: {
+            status,
+            output: "agent failed",
+            error: "agent failed",
+          },
+        });
+        expect(formatTaskOutputModelContent(output)).toContain("<error>agent failed</error>");
+      } finally {
+        await rm(outputRoot, { recursive: true, force: true });
+      }
+    },
+  );
+
+  // 恢复过的 agent 沿用同一个 output.txt：这次报告为空时也取 registry，空字符串不当作没有结果。
+  it("uses an empty registry report, not the output file of the previous run", async () => {
+    const outputRoot = await mkdtemp(join(tmpdir(), "zcode-task-output-agent-empty-"));
     const outputFile = join(outputRoot, "agent.output");
-    await writeFile(outputFile, "partial agent output", "utf8");
+    await writeFile(outputFile, "output of the previous run", "utf8");
     const registry = registryWithTask(
-      runtimeTask({
-        status: "failed",
-        error: "agent failed",
-        outputFile,
-      }),
+      runtimeTask({ status: "completed", output: completedAgentOutput(""), outputFile }),
     );
 
     try {
@@ -857,13 +917,31 @@ describe("TaskOutput tool", () => {
 
       expect(output).toMatchObject({
         retrieval_status: "success",
-        task: {
-          status: "failed",
-          output: "partial agent output",
-          error: "agent failed",
-        },
+        task: { status: "completed", output: "" },
       });
-      expect(formatTaskOutputModelContent(output)).toContain("<error>agent failed</error>");
+      expect(formatTaskOutputModelContent(output)).not.toContain("output of the previous run");
+    } finally {
+      await rm(outputRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("reads the Agent output file when the registry has no result or error", async () => {
+    const outputRoot = await mkdtemp(join(tmpdir(), "zcode-task-output-agent-restored-"));
+    const outputFile = join(outputRoot, "agent.output");
+    await writeFile(outputFile, "restored agent output", "utf8");
+    // 冷恢复按 metadata.json 重建的终态快照没有结果和错误。
+    const registry = registryWithTask(runtimeTask({ status: "completed", outputFile }));
+
+    try {
+      const output = await taskOutputToolEntry.handler(
+        { task_id: "agent_1", block: false },
+        toolContext(registry),
+      );
+
+      expect(output).toMatchObject({
+        retrieval_status: "success",
+        task: { status: "completed", output: "restored agent output" },
+      });
     } finally {
       await rm(outputRoot, { recursive: true, force: true });
     }

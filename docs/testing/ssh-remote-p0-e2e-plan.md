@@ -105,6 +105,9 @@ Ubuntu 24.04 + password SSH
 - 所有 spec 先放在 `manual-review/pending`，未经人工审阅不晋升 formal。
 - `SSH-P0-CONN-04` 的代理/CDN 必须完全由 case 本地进程提供，不访问真实发布 CDN；测试目标 URL
   在直连路径不可解析，只有代理 mock 能返回 manifest，以机械证明没有 silent direct fallback。
+- `SSH-P0-CONN-04` 同文件覆盖发布清单 DNS 失败。真实 SSH probe 读到可丢弃目标中的旧版本夹具，
+  Desktop 从不可解析的测试域名请求清单。向导指出远端服务的下载地址解析失败，提示检查本机网络或代理，
+  保留「更新远端」操作，且旧版本夹具没有被改写。
 
 ## 运行证据
 

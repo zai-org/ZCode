@@ -61,6 +61,9 @@ export function SelectionCommentEditor({
   const [placement, setPlacement] = useState<SelectionAnchoredPlacement | null>(null);
   const latestCancel = useRef(onCancel);
   latestCancel.current = onCancel;
+  // 点外部关闭时要读当前输入；用 ref 同步而不是把 value 放进 effect 依赖，避免每次键入都重绑监听并重新聚焦。
+  const latestValue = useRef(value);
+  latestValue.current = value;
   useSelectionAnchoredPosition(ref, { center, top, bottom }, `${mode}:${locale}`, setPlacement, 12);
 
   useEffect(() => {
@@ -70,6 +73,9 @@ export function SelectionCommentEditor({
     input?.setSelectionRange(input.value.length, input.value.length);
     const dismiss = (event: PointerEvent) => {
       if (ref.current?.contains(event.target as Node)) return;
+      // Bug 原因：过去点浮层外一律关闭，评论只存在本地 state，误点正文就把已写内容整段丢掉
+      // （2026-11-24 用户反馈）。有输入时点外部不再关闭，只认 Esc / 取消；输入为空时照旧关闭。
+      if (latestValue.current.trim()) return;
       latestCancel.current();
     };
     document.addEventListener("pointerdown", dismiss, true);

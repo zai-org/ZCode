@@ -1,0 +1,18 @@
+{
+  "extensionName": { "message": "ZCode Browser Bridge" },
+  "extensionDescription": {
+    "message": "Lets the ZCode desktop app control the Chrome tabs it opens, using this Chrome profile's sign-ins."
+  },
+  "popupTitle": { "message": "ZCode Browser Bridge" },
+  "statusConnected": { "message": "Connected to ZCode" },
+  "statusDisconnected": { "message": "ZCode is not running" },
+  "statusConnecting": { "message": "Looking for ZCode…" },
+  "controlledTabs": {
+    "message": "Tabs controlled by ZCode: $COUNT$",
+    "placeholders": { "count": { "content": "$1" } }
+  },
+  "popupHint": {
+    "message": "ZCode opens its tabs in a \"ZCode\" tab group. Chrome shows a debugging bar while ZCode controls a tab; click Cancel there to stop it."
+  },
+  "reconnect": { "message": "Reconnect" }
+}

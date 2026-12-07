@@ -75,6 +75,15 @@
       }
     },
     {
+      "path": "chrome-extension.md",
+      "title": "Chrome (ZCode Browser Bridge)",
+      "name": "chrome-extension",
+      "mode": "included",
+      "when": {
+        "browserTypes": ["extension"]
+      }
+    },
+    {
       "path": "viewport.md",
       "title": "Browser Viewport Guidance",
       "name": "viewport",

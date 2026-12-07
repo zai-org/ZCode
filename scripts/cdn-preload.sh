@@ -1,23 +1,34 @@
 #!/bin/bash
-# cdn-preload.sh  —  对 OSS 上传产物批量提交 CDN 预热/刷新，并轮询直到全部完成
+# cdn-preload.sh — 对 OSS 上传产物批量提交 CDN 预热/刷新（提交阶段），轮询任务直到全部到达终态（monitor 阶段）。
+#
+# 不带参数是提交阶段：提交后把任务清单写入 CDN_PRELOAD_TASKS_FILE，不轮询。
+# `cdn-preload.sh monitor` 是监控阶段：只读取任务清单，轮询并把计数快照写入 CDN_PRELOAD_RESULT_FILE。
 
 set -euo pipefail
 
 CDN_URLS_IN="${CDN_URLS_IN:-/tmp/cdn-urls-*.txt}"
 POLL_INTERVAL="${POLL_INTERVAL:-10}"
-POLL_TIMEOUT="${POLL_TIMEOUT:-1800}"
+CDN_PRELOAD_TASKS_FILE="${CDN_PRELOAD_TASKS_FILE:-cdn-preload-tasks.txt}"
+CDN_PRELOAD_RESULT_FILE="${CDN_PRELOAD_RESULT_FILE:-cdn-preload-result.json}"
 PRELOAD_MIN_BYTES="${PRELOAD_MIN_BYTES:-0}"
 CDN_OPERATION="${CDN_OPERATION:-preload}"
 CDN_PRELOAD_MAX_ATTEMPTS="${CDN_PRELOAD_MAX_ATTEMPTS:-3}"
+CDN_PRELOAD_BATCH_SIZE="${CDN_PRELOAD_BATCH_SIZE:-1000}"
 CDN_PRELOAD_RETRY_SLEEP="${CDN_PRELOAD_RETRY_SLEEP:-5}"
 SIGNATURE_NONCE_USED_SENTINEL="__ZCODE_SIGNATURE_NONCE_USED__"
 CDN_DOMAIN_RAW="${CDN_DOMAIN:-cdn-zcode.z.ai}"
 CDN_PRELOAD_PROFILE_RAW="${CDN_PRELOAD_PROFILE:-${ALIYUN_CDN_PROFILE:-}}"
 CDN_DOMAIN_TARGETS=()
 CDN_PRELOAD_PROFILE_TARGETS=()
+PHASE="${1:-submit}"
 
 if ! [[ "$CDN_PRELOAD_MAX_ATTEMPTS" =~ ^[1-9][0-9]*$ ]]; then
   echo "Error: CDN_PRELOAD_MAX_ATTEMPTS must be a positive integer, got '$CDN_PRELOAD_MAX_ATTEMPTS'"
+  exit 1
+fi
+
+if ! [[ "$CDN_PRELOAD_BATCH_SIZE" =~ ^[1-9][0-9]*$ ]]; then
+  echo "Error: CDN_PRELOAD_BATCH_SIZE must be a positive integer, got '$CDN_PRELOAD_BATCH_SIZE'"
   exit 1
 fi
 
@@ -25,6 +36,17 @@ if ! [[ "$CDN_PRELOAD_RETRY_SLEEP" =~ ^[0-9]+$ ]]; then
   echo "Error: CDN_PRELOAD_RETRY_SLEEP must be a non-negative integer, got '$CDN_PRELOAD_RETRY_SLEEP'"
   exit 1
 fi
+
+# Bug 原因：预热 job 过去在同一 job 内同步轮询，灰度发布必须等它结束，而轮询超时后又静默退出 0，
+# 预热没完成也没有任何通知。现在提交与监控拆成两个 job：提交 job 结束即可发布，监控 job 异步轮询并通知。
+case "$PHASE" in
+  submit|monitor)
+    ;;
+  *)
+    echo "Error: phase must be 'submit' or 'monitor', got '$PHASE'"
+    exit 1
+    ;;
+esac
 
 case "$CDN_OPERATION" in
   preload|refresh)
@@ -168,7 +190,200 @@ run_aliyun_with_retry() {
     sleep "$CDN_PRELOAD_RETRY_SLEEP"
   done
 }
+# 把若干字符串写成 JSON 数组。CDN URL 与任务 ID 不含控制字符，只需转义反斜杠和双引号。
+json_string_array() {
+  local out="[" first=1 value
+  for value in "$@"; do
+    value="${value//\\/\\\\}"
+    value="${value//\"/\\\"}"
+    [[ "$first" -eq 1 ]] || out+=","
+    first=0
+    out+="\"$value\""
+  done
+  echo "${out}]"
+}
 
+
+
+# 统计一个任务的 URL 行数。CR-01 根因：批量任务一个 ID 对应多行 URL，
+# 计数必须按 URL 汇总，不能再用任务数组数量当结果口径。
+count_task_urls() {
+  local lines=0 url
+  while IFS= read -r url; do
+    [[ -z "$url" ]] && continue
+    ((lines+=1))
+  done
+  echo "$lines"
+}
+
+# 任务清单每行：kind<TAB>target_index<TAB>task_id<TAB>url。
+# kind=task 表示已拿到任务 ID；submit-failed 表示重试耗尽、没有提交；maybe-submitted 表示请求可能已受理但拿不到任务 ID。
+write_preload_result() {
+  local running=0 task_index
+  for task_index in "${!TASK_IDS[@]}"; do
+    running=$(( running + $(count_task_urls <<<"${TASK_URLS[task_index]}") ))
+  done
+  # 顺序：提交失败或状态未知、任务失败、查询失败、仍在处理中。
+  local all=(${SUBMIT_PROBLEM_URLS[@]+"${SUBMIT_PROBLEM_URLS[@]}"} ${TASK_PROBLEM_URLS[@]+"${TASK_PROBLEM_URLS[@]}"} ${UNTRACKED_URLS[@]+"${UNTRACKED_URLS[@]}"} ${RUNNING_URLS[@]+"${RUNNING_URLS[@]}"})
+  local shown=("${all[@]:0:10}")
+  local problem_urls
+  problem_urls="$(json_string_array ${shown[@]+"${shown[@]}"})"
+
+  # 每个字段都是脚本自己计算的数值或受限字符串，直接拼 JSON，不依赖 jq。
+  cat >"$CDN_PRELOAD_RESULT_FILE" <<JSON
+{"operation":"$CDN_OPERATION","total":$(( COMPLETED_COUNT + running + ${#TASK_PROBLEM_URLS[@]} + ${#UNTRACKED_URLS[@]} + MAYBE_SUBMITTED_COUNT + FAILED_SUBMIT_COUNT )),"complete":$COMPLETED_COUNT,"failed":${#TASK_PROBLEM_URLS[@]},"unfinished":$running,"failedSubmits":$FAILED_SUBMIT_COUNT,"maybeSubmitted":$MAYBE_SUBMITTED_COUNT,"failedQueries":${#UNTRACKED_URLS[@]},"problemUrls":$problem_urls}
+JSON
+}
+
+monitor_preload_tasks() {
+  if [[ ! -f "$CDN_PRELOAD_TASKS_FILE" ]]; then
+    echo "Error: No preload task manifest found at $CDN_PRELOAD_TASKS_FILE" >&2
+    exit 1
+  fi
+
+  # 未完成的 URL 按类别分组保存，结果里只列出最多 10 条，方便人工补做预热。
+  TASK_IDS=()
+  TASK_TARGET_INDEXES=()
+  TASK_URLS=()
+  SUBMIT_PROBLEM_URLS=()
+  TASK_PROBLEM_URLS=()
+  UNTRACKED_URLS=()
+  RUNNING_URLS=()
+  COMPLETED_COUNT=0
+  FAILED_TASK_COUNT=0
+  FAILED_MONITOR_COUNT=0
+  FAILED_SUBMIT_COUNT=0
+  MAYBE_SUBMITTED_COUNT=0
+
+  # 批量任务的多个 URL 共享一个任务 ID：轮询按任务去重，失败时按 URL 定位。
+  # Bugfix：任务 ID 只保证在一个 aliyun 账号内唯一。过去只按 task_id 去重，两个账号返回同一 ID 时，
+  # 第二个账号的 URL 会并进第一个账号的任务、只用第一个 profile 查询，结果可能误报完成。
+  # 去重键改为 (target_index, task_id)，每个账号的任务各自用自己的 profile 查询。
+  local kind target_index task_id url existing i
+  while IFS=$'\t' read -r kind target_index task_id url || [[ -n "$kind" ]]; do
+    [[ -z "$kind" ]] && continue
+    case "$kind" in
+      task)
+        existing=-1
+        for i in "${!TASK_IDS[@]}"; do
+          if [[ "${TASK_IDS[i]}" == "$task_id" && "${TASK_TARGET_INDEXES[i]}" == "$target_index" ]]; then
+            existing=$i
+            break
+          fi
+        done
+        if (( existing >= 0 )); then
+          TASK_URLS[existing]+=$'\n'"$url"
+        else
+          TASK_IDS+=("$task_id")
+          TASK_TARGET_INDEXES+=("$target_index")
+          TASK_URLS+=("$url")
+        fi
+        ;;
+      submit-failed)
+        SUBMIT_PROBLEM_URLS+=("$url")
+        ((FAILED_SUBMIT_COUNT+=1))
+        ;;
+      maybe-submitted)
+        SUBMIT_PROBLEM_URLS+=("$url")
+        ((MAYBE_SUBMITTED_COUNT+=1))
+        ;;
+      *)
+        echo "Error: unknown preload manifest record '$kind'" >&2
+        exit 1
+        ;;
+    esac
+  done <"$CDN_PRELOAD_TASKS_FILE"
+
+  # 结果文件是通知卡片的唯一数据源：每轮整体重写，job 被 timeout/取消终止时 after_script 仍能读到最新快照。
+  write_preload_result
+  if [[ ${#TASK_IDS[@]} -eq 0 ]]; then
+    echo "No monitored ${CDN_OPERATION} tasks in $CDN_PRELOAD_TASKS_FILE."
+    return 0
+  fi
+
+  echo "------------------------------------------"
+  echo "==> Monitoring ${#TASK_IDS[@]} tasks..."
+  local still_ids still_indexes still_urls target_profile aliyun_profile_arg tid res status process
+  while [[ ${#TASK_IDS[@]} -gt 0 ]]; do
+    still_ids=()
+    still_indexes=()
+    still_urls=()
+    RUNNING_URLS=()
+    for i in "${!TASK_IDS[@]}"; do
+      tid="${TASK_IDS[i]}"
+      target_profile="$(target_preload_profile_at "${TASK_TARGET_INDEXES[i]}")"
+      aliyun_profile_args=()
+      while IFS= read -r aliyun_profile_arg; do
+        aliyun_profile_args+=("$aliyun_profile_arg")
+      done < <(build_aliyun_profile_args "${TASK_TARGET_INDEXES[i]}")
+
+      # Bugfix: 查询任务状态必须沿用提交预热时的 profile region，避免查询阶段覆盖 endpoint。
+      if [[ -n "$target_profile" ]]; then
+        echo "+ aliyun cdn DescribeRefreshTaskById --profile \"$target_profile\" --TaskId \"$tid\""
+      else
+        echo "+ aliyun cdn DescribeRefreshTaskById --TaskId \"$tid\""
+      fi
+
+      if ! res="$(
+        run_aliyun_with_retry "aliyun cdn DescribeRefreshTaskById" \
+          aliyun cdn DescribeRefreshTaskById \
+          ${aliyun_profile_args[@]+"${aliyun_profile_args[@]}"} \
+          --TaskId "$tid"
+      )"; then
+        echo "Warning: failed to query CDN ${CDN_OPERATION} task after ${CDN_PRELOAD_MAX_ATTEMPTS} attempt(s), continue: $tid" >&2
+        ((FAILED_MONITOR_COUNT+=1))
+        while IFS= read -r url; do
+          [[ -z "$url" ]] && continue
+          UNTRACKED_URLS+=("$url")
+        done <<<"${TASK_URLS[i]}"
+        continue
+      fi
+      # 批量任务一次查询返回多行 Tasks（每个 URL 一行），聚合全部状态：全部 Complete 才算完成。
+      status="$(echo "$res" | jq -r '[.Tasks[]?.Status] | if length == 0 then "Unknown" else (unique | join(",")) end')"
+      process="$(echo "$res" | jq -r '.Tasks[0].Process // "0%"')"
+
+      if [[ "$status" == "Complete" ]]; then
+        echo "Result: Task $tid finished (100%)."
+        ((COMPLETED_COUNT += $(count_task_urls <<<"${TASK_URLS[i]}")))
+      elif [[ "$status" == *"Failed"* ]]; then
+        echo "Warning: Task $tid FAILED; CDN ${CDN_OPERATION} is best-effort, continue release flow." >&2
+        ((FAILED_TASK_COUNT+=1))
+        # 阿里云只对任务行给状态，定位不到具体 URL；整批 URL 都记为失败，由人工按清单补做。
+        while IFS= read -r url; do
+          [[ -z "$url" ]] && continue
+          TASK_PROBLEM_URLS+=("$url")
+        done <<<"${TASK_URLS[i]}"
+      else
+        echo "Result: Task $tid is $status ($process)."
+        still_ids+=("$tid")
+        still_indexes+=("${TASK_TARGET_INDEXES[i]}")
+        still_urls+=("${TASK_URLS[i]}")
+        while IFS= read -r url; do
+          [[ -z "$url" ]] && continue
+          RUNNING_URLS+=("$url")
+        done <<<"${TASK_URLS[i]}"
+      fi
+    done
+
+    TASK_IDS=("${still_ids[@]+"${still_ids[@]}"}")
+    TASK_TARGET_INDEXES=("${still_indexes[@]+"${still_indexes[@]}"}")
+    TASK_URLS=("${still_urls[@]+"${still_urls[@]}"}")
+    write_preload_result
+    [[ ${#TASK_IDS[@]} -gt 0 ]] && sleep "$POLL_INTERVAL"
+  done
+
+  echo "------------------------------------------"
+  if [[ "$FAILED_SUBMIT_COUNT" -gt 0 || "$MAYBE_SUBMITTED_COUNT" -gt 0 || "$FAILED_MONITOR_COUNT" -gt 0 || "$FAILED_TASK_COUNT" -gt 0 ]]; then
+    echo "CDN ${CDN_OPERATION} finished best-effort: failed_submits=${FAILED_SUBMIT_COUNT}, failed_queries=${FAILED_MONITOR_COUNT}, failed_tasks=${FAILED_TASK_COUNT}, unfinished_tasks=0. Continue release flow."
+  else
+    echo "SUCCESS: All CDN tasks are Complete."
+  fi
+}
+
+if [[ "$PHASE" == "monitor" ]]; then
+  monitor_preload_tasks
+  exit 0
+fi
 if [[ ! -f "$CDN_URLS_IN" ]]; then
   files=($CDN_URLS_IN)
   if [[ ${#files[@]} -gt 0 && -f "${files[0]}" ]]; then
@@ -279,6 +494,7 @@ echo "Filtered URLs: ${#FILTERED_URLS[@]}, Skipped URLs: ${SKIPPED_URLS}"
 
 if [[ ${#FILTERED_URLS[@]} -eq 0 ]]; then
   echo "No URLs matched ${CDN_OPERATION} criteria. Skip CDN ${CDN_OPERATION}."
+  : >"$CDN_PRELOAD_TASKS_FILE"
   exit 0
 fi
 
@@ -287,153 +503,112 @@ if [[ "$CDN_OPERATION" == "refresh" ]]; then
 else
   echo "==> Submitting PushObjectCache tasks..."
 fi
-TASK_RECORDS=()
+TASK_ROWS=()
+SUBMITTED_COUNT=0
 MAYBE_SUBMITTED_COUNT=0
 FAILED_SUBMIT_COUNT=0
-FAILED_MONITOR_COUNT=0
-FAILED_TASK_COUNT=0
 
-for url in "${FILTERED_URLS[@]}"; do
-  target_index="$(resolve_cdn_target_index "$url")"
+# 阿里云 PushObjectCache / RefreshObjectCaches 的 ObjectPath 支持换行分隔多个 URL；
+# 同一 profile（域名账号）的 URL 合并成批，一次提交返回一个任务 ID，提交与后续轮询的
+# API 调用次数都从 URL 数降到批次数。CDN_PRELOAD_BATCH_SIZE 是每批 URL 数上限。
+# 入参：target_index，其后是本批 URL 列表。
+submit_preload_task() {
+  local target_index="$1"
+  shift
+  local batch_urls=("$@")
+  local command_name extra_args
+  if [[ "$CDN_OPERATION" == "refresh" ]]; then
+    command_name="RefreshObjectCaches"
+    extra_args=(--ObjectType File)
+  else
+    command_name="PushObjectCache"
+    extra_args=(--L2Preload true)
+  fi
+  local object_path
+  object_path="$(printf '%s\n' ${batch_urls[@]+"${batch_urls[@]}"})"
+  local target_profile aliyun_profile_arg
   target_profile="$(target_preload_profile_at "$target_index")"
   aliyun_profile_args=()
   while IFS= read -r aliyun_profile_arg; do
     aliyun_profile_args+=("$aliyun_profile_arg")
   done < <(build_aliyun_profile_args "$target_index")
+  # 命令回显压缩成条数摘要，避免整批 URL 打满日志。
+  if [[ -n "$target_profile" ]]; then
+    echo "+ aliyun cdn $command_name --profile \"$target_profile\" --ObjectPath <${#batch_urls[@]} url(s), first: ${batch_urls[0]}>"
+  else
+    echo "+ aliyun cdn $command_name --ObjectPath <${#batch_urls[@]} url(s), first: ${batch_urls[0]}>"
+  fi
   # Bugfix: aliyun profile 已承载账号与 endpoint 配置；脚本硬传 region 或 Area 会覆盖
   # profile/域名自身的调度语义，多账号 CDN 迁移时可能把预热/刷新请求打到错误控制面。
-  if [[ "$CDN_OPERATION" == "refresh" ]]; then
-    if [[ -n "$target_profile" ]]; then
-      echo "+ aliyun cdn RefreshObjectCaches --profile \"$target_profile\" --ObjectPath \"$url\" --ObjectType File"
-    else
-      echo "+ aliyun cdn RefreshObjectCaches --ObjectPath \"$url\" --ObjectType File"
+  local cdn_res tid url
+  if ! cdn_res="$(
+    run_aliyun_with_retry "aliyun cdn $command_name" \
+      aliyun cdn "$command_name" \
+      ${aliyun_profile_args[@]+"${aliyun_profile_args[@]}"} \
+      --ObjectPath "$object_path" \
+      ${extra_args[@]+"${extra_args[@]}"}
+  )"; then
+    if (( ${#batch_urls[@]} > 1 )); then
+      # 整批被拒时无法定位单个 URL；降级为逐条提交，保住单条维度的 best-effort 记录。
+      echo "Warning: batch $command_name failed after ${CDN_PRELOAD_MAX_ATTEMPTS} attempt(s); retrying one by one" >&2
+      for url in "${batch_urls[@]}"; do
+        submit_preload_task "$target_index" "$url"
+      done
+      return 0
     fi
-
-    if ! cdn_res="$(
-      run_aliyun_with_retry "aliyun cdn RefreshObjectCaches" \
-        aliyun cdn RefreshObjectCaches \
-        ${aliyun_profile_args[@]+"${aliyun_profile_args[@]}"} \
-        --ObjectPath "$url" \
-        --ObjectType File
-    )"; then
-      # Bugfix: 旧 stable feed 的 latest*.yml 是同 URL 覆盖，必须刷新边缘缓存才能避免旧包继续命中旧 manifest。
-      # CDN 控制面偶发失败仍按 best-effort 处理，避免单个刷新请求阻塞整条发版链路。
-      echo "Warning: failed to submit CDN refresh after ${CDN_PRELOAD_MAX_ATTEMPTS} attempt(s), continue: $url" >&2
-      ((FAILED_SUBMIT_COUNT+=1))
-      continue
-    fi
-  else
-    if [[ -n "$target_profile" ]]; then
-      echo "+ aliyun cdn PushObjectCache --profile \"$target_profile\" --ObjectPath \"$url\" --L2Preload true"
-    else
-      echo "+ aliyun cdn PushObjectCache --ObjectPath \"$url\" --L2Preload true"
-    fi
-
-    if ! cdn_res="$(
-      run_aliyun_with_retry "aliyun cdn PushObjectCache" \
-        aliyun cdn PushObjectCache \
-        ${aliyun_profile_args[@]+"${aliyun_profile_args[@]}"} \
-        --ObjectPath "$url" \
-        --L2Preload true
-    )"; then
-      # Bugfix: CDN 预热只是发布加速步骤，不应因为阿里云临时错误阻塞后续 publish/release。
-      # 提交重试耗尽后记录并跳过当前 URL，保留输入/配置错误仍在前面硬失败。
-      echo "Warning: failed to submit CDN preload after ${CDN_PRELOAD_MAX_ATTEMPTS} attempt(s), continue: $url" >&2
-      ((FAILED_SUBMIT_COUNT+=1))
-      continue
-    fi
+    # Bugfix: CDN 预热只是发布加速步骤，不应因为阿里云临时错误阻塞后续 publish/release。
+    # 提交重试耗尽后记录并跳过当前 URL，保留输入/配置错误仍在前面硬失败。
+    echo "Warning: failed to submit CDN ${CDN_OPERATION} after ${CDN_PRELOAD_MAX_ATTEMPTS} attempt(s), continue: ${batch_urls[0]}" >&2
+    TASK_ROWS+=("submit-failed"$'\t'"${target_index}"$'\t'"-"$'\t'"${batch_urls[0]}")
+    ((FAILED_SUBMIT_COUNT+=1))
+    return 0
   fi
-
   if [[ "$cdn_res" == "$SIGNATURE_NONCE_USED_SENTINEL" ]]; then
-    ((MAYBE_SUBMITTED_COUNT+=1))
-    continue
+    for url in "${batch_urls[@]}"; do
+      TASK_ROWS+=("maybe-submitted"$'\t'"${target_index}"$'\t'"-"$'\t'"${url}")
+    done
+    ((MAYBE_SUBMITTED_COUNT+=${#batch_urls[@]}))
+    return 0
   fi
-
   if [[ "$CDN_OPERATION" == "refresh" ]]; then
     tid="$(echo "$cdn_res" | jq -r '.RefreshTaskId // .RefreshTaskID // .TaskId // empty')"
   else
     tid="$(echo "$cdn_res" | jq -r '.PushTaskId // .PushTaskID // .TaskId // empty')"
   fi
-
+  # 请求成功但没返回任务 ID 时无法轮询，按“可能已提交”记录，避免这些 URL 从监控里消失。
   if [[ -n "$tid" ]]; then
-    TASK_RECORDS+=("${target_index}"$'\t'"${tid}")
+    for url in "${batch_urls[@]}"; do
+      TASK_ROWS+=("task"$'\t'"${target_index}"$'\t'"${tid}"$'\t'"${url}")
+    done
+    ((SUBMITTED_COUNT+=1))
+  else
+    for url in "${batch_urls[@]}"; do
+      TASK_ROWS+=("maybe-submitted"$'\t'"${target_index}"$'\t'"-"$'\t'"${url}")
+    done
+    ((MAYBE_SUBMITTED_COUNT+=${#batch_urls[@]}))
   fi
-done
+}
 
-if [[ ${#TASK_RECORDS[@]} -eq 0 ]]; then
-  if [[ "$MAYBE_SUBMITTED_COUNT" -gt 0 ]]; then
-    echo "No task IDs returned; ${MAYBE_SUBMITTED_COUNT} CDN ${CDN_OPERATION} request(s) may already be submitted."
-    exit 0
-  fi
-  if [[ "$FAILED_SUBMIT_COUNT" -gt 0 ]]; then
-    echo "No tasks submitted. CDN ${CDN_OPERATION} is best-effort; continue release flow. failed_submits=${FAILED_SUBMIT_COUNT}"
-    exit 0
-  fi
-  echo "No tasks submitted."
-  exit 0
-fi
-
-echo "------------------------------------------"
-echo "==> Monitoring ${#TASK_RECORDS[@]} tasks..."
-
-start_time=$(date +%s)
-while [[ ${#TASK_RECORDS[@]} -gt 0 ]]; do
-  if (( $(date +%s) - start_time > POLL_TIMEOUT )); then
-    echo "Warning: CDN ${CDN_OPERATION} monitor timeout reached (${POLL_TIMEOUT}s); continue release flow." >&2
-    break
-  fi
-
-  still_running=()
-  for task_record in "${TASK_RECORDS[@]}"; do
-    IFS=$'\t' read -r target_index tid <<< "$task_record"
-    target_profile="$(target_preload_profile_at "$target_index")"
-    aliyun_profile_args=()
-    while IFS= read -r aliyun_profile_arg; do
-      aliyun_profile_args+=("$aliyun_profile_arg")
-    done < <(build_aliyun_profile_args "$target_index")
-
-    # Bugfix: 查询任务状态必须沿用提交预热时的 profile region，避免查询阶段覆盖 endpoint。
-    if [[ -n "$target_profile" ]]; then
-      echo "+ aliyun cdn DescribeRefreshTaskById --profile \"$target_profile\" --TaskId \"$tid\""
-    else
-      echo "+ aliyun cdn DescribeRefreshTaskById --TaskId \"$tid\""
+# 按 profile（域名账号）分组：一批只能打到一个账号；组内按 CDN_PRELOAD_BATCH_SIZE 分批。
+for group_index in "${!CDN_DOMAIN_TARGETS[@]}"; do
+  group_urls=()
+  for url in "${FILTERED_URLS[@]}"; do
+    if [[ "$(resolve_cdn_target_index "$url")" == "$group_index" ]]; then
+      group_urls+=("$url")
     fi
-
-    if ! res="$(
-      run_aliyun_with_retry "aliyun cdn DescribeRefreshTaskById" \
-        aliyun cdn DescribeRefreshTaskById \
-        ${aliyun_profile_args[@]+"${aliyun_profile_args[@]}"} \
-        --TaskId "$tid"
-    )"; then
-      echo "Warning: failed to query CDN ${CDN_OPERATION} task after ${CDN_PRELOAD_MAX_ATTEMPTS} attempt(s), continue: $tid" >&2
-      ((FAILED_MONITOR_COUNT+=1))
-      continue
-    fi
-    status=$(echo "$res" | jq -r '.Tasks[0].Status // "Unknown"')
-    process=$(echo "$res" | jq -r '.Tasks[0].Process // "0%"')
-
-    case "$status" in
-      "Complete")
-        echo "Result: Task $tid finished (100%)."
-        ;;
-      "Failed")
-        echo "Warning: Task $tid FAILED; CDN ${CDN_OPERATION} is best-effort, continue release flow." >&2
-        ((FAILED_TASK_COUNT+=1))
-        ;;
-      *)
-        echo "Result: Task $tid is $status ($process)."
-        still_running+=("$task_record")
-        ;;
-    esac
   done
-
-  TASK_RECORDS=("${still_running[@]+"${still_running[@]}"}")
-  [[ ${#TASK_RECORDS[@]} -gt 0 ]] && sleep "$POLL_INTERVAL"
+  total=${#group_urls[@]}
+  for ((batch_start = 0; batch_start < total; batch_start += CDN_PRELOAD_BATCH_SIZE)); do
+    submit_preload_task "$group_index" ${group_urls[@]:$batch_start:CDN_PRELOAD_BATCH_SIZE}
+  done
+  unset group_urls
 done
 
-echo "------------------------------------------"
-if [[ "$FAILED_SUBMIT_COUNT" -gt 0 || "$FAILED_MONITOR_COUNT" -gt 0 || "$FAILED_TASK_COUNT" -gt 0 || ${#TASK_RECORDS[@]} -gt 0 ]]; then
-  echo "CDN ${CDN_OPERATION} finished best-effort: failed_submits=${FAILED_SUBMIT_COUNT}, failed_queries=${FAILED_MONITOR_COUNT}, failed_tasks=${FAILED_TASK_COUNT}, unfinished_tasks=${#TASK_RECORDS[@]}. Continue release flow."
-else
-  echo "SUCCESS: All CDN tasks are Complete."
+printf '%s\n' ${TASK_ROWS[@]+"${TASK_ROWS[@]}"} >"$CDN_PRELOAD_TASKS_FILE"
+echo "Manifest ${CDN_PRELOAD_TASKS_FILE}: submitted=${SUBMITTED_COUNT}, maybe_submitted=${MAYBE_SUBMITTED_COUNT}, failed_submits=${FAILED_SUBMIT_COUNT}"
+if [[ "$SUBMITTED_COUNT" -eq 0 && "$MAYBE_SUBMITTED_COUNT" -gt 0 ]]; then
+  echo "No task IDs returned; ${MAYBE_SUBMITTED_COUNT} CDN ${CDN_OPERATION} request(s) may already be submitted."
+elif [[ "$SUBMITTED_COUNT" -eq 0 && "$FAILED_SUBMIT_COUNT" -gt 0 ]]; then
+  echo "No tasks submitted. CDN ${CDN_OPERATION} is best-effort; continue release flow. failed_submits=${FAILED_SUBMIT_COUNT}"
 fi
+echo "CDN ${CDN_OPERATION} is monitored asynchronously by release:preload:cdn:monitor."

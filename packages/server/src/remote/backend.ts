@@ -43,8 +43,9 @@ export interface IRemoteBackend extends IDisposable {
   /** Execute a command on the remote machine, returning stdio streams */
   exec(command: string): Promise<StdioStream>;
   /**
-   * exec 的命令非零退出后调用：失败来自 backend 自身的传输（如 Docker daemon 不可用）时，
-   * 抛出带公开码的传输错误；传输正常时直接返回，由调用方按命令失败处理。
+   * exec 的命令非零退出后调用：失败来自 backend 自身的传输（如 Docker daemon 不可用），
+   * 或远端无法进入 POSIX shell（如 SSH 远端是 Windows 原生 shell）时，抛出带公开码的错误；
+   * 否则直接返回，由调用方按命令失败处理。
    */
   diagnoseExecFailure?(): Promise<void>;
   /** Check if a remote file exists */

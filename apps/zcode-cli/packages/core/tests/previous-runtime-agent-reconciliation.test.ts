@@ -68,6 +68,8 @@ interface AgentSeed {
   ackOutputDir?: string;
   /** 写进 part.state.metadata 的字段（旧版本可能把 childSessionId 记在这里）。 */
   stateMetadata?: Record<string, unknown>;
+  /** 只对 agent_notified：seedStore 写给它的那条通知的 status，缺省 completed；parked 是中间通知。 */
+  notificationStatus?: "completed" | "parked";
 }
 
 const DEFAULT_AGENTS: AgentSeed[] = [
@@ -212,7 +214,9 @@ async function seedStore(agents: readonly AgentSeed[] = DEFAULT_AGENTS) {
           },
     );
   }
-  // agent_notified 的终态通知已经送到父会话（例如崩溃前就完成了）。
+  // agent_notified 的终态通知已经送到父会话（例如崩溃前就完成了）；notificationStatus 为 parked 时是中间通知。
+  const notificationStatus =
+    agents.find((seed) => seed.agentId === "agent_notified")?.notificationStatus ?? "completed";
   await store.saveMessage({
     id: "user-2",
     sessionID: PARENT_ID,
@@ -225,7 +229,7 @@ async function seedStore(agents: readonly AgentSeed[] = DEFAULT_AGENTS) {
     sessionID: PARENT_ID,
     messageID: "user-2",
     type: "text",
-    text: "<task-notification>\n<task-id>agent_notified</task-id>\n<status>completed</status>\n</task-notification>",
+    text: `<task-notification>\n<task-id>agent_notified</task-id>\n<status>${notificationStatus}</status>\n</task-notification>`,
   });
   return store;
 }
@@ -391,7 +395,62 @@ describe("previous runtime background agent reconciliation", () => {
     expect(text).not.toContain("<task-id>agent_no_metadata_text</task-id>");
   });
 
-  // agent_notified 的完成通知写在 OLD.childUpdated（seedStore 里的 user-2）。
+  // agent_notified 的通知写在 OLD.childUpdated（seedStore 里的 user-2）。
+  it("reports an agent that was parked at exit despite its interim notification and completed reply", async () => {
+    // parked（07-subagent.md「子代理自己的后台工作」）时进程退出：中间通知的 status 是 parked，
+    // child 最后一条是 parked 前那一轮的完成回复，两者都不表示这次运行结束了。
+    const text = await firstTurnAfterResume([
+      interrupted({
+        agentId: "agent_notified",
+        metadata: "parked",
+        child: "text",
+        notificationStatus: "parked",
+      }),
+    ]);
+    expect(text).toContain(NOTICE_HEADLINE);
+    expect(text).toContain('Agent "Run the long simulation" failed: ' + RUNTIME_EXIT_REASON);
+  });
+
+  it("does not repeat the notice for an agent parked at exit after the next resume", async () => {
+    // 本对账落盘的中断提醒 status 是 failed：再次恢复时按它去重，不因 metadata.json 仍是 parked 再报一次。
+    const store = await seedStore([
+      interrupted({
+        agentId: "agent_notified",
+        metadata: "parked",
+        child: "text",
+        notificationStatus: "parked",
+      }),
+    ]);
+    const requests: ModelInputMessage[][] = [];
+    const first = buildRuntime(store, requests);
+    await first.resumeFromStore();
+    await first.executeTurn("first turn after crash");
+    const second = buildRuntime(store, requests);
+    await second.resumeFromStore();
+    await second.executeTurn("second turn");
+
+    const text = requestText(requests.at(-1)!);
+    // 中间通知一条、中断提醒一条。
+    expect(text.match(/<task-id>agent_notified<\/task-id>/g)).toHaveLength(2);
+    expect(text.match(new RegExp(RUNTIME_EXIT_REASON, "g"))).toHaveLength(1);
+  });
+
+  it("reports an agent that crashed in a turn it started after parking", async () => {
+    // parked 之后开始新的一轮时 metadata.json 已写回 running，这一轮没结束时进程崩溃：
+    // 中间通知（status parked）仍不算已通知。
+    const midTurn = await firstTurnAfterResume([
+      interrupted({ agentId: "agent_notified", child: "tool", notificationStatus: "parked" }),
+    ]);
+    expect(midTurn).toContain(NOTICE_HEADLINE);
+    expect(midTurn).toContain('Agent "Run the long simulation" failed: ' + RUNTIME_EXIT_REASON);
+    // 新的一轮开始了、child 还没落盘新内容：最后一条仍是 parked 前那一轮的完成回复，不能当成终态。
+    const beforeChildWrote = await firstTurnAfterResume([
+      interrupted({ agentId: "agent_notified", child: "text", notificationStatus: "parked" }),
+    ]);
+    expect(beforeChildWrote).toContain(NOTICE_HEADLINE);
+    expect(beforeChildWrote).toContain(RUNTIME_EXIT_REASON);
+  });
+
   it("reports a crash of a SendMessage-resumed run despite the earlier run's notification", async () => {
     // 先完成并通知，之后被 SendMessage 恢复（同一个 agentId，metadata.json 改回 running），
     // 恢复的运行在进程崩溃时中断：旧通知不能把这次中断挡掉（!3562 评审第二轮 CR-02）。

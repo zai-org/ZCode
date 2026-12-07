@@ -364,6 +364,21 @@ Window Host 重连后的补齐（`getLogs({ sinceSeq })`）没有桌面运行时
 
 `forkSession` 与失败结果（`rejected` / `unknown` 记为 `error`）、旧 CLI 没有 `extensionInputSource` 能力位时报 `unavailable`、手机发来的伪造来源（与桌面渲染进程走同一个连接作用域入口）都没有桌面运行时用例。
 
+## PLM-EXT-H10L：扩展 `sendToSession` 的 `model` 带档位后缀（候选）
+
+设计见 [扩展进程](plugins/extension-host.md) §18.1 H10「`$<level>` 选推理档位」。候选入口：`packages/desktop/test/e2e/plugins/extensions/manual-review/pending/plugin-extension-sessions-reasoning-level.test.ts`，保持 manual-review/pending，运行结果见[覆盖矩阵](testing/plugin-management-lifecycle-e2e-coverage-matrix.md)。隔离 HOME；复用 PLM-EXT-P3C 的纯 JS fixture 扩展 `e2e-ext-writes`。目标模型是四档目录模型，所选档位会写进上游请求的 `output_config.effort`。创建回执和接纳回执都不证明档位生效，所以每条输入都核对它自己的上游请求。
+
+| 子项 | 场景           | 断言                                                                                                                                   |
+| ---- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| a    | 新建与常驻档位 | `createSession` 的 `model` 带 `$high`：会话配置锚点和 CLI 持久选择都是 `high`；首轮请求 `effort: high`，停在受控流闸门上，会话保持忙碌 |
+| b    | 忙时入队       | 忙碌时 `sendToSession` 的 `model` 带 `$low`：`admission: accepted`、`delivery: queued`；放行后这条输入的请求 `effort: low`             |
+| c    | 空闲立即执行   | 空闲时同样带 `$low`：`delivery: start_now`，请求 `effort: low`                                                                         |
+| d    | 单轮不改常驻   | 两次 `low` 之后，配置锚点和持久选择仍是 `high`                                                                                         |
+| e    | 省略 `model`   | 之后不带 `model` 的输入，请求 `effort: high`                                                                                           |
+| f    | 非法档位       | `$ultra` 返回 `invalid-input`，没有接纳回执；会话里只有四条用户消息                                                                    |
+
+未覆盖：冷恢复后的常驻档位、Windows/Linux 桌面、手机、容器准入、live 模型。
+
 ## PLM-JARVIS-1：示例插件 Jarvis 的核心
 
 已删除（2026-11-07）。示例插件迁到市场仓库 `zcode-plugins` 的 `ui-plugins/jarvis`，z-code 里不再有它的源码与用例（[插件发布](plugins/plugin-publishing.md) §6.3）。它断言的宿主行为由 fixture 用例覆盖，逐条对照见 [覆盖矩阵](testing/plugin-management-lifecycle-e2e-coverage-matrix.md) 的「示例插件迁出」。插件自己的页面只做构建、清单校验与人工验收（[插件发布](plugins/plugin-publishing.md) §6.1）。

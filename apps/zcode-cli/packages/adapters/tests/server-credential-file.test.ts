@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  createLegacyServerCredentialCipher,
   createServerCredentialCipher,
   createSystemCredentialCipher,
   prepareServerCredentialFile,
@@ -139,6 +140,90 @@ describe("Server-owned credential file (ZCT-2120452663971209216)", () => {
     );
     // 自有目录总有文件密钥：去掉显式配置后也不会落到系统库。
     await expect(stat(join(layout.serverDir, "credential-secret"))).resolves.toBeTruthy();
+  });
+
+  // ZCT-2125046248573526016：同机 Desktop 在系统库不可用时用私有文件密钥写入 v2:env，不留 os 标记。
+  // 已安装 Server 早于 v2 时，这些 v2 不是它写的，它托管的候选 Core 会拒绝启动。
+  describe("installed Server that predates v2", () => {
+    /** 模拟同机 Desktop 的文件密钥回退结果：共享目录只有 credential-secret 与 v2:env 密文。 */
+    async function setupFileKeyShared() {
+      const layout = await setup({ pinOs: false });
+      await writeFile(join(layout.sharedFilePath, "..", "credential-secret"), "s".repeat(43), {
+        mode: 0o600,
+      });
+      const writer = createSystemCredentialCipher({
+        filePath: layout.sharedFilePath,
+        env: {},
+        keyStore: countingKeyStore().keyStore,
+      });
+      const value = await writer.encrypt("token");
+      expect(value.startsWith("enc:v2:env:")).toBe(true);
+      await writeFile(layout.sharedFilePath, JSON.stringify({ "mcp:oauth:example": value }), {
+        mode: 0o600,
+      });
+      return layout;
+    }
+
+    /** 旧 Supervisor 托管的候选 Core 的凭据启动步骤：按同一事实选文件，再建兼容 cipher。 */
+    async function startCandidateCore(layout: Awaited<ReturnType<typeof setup>>) {
+      const filePath = await resolveServerCredentialFile(layout);
+      await createLegacyServerCredentialCipher({ filePath, env: {} });
+      return filePath;
+    }
+
+    it("isolates the Server so the update candidate Core can start", async () => {
+      const layout = await setupFileKeyShared();
+      const shared = await readFile(layout.sharedFilePath, "utf8");
+
+      await expect(
+        prepareServerCredentialFile({ ...layout, env: {}, candidateHostedByPreV2Owner: true }),
+      ).resolves.toBe(layout.serverFilePath);
+      await expect(startCandidateCore(layout)).resolves.toBe(layout.serverFilePath);
+      // 共享库字节不变，自有目录带文件密钥。
+      expect(await readFile(layout.sharedFilePath, "utf8")).toBe(shared);
+      await expect(stat(join(layout.serverDir, "credential-secret"))).resolves.toBeTruthy();
+    });
+
+    it("isolates even when an explicit secret could read the shared v2 data", async () => {
+      const layout = await setup({ pinOs: false });
+      const env = { ZCODE_CREDENTIAL_SECRET: "e".repeat(40) };
+      const writer = createSystemCredentialCipher({
+        filePath: layout.sharedFilePath,
+        env,
+        keyStore: countingKeyStore().keyStore,
+      });
+      await writeFile(
+        layout.sharedFilePath,
+        JSON.stringify({ "mcp:oauth:example": await writer.encrypt("token") }),
+        { mode: 0o600 },
+      );
+
+      await expect(
+        prepareServerCredentialFile({ ...layout, env, candidateHostedByPreV2Owner: true }),
+      ).resolves.toBe(layout.serverFilePath);
+    });
+
+    it("keeps the shared store when it holds no v2 data", async () => {
+      const layout = await setup({ pinOs: false });
+      await writeFile(layout.sharedFilePath, JSON.stringify({ legacy: "enc:v1:AAAA" }), {
+        mode: 0o600,
+      });
+
+      await expect(
+        prepareServerCredentialFile({ ...layout, env: {}, candidateHostedByPreV2Owner: true }),
+      ).resolves.toBe(layout.sharedFilePath);
+      await expect(stat(layout.serverDir)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(startCandidateCore(layout)).resolves.toBe(layout.sharedFilePath);
+    });
+
+    it("keeps the shared store for a Server that already reads v2", async () => {
+      const layout = await setupFileKeyShared();
+
+      await expect(prepareServerCredentialFile({ ...layout, env: {} })).resolves.toBe(
+        layout.sharedFilePath,
+      );
+      await expect(stat(layout.serverDir)).rejects.toMatchObject({ code: "ENOENT" });
+    });
   });
 
   it("refuses to change the credential store when the Server-owned path is not a directory", async () => {

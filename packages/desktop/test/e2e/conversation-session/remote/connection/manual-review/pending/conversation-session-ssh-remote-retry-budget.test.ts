@@ -24,7 +24,11 @@ async function createNetworkGate(target: { host: string; port: number }) {
   const server = createServer((client) => {
     if (blocked) {
       attempts += 1;
-      client.destroy();
+      // 客户端发出握手首包后再关闭，避免未读数据触发 ECONNRESET，遮住预算耗尽文案。
+      sockets.add(client);
+      client.once("close", () => sockets.delete(client));
+      client.once("error", () => client.destroy());
+      client.once("data", () => client.end());
       return;
     }
     const upstream = createConnection(target);
@@ -149,9 +153,10 @@ describe(`${MARKER}: 重试预算、静默恢复与手动接管`, () => {
       '[data-testid="remote-identity-details"] [data-testid="remote-connection-failure"]',
     );
     await failure.waitForDisplayed({ timeout: 10_000 });
-    facts.failureText = await failure.getText();
-    expect((await failure.getText()).trim().length).toBeGreaterThan(0);
-    expect(await failure.getText()).not.toContain(config.password);
+    const failureText = await failure.getText();
+    facts.failureText = failureText;
+    expect(failureText).toMatch(/(?:第 3\/3 次尝试后停止|stopped after 3\/3 attempts)/u);
+    expect(failureText).not.toContain(config.password);
     expect(await failure.$('[data-testid="remote-connection-copy-error"]').isDisplayed()).toBe(
       true,
     );

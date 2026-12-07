@@ -102,7 +102,7 @@ describe("Local ToolSearch CLI 请求与恢复", () => {
             "--toolsearch-mode",
             mode,
             "-p",
-            "E2E_TOOLSEARCH_LOCAL 搜索 TodoRead 和 TaskOutput 后记录验证完成。",
+            "E2E_TOOLSEARCH_LOCAL 搜索 TodoRead 和 TaskStop 后记录验证完成。",
           ]).done;
           expect({ code: result.code, stderr: result.code === 0 ? "" : result.stderr }).toEqual({
             code: 0,

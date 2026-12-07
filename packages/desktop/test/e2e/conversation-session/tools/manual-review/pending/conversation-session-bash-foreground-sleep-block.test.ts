@@ -36,7 +36,7 @@ const BLOCKED =
 const TOOL_RESULT = `<tool_use_error>${BLOCKED}</tool_use_error>`;
 const DESCRIPTION_LINES = [
   "\n- `cd` carries to the next call only in the main session, if the command succeeds and ends inside the working directories. Outside them the shell returns to the start folder; otherwise it stays where it was.",
-  "No `&` needed. Foreground `sleep` of 25 seconds or more is blocked; to wait on a condition, run an until-loop with `run_in_background`.\n",
+  "No `&` needed. You will be notified when it exits — do not poll its output file while waiting. Foreground `sleep` of 25 seconds or more is blocked; to wait on a condition, run an until-loop with `run_in_background`.\n",
   "\n- Use the `gh` CLI for GitHub operations (PRs, issues, API).\n- GitHub notifies the owner of any `@name` written in a PR, issue, or comment.",
 ];
 

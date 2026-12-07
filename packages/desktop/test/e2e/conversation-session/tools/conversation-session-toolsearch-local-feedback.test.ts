@@ -71,14 +71,14 @@ function assertFeedback(bodies: ToolSearchRequest[]) {
     expect(text.match(/<system-reminder>/g)).toHaveLength(id === "mixed" ? 2 : 1);
   }
   expect(definitionsFor(body, "resident")).toEqual(["Read"]);
-  expect(definitionsFor(body, "parallel_one")).toEqual(["TaskOutput"]);
-  expect(definitionsFor(body, "parallel_two")).toEqual(["TaskOutput"]);
+  expect(definitionsFor(body, "parallel_one")).toEqual(["TaskStop"]);
+  expect(definitionsFor(body, "parallel_two")).toEqual(["TaskStop"]);
   assertLoadedReminder(body, "first", [target]);
   assertLoadedReminder(body, "mixed", ["TodoRead"]);
   assertLoadedReminder(body, "repeat", []);
   assertLoadedReminder(body, "resident", []);
-  assertLoadedReminder(body, "parallel_one", ["TaskOutput"]);
-  assertLoadedReminder(body, "parallel_two", ["TaskOutput"]);
+  assertLoadedReminder(body, "parallel_one", ["TaskStop"]);
+  assertLoadedReminder(body, "parallel_two", ["TaskStop"]);
   for (const request of bodies) {
     expect(request.tools).toEqual(bodies[0]!.tools);
     expect(JSON.stringify(request)).not.toContain('"defer_loading"');

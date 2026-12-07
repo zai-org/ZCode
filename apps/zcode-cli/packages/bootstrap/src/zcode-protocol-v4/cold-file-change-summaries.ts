@@ -1,5 +1,7 @@
 import {
   RewindScope,
+  turnFileChangeSummarySchema,
+  type ModelCompletePayload,
   SessionEventType,
   parseCheckpointCreatedPayload,
   parseWorkspaceCheckpointArtifact,
@@ -12,7 +14,8 @@ import type { V4ConversationFileChangesResult } from "@zcode/shared/zcode-protoc
 import { applyPatch, structuredPatch, type StructuredPatch } from "diff";
 
 interface FileChangeAggregate {
-  afterContent?: string;
+  discontinuous?: boolean;
+  afterContent?: string | null;
   beforeContent: string | null;
   fallbackAdditions: number;
   fallbackDeletions: number;
@@ -148,7 +151,10 @@ async function aggregateWorkspaceCheckpoints(
         });
         continue;
       }
-      existing.afterContent = afterContent ?? existing.afterContent;
+      existing.discontinuous ||=
+        existing.afterContent !== undefined && existing.afterContent !== file.beforeContent;
+      // 删除是确定的最终状态，只有缺失内容字段才沿用旧值。
+      if (afterContent !== undefined) existing.afterContent = afterContent;
       existing.fallbackAdditions += fallback.additions;
       existing.fallbackDeletions += fallback.deletions;
       existing.patches.push(...file.structuredPatch);
@@ -160,17 +166,18 @@ async function aggregateWorkspaceCheckpoints(
   const items = Array.from(byPath.values())
     .map((entry) => {
       const patches =
-        entry.afterContent === undefined
+        entry.afterContent === undefined || entry.discontinuous === true
           ? entry.patches
-          : createFinalPatch(entry.path, entry.beforeContent ?? "", entry.afterContent);
+          : createFinalPatch(entry.path, entry.beforeContent ?? "", entry.afterContent ?? "");
       const stat =
-        entry.afterContent === undefined
+        entry.afterContent === undefined || entry.discontinuous === true
           ? {
               additions: entry.fallbackAdditions,
               deletions: entry.fallbackDeletions,
             }
           : countPatchLines(patches);
       return {
+        ...(entry.discontinuous ? { discontinuous: true } : {}),
         path: entry.path,
         additions: stat.additions,
         deletions: stat.deletions,
@@ -181,12 +188,74 @@ async function aggregateWorkspaceCheckpoints(
     })
     .sort((left, right) => left.path.localeCompare(right.path));
 
+  return mergeMissingFileChanges(
+    {
+      files: items.length,
+      additions: items.reduce((total, item) => total + item.additions, 0),
+      deletions: items.reduce((total, item) => total + item.deletions, 0),
+      items,
+    },
+    checkpoints.flatMap(({ checkpoint }) =>
+      checkpoint.fileChanges?.items
+        ? [{ ...checkpoint.fileChanges, items: checkpoint.fileChanges.items }]
+        : [],
+    ),
+  );
+}
+
+// 成功 checkpoint 的 patch 只能覆盖已保存操作；缺口路径用权威摘要替换，禁止展示半份 diff。
+function mergeMissingFileChanges(
+  result: V4ConversationFileChangesResult,
+  summaries: readonly TurnFileChangeSummary[],
+): V4ConversationFileChangesResult {
+  const items = new Map(result.items.map((item) => [item.path, item]));
+  for (const summary of summaries)
+    for (const item of summary.items) {
+      if (!item.checkpointMissing) continue;
+      const existing = items.get(item.path);
+      if (existing && existing.writeCount > item.writeCount) continue;
+      items.set(item.path, { ...item, toolNames: item.toolNames ?? [], patches: [] });
+    }
+  const values = [...items.values()].sort((a, b) => a.path.localeCompare(b.path));
   return {
-    files: items.length,
-    additions: items.reduce((total, item) => total + item.additions, 0),
-    deletions: items.reduce((total, item) => total + item.deletions, 0),
-    items,
+    files: values.length,
+    additions: values.reduce((n, item) => n + item.additions, 0),
+    deletions: values.reduce((n, item) => n + item.deletions, 0),
+    items: values,
   };
+}
+
+function finalSummaries(
+  events: readonly SessionEvent[],
+  messageIds: readonly string[],
+  targetTurnId?: TurnId | null,
+): TurnFileChangeSummary[] {
+  const selectedMessageIds = new Set(messageIds);
+  return events
+    .flatMap((event) => {
+      if (
+        event.type !== SessionEventType.ModelComplete &&
+        event.type !== SessionEventType.WorkspaceFileChangeSummary
+      )
+        return [];
+      const parsed = turnFileChangeSummarySchema.safeParse(
+        event.type === SessionEventType.WorkspaceFileChangeSummary
+          ? event.payload
+          : (event.payload as ModelCompletePayload).fileChanges,
+      );
+      if (!parsed.success) return [];
+      const summary = parsed.data;
+      if (
+        summary.messageId
+          ? selectedMessageIds.has(summary.messageId)
+          : targetTurnId &&
+            !isSplitProductTurnId(String(targetTurnId)) &&
+            String(event.turnId) === String(targetTurnId)
+      )
+        return [summary];
+      return [];
+    })
+    .sort((a, b) => (a.version ?? 0) - (b.version ?? 0));
 }
 
 export async function readConversationFileChangesFromEvents(input: {
@@ -200,8 +269,26 @@ export async function readConversationFileChangesFromEvents(input: {
     input.messageIds,
     input.targetTurnId,
   );
-  const result = await aggregateWorkspaceCheckpoints(checkpoints, input.readArtifact);
-  if (result.items.length > 0) return result;
+  const result = mergeMissingFileChanges(
+    await aggregateWorkspaceCheckpoints(checkpoints, input.readArtifact),
+    finalSummaries(input.events, input.messageIds, input.targetTurnId),
+  );
+  // 内部缺口标记不得泄漏到 strict RPC；公开详情只输出传输契约字段。
+  if (result.items.length > 0)
+    return {
+      ...result,
+      items: result.items.map(
+        ({ path, additions, deletions, discontinuous, writeCount, toolNames, patches }) => ({
+          path,
+          additions,
+          deletions,
+          ...(discontinuous !== undefined ? { discontinuous } : {}),
+          writeCount,
+          toolNames,
+          patches,
+        }),
+      ),
+    };
   return (
     readModelCompleteFileChangesFallback(input.events, input.targetTurnId) ?? {
       files: 0,
@@ -228,6 +315,16 @@ export async function buildColdFileChangeSummaries(input: {
     checkpointsByMessageId.set(messageId, entries);
   }
 
+  // 一次建立 message 索引，避免每轮恢复都重新扫描整段会话事件。
+  const finalsByMessageId = new Map<string, TurnFileChangeSummary[]>();
+  for (const summary of finalSummaries(input.events, input.messageIds)) {
+    if (!summary.messageId) continue;
+    if (!checkpointsByMessageId.has(summary.messageId))
+      checkpointsByMessageId.set(summary.messageId, []);
+    const entries = finalsByMessageId.get(summary.messageId) ?? [];
+    entries.push(summary);
+    finalsByMessageId.set(summary.messageId, entries);
+  }
   const summaries = new Map<string, TurnFileChangeSummary>();
   const groups = [...checkpointsByMessageId.entries()];
   let cursor = 0;
@@ -240,13 +337,26 @@ export async function buildColdFileChangeSummaries(input: {
         if (!group) continue;
         const [messageId, checkpoints] = group;
         try {
-          const result = await aggregateWorkspaceCheckpoints(checkpoints, input.readArtifact);
+          const result = mergeMissingFileChanges(
+            await aggregateWorkspaceCheckpoints(checkpoints, input.readArtifact),
+            finalsByMessageId.get(messageId) ?? [],
+          );
           if (result.items.length === 0) continue;
           summaries.set(messageId, {
+            ...(result.items.some(
+              (item) => "checkpointMissing" in item && item.checkpointMissing === true,
+            )
+              ? { messageId }
+              : {}),
+            ...(result.items.some((item) => item.discontinuous) ? { discontinuous: true } : {}),
+            version: result.items.reduce((total, item) => total + item.writeCount, 0),
             additions: result.additions,
             deletions: result.deletions,
             files: result.files,
             items: result.items.map((item) => ({
+              ...("checkpointMissing" in item && item.checkpointMissing === true
+                ? { checkpointMissing: true }
+                : {}),
               additions: item.additions,
               deletions: item.deletions,
               path: item.path,
@@ -273,8 +383,8 @@ function createFinalPatch(path: string, beforeContent: string, afterContent: str
 
 function resolveCheckpointAfterContent(
   file: ReturnType<typeof parseWorkspaceCheckpointArtifact>["files"][number],
-): string | undefined {
-  if (typeof file.afterContent === "string") return file.afterContent;
+): string | null | undefined {
+  if (file.afterContent === null || typeof file.afterContent === "string") return file.afterContent;
   if (!file.existedBefore && file.beforeContent === null && file.structuredPatch.length === 0) {
     return undefined;
   }

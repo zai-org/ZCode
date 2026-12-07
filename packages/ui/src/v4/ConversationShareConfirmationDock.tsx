@@ -23,15 +23,12 @@ import { ConversationShareExpiryPicker } from "@/conversation-share-interaction/
 import {
   DEFAULT_CONVERSATION_SHARE_ACCESS_MODE,
   type ConversationShareDisplayError,
-  type ConversationShareDisplayWarnings,
   type ConversationShareProgressPhase,
 } from "@/store/conversationShareSelectionStore.js";
 import {
   conversationShareErrorRequiresChange,
-  formatConversationShareAllowedArtifacts,
-  formatConversationShareArtifactType,
+  formatConversationShareIssueValues,
   resolveConversationShareIssueMessageId,
-  resolveConversationShareWarningMessageId,
 } from "@/lib/conversationShareError.js";
 
 const SHARE_PROGRESS_PHASES: readonly ConversationShareProgressPhase[] = [
@@ -73,11 +70,9 @@ export interface ConversationShareConfirmationDockProps {
   onDisclosureAcceptedChange?: (accepted: boolean) => void;
   pending?: boolean;
   error?: ConversationShareDisplayError | null;
-  warnings?: ConversationShareDisplayWarnings | null;
   /** 整轮取消选择，按 productTurnId 定位（turnOrdinal 只用于展示文案）。 */
   onDeselectTurn?: (productTurnId: string) => void;
   onDismissError?: () => void;
-  onDismissWarnings?: () => void;
   onCopyRequestId?: () => void;
 }
 
@@ -108,10 +103,8 @@ function ConversationShareConfirmationDockImpl({
   onDisclosureAcceptedChange = NOOP,
   pending = false,
   error = null,
-  warnings = null,
   onDeselectTurn,
   onDismissError,
-  onDismissWarnings,
   onCopyRequestId,
 }: ConversationShareConfirmationDockProps) {
   const { intl, locale } = useZCodeIntl();
@@ -192,16 +185,6 @@ function ConversationShareConfirmationDockImpl({
           access: intl.formatMessage({ id: accessSummaryMessageId }),
         }
       : { selected: selectedCount, total: totalCount };
-  const formatValue = (value: number | undefined, code: string): string => {
-    if (value === undefined) return "—";
-    if (code.includes("size") || code === "payload_size_limit") {
-      if (value >= 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} MB`;
-      if (value >= 1024) return `${Math.round(value / 1024)} KB`;
-      return `${value} B`;
-    }
-    return String(value);
-  };
-
   return (
     // 分享 dock 曾在同一输入区额外叠加 popover ring、阴影和固定宽度，
     // 切换时会产生不必要的层级光晕；这里只继承普通 Composer 的基础输入 surface。
@@ -785,17 +768,7 @@ function ConversationShareConfirmationDockImpl({
               <ul className="grid gap-1.5">
                 {error.issues.map((issue, index) => {
                   const messageId = resolveConversationShareIssueMessageId(issue);
-                  const values = {
-                    turnOrdinal: issue.turnOrdinal ?? "—",
-                    artifactDisplayName: issue.artifactDisplayName ?? "—",
-                    artifactType: formatConversationShareArtifactType(issue, locale),
-                    extension: issue.extension ?? "—",
-                    mimeType: issue.mimeType ?? "—",
-                    allowedFormats: formatConversationShareAllowedArtifacts(issue, locale),
-                    actual: formatValue(issue.actual, issue.code),
-                    limit: formatValue(issue.limit, issue.code),
-                    phase: issue.phase ?? "—",
-                  };
+                  const values = formatConversationShareIssueValues(issue, locale);
                   return (
                     <li
                       key={`${issue.code}-${issue.rowId ?? "global"}-${index}`}
@@ -824,60 +797,6 @@ function ConversationShareConfirmationDockImpl({
                 {intl.formatMessage(
                   { id: "conversationShare.issue.more" },
                   { count: error.omittedIssueCount },
-                )}
-              </p>
-            ) : null}
-          </section>
-        ) : null}
-        {warnings && warnings.issues.length > 0 && !pending ? (
-          // 发布已成功，只是部分正文引用的文件读不到被跳过；与失败区分开，也不提供「取消该轮」。
-          <section
-            role="status"
-            data-testid="conversation-share-warning-details"
-            className="mx-4 mb-3 max-h-40 overflow-y-auto rounded-lg border border-warning/30 bg-warning/5 p-2.5 text-ui-base text-foreground"
-          >
-            <div className="mb-2 flex items-start justify-between gap-3">
-              <p className="font-medium">
-                {intl.formatMessage(
-                  { id: "conversationShare.warning.summary" },
-                  { count: warnings.issueCount },
-                )}
-              </p>
-              {onDismissWarnings ? (
-                <button
-                  type="button"
-                  className="shrink-0 text-ui-sm text-foreground-subtle underline underline-offset-2"
-                  onClick={onDismissWarnings}
-                >
-                  {intl.formatMessage({ id: "common.close" })}
-                </button>
-              ) : null}
-            </div>
-            <ul className="grid gap-1.5">
-              {warnings.issues.map((issue, index) => (
-                <li key={`${issue.code}-${issue.rowId ?? "global"}-${index}`} className="leading-5">
-                  {intl.formatMessage(
-                    { id: resolveConversationShareWarningMessageId(issue) },
-                    {
-                      turnOrdinal: issue.turnOrdinal ?? "—",
-                      artifactDisplayName: issue.artifactDisplayName ?? "—",
-                      artifactType: formatConversationShareArtifactType(issue, locale),
-                      extension: issue.extension ?? "—",
-                      mimeType: issue.mimeType ?? "—",
-                      allowedFormats: formatConversationShareAllowedArtifacts(issue, locale),
-                      actual: formatValue(issue.actual, issue.code),
-                      limit: formatValue(issue.limit, issue.code),
-                      phase: issue.phase ?? "—",
-                    },
-                  )}
-                </li>
-              ))}
-            </ul>
-            {warnings.omittedIssueCount ? (
-              <p className="mt-2 text-ui-sm text-foreground-subtle">
-                {intl.formatMessage(
-                  { id: "conversationShare.issue.more" },
-                  { count: warnings.omittedIssueCount },
                 )}
               </p>
             ) : null}

@@ -221,7 +221,6 @@ export function useBrowserDesignMode({
   const writer = useBrowserDesignSourceWriter({
     fileService,
     pageKey,
-    pageUrl: currentUrl,
     run: runLatest,
     setVariablePreview,
   });

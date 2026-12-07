@@ -91,7 +91,7 @@ describe("LocalToolSearch 与 ToolSearch 共用不可展开卡片", () => {
 
     for (const [id, query] of [
       ["card_single", "TodoRead"],
-      ["card_multi", "Read, TodoRead, TaskOutput"],
+      ["card_multi", "Read, TodoRead, TaskStop"],
       ["card_keyword", "background"],
       ["card_none", "zztoolcardnomatch987654321"],
       ["card_invalid", "TodoRead"],
@@ -116,11 +116,7 @@ describe("LocalToolSearch 与 ToolSearch 共用不可展开卡片", () => {
       for (const theme of ["zai-light", "zai-dark"] as const) {
         await setPresentation(locale, theme);
         const label = locale === "zh-CN" ? "搜索工具：" : "Search tools: ";
-        await expectCard(
-          "card_multi",
-          new RegExp(`${label}Read, TodoRead, TaskOutput`),
-          "completed",
-        );
+        await expectCard("card_multi", new RegExp(`${label}Read, TodoRead, TaskStop`), "completed");
         await expectCard("card_invalid", new RegExp(`${label}TodoRead`), "failed");
       }
     }

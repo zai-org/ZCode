@@ -26,6 +26,7 @@ import type {
   OpenScopedPlanDetailSideTabRequest,
   OpenScopedWorkflowActorSessionSideTabRequest,
   OpenScopedWorkflowArtifactSideTabRequest,
+  OpenScopedAttachmentPreviewSideTabRequest,
   OpenScopedWorkflowRunSideTabRequest,
   OpenScopedWorkflowRunDirectorySideTabRequest,
   OpenScopedWorkflowWorkspaceSideTabRequest,
@@ -235,6 +236,8 @@ export interface WorkbenchShellBinding {
   /** 插件 UI 侧栏：与 onOpenPlanDetail 同路径经 shell binding 下发到 SessionPane。 */
   onOpenWorkflowRun?: (request: OpenScopedWorkflowRunSideTabRequest) => void;
   onOpenWorkflowArtifact?: (request: OpenScopedWorkflowArtifactSideTabRequest) => void;
+  /** 附件预览 tab；只在有右侧面板的布局下发（docs/ui/chat-file-attachments.md）。 */
+  onOpenAttachmentPreview?: (request: OpenScopedAttachmentPreviewSideTabRequest) => void;
   onOpenWorkflowRunDirectory?: (request: OpenScopedWorkflowRunDirectorySideTabRequest) => void;
   onOpenWorkflowActorSession?: (request: OpenScopedWorkflowActorSessionSideTabRequest) => void;
   onOpenWorkflowWorkspace?: (request: OpenScopedWorkflowWorkspaceSideTabRequest) => void;
@@ -425,6 +428,7 @@ export function WorkbenchLeafPane({
           onSessionCreated={handleSessionCreated}
           onSessionDeleted={handleSessionDeleted}
           focused={focused}
+          feedbackModelSource
           allowEscapeStopOutsidePane={shell.allowEscapeStopOutsidePane}
           onClosePane={isPrimary ? undefined : handleClosePane}
           workspaceBadge={!isPrimary && !isShellWorkspace ? workspaceBadgeFor(scope) : undefined}
@@ -460,6 +464,7 @@ export function WorkbenchLeafPane({
           onOpenPlanDetail={shell.onOpenPlanDetail}
           onOpenWorkflowRun={shell.onOpenWorkflowRun}
           onOpenWorkflowArtifact={shell.onOpenWorkflowArtifact}
+          onOpenAttachmentPreview={shell.onOpenAttachmentPreview}
           onOpenWorkflowRunDirectory={shell.onOpenWorkflowRunDirectory}
           onOpenWorkflowActorSession={shell.onOpenWorkflowActorSession}
           onOpenWorkflowWorkspace={shell.onOpenWorkflowWorkspace}

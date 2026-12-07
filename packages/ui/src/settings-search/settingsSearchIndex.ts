@@ -248,16 +248,22 @@ export const SETTINGS_SEARCH_ITEMS = [
     visibility: "all",
   },
   {
-    id: "settings.browser.import.title",
+    id: "settings.browser.otherBrowser.defaultBrowser",
     section: "browser",
-    description: "settings.browser.import.description",
-    visibility: "notWindows",
+    description: "settings.browser.otherBrowser.defaultBrowserDescription",
+    visibility: "desktop",
   },
   {
     id: "settings.embeddedBrowserAllowInsecureCertificates",
     section: "browser",
     description: "settings.embeddedBrowserAllowInsecureCertificatesDescription",
     visibility: "desktop",
+  },
+  {
+    id: "settings.browser.import.title",
+    section: "browser",
+    description: "settings.browser.import.description",
+    visibility: "notWindows",
   },
   {
     id: "settings.browser.clearCache.title",

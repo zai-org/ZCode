@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Anchor, Download, ShieldCheck } from "lucide-react";
+import { Anchor, CircleAlert, Download, ShieldCheck } from "lucide-react";
 import type { Hook, PluginHookDetail, PluginScope } from "@zcode/shared";
 import { Badge } from "@/components/ui/badge.js";
 import { Button } from "@/components/ui/button.js";
@@ -299,6 +299,19 @@ function ConfiguredHookRow({
       }
     >
       <HookContent event={hook.event} command={[hook.command, ...(hook.args ?? [])].join(" ")} />
+      {/* ZP-20261110-06 复测：识别不到入口脚本时信任只覆盖声明文本，脚本被替换不会要求重新信任；
+          信任前后都提示，让用户授权时看得到这个差异（spec §12.9 未绑定提示）。 */}
+      {hook.workspaceHook?.scriptUnbound ? (
+        <p
+          data-testid="workspace-hook-unbound-notice"
+          className="mt-1 flex items-start gap-1.5 text-ui-sm text-foreground-subtle"
+        >
+          <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden="true" />
+          <span className="min-w-0 break-words">
+            {intl.formatMessage({ id: "settings.hooks.review.scriptUnbound" })}
+          </span>
+        </p>
+      ) : null}
     </HookItemFrame>
   );
 }

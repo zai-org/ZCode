@@ -77,6 +77,11 @@ interface OpenSplitButtonProps {
   /** 预览专属的显示选项，追加在统一文件动作之后，不复制文件操作。 */
   viewMenuItems?: ReactNode;
   stopPropagation?: boolean;
+  /**
+   * 主按钮动作变化时回报：可用时给出与主按钮点击相同的 handler（引用稳定），不可用或卸载时给 null。
+   * 预览面板的部分显示横条用它复用顶栏「打开」，不另写打开逻辑。
+   */
+  onPrimaryActionChange?: (action: (() => void) | null) => void;
   /** 整张卡片复用按钮的操作与状态，右键和下拉不会维护两套动作。 */
   renderCard?: (
     button: ReactNode,
@@ -94,6 +99,7 @@ export function OpenSplitButton({
   openDefaultOnPrimary = false,
   viewMenuItems,
   stopPropagation = false,
+  onPrimaryActionChange,
   renderCard,
 }: OpenSplitButtonProps) {
   const { intl } = useZCodeIntl();
@@ -124,9 +130,7 @@ export function OpenSplitButton({
   // 只有落在本机（或 WSL）的文件产物能定位到所在目录：文件卡用自身路径，file:// HTML 用 localPath，
   // localhost 预览只有映射到本轮写出的本机 HTML 时才带 sourcePath；纯网址没有文件可找。
   const revealPath = target.type === "file" ? target.path : (target.localPath ?? target.sourcePath);
-  const canReveal = Boolean(
-    revealPath && fileActions.canRevealInFileManager({ path: revealPath }),
-  );
+  const canReveal = Boolean(revealPath && fileActions.canRevealInFileManager({ path: revealPath }));
   const fileManagerLabel = getFileManagerLabel(intl);
   const handleReveal = () => {
     // macOS / Windows 定位并选中文件；无系统定位能力时 hook 内部回退为打开所在目录。
@@ -277,6 +281,16 @@ export function OpenSplitButton({
     });
   };
 
+  // handlePreview 每次渲染都重建；对外只给一个引用稳定的转发函数，调用时执行最新的 handlePreview。
+  const handlePreviewRef = useRef(handlePreview);
+  handlePreviewRef.current = handlePreview;
+  const invokePrimaryAction = useCallback(() => handlePreviewRef.current(), []);
+  useEffect(() => {
+    if (!onPrimaryActionChange) return;
+    onPrimaryActionChange(canPreview ? invokePrimaryAction : null);
+    return () => onPrimaryActionChange(null);
+  }, [canPreview, invokePrimaryAction, onPrimaryActionChange]);
+
   const handleOpenInEditor = (editor: EditorInfo) => {
     if (target.type !== "file") {
       return;
@@ -357,6 +371,11 @@ export function OpenSplitButton({
                 variant="context"
                 applications={sortedEditors}
                 loading={loadingEditors || fileApplications.loading}
+                predictedCount={
+                  target.type === "file" && canOpenNative
+                    ? fileApplications.predictedCount
+                    : undefined
+                }
                 onOpenDefault={
                   canOpenNative && platform.openExternalFile ? handleOpenDefault : undefined
                 }
@@ -467,6 +486,9 @@ export function OpenSplitButton({
             target={target}
             sortedEditors={sortedEditors}
             loadingEditors={loadingEditors || fileApplications.loading}
+            predictedApplicationCount={
+              target.type === "file" && canOpenNative ? fileApplications.predictedCount : undefined
+            }
             canOpenWith={Boolean(
               platform.canOpenLocalFiles && (!isRemoteSource || openInEditorRemoteTarget),
             )}
@@ -512,6 +534,7 @@ function OpenSplitButtonDropdownActions({
   target,
   sortedEditors,
   loadingEditors,
+  predictedApplicationCount,
   handleOpenExternal,
   handleOpenInEditor,
   handleOpenDefault,
@@ -532,6 +555,7 @@ function OpenSplitButtonDropdownActions({
       };
   sortedEditors: readonly (EditorInfo & { isDefault?: boolean })[];
   loadingEditors: boolean;
+  predictedApplicationCount?: number;
   handleOpenExternal: () => void;
   handleOpenInEditor: (editor: EditorInfo) => void;
   handleOpenDefault?: () => void;
@@ -566,6 +590,7 @@ function OpenSplitButtonDropdownActions({
             <FileApplicationChoices
               applications={sortedEditors}
               loading={loadingEditors}
+              predictedCount={predictedApplicationCount}
               onOpenDefault={handleOpenDefault}
               onSelect={handleOpenInEditor}
             />

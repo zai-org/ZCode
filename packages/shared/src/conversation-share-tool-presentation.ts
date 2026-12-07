@@ -57,5 +57,57 @@ export function projectShareToolDisplay(value: unknown): unknown {
       .map((key) => [key, record[key]]),
   );
   const parsed = shareToolDisplaySchema.safeParse(publicFields);
-  return parsed.success ? parsed.data : undefined;
+  if (!parsed.success) return undefined;
+  const display = parsed.data as { kind: string; structuredPatch?: ShareDiffHunk[] };
+  return display.kind === "file_diff" && display.structuredPatch
+    ? { ...display, structuredPatch: shareChangedDiffHunks(display.structuredPatch) }
+    : display;
+}
+
+interface ShareDiffHunk {
+  oldStart: number;
+  oldLines: number;
+  newStart: number;
+  newLines: number;
+  lines: string[];
+}
+
+/**
+ * 只保留改动行：上下文行（` ` 开头）是被编辑文件未修改的原文，不进入分享。
+ * 每个 hunk 按上下文行切成只含连续 `+`/`-` 的子 hunk，起始行号按原 hunk 逐行推算，
+ * 分享页仍按真实行号展示；`\ No newline at end of file` 不对应文件行，一并去掉。
+ * 服务端 WithPublicPayload 对已发布的旧客户端做同样的清洗，两端规则必须一致。
+ */
+function shareChangedDiffHunks(hunks: readonly ShareDiffHunk[]): ShareDiffHunk[] {
+  const result: ShareDiffHunk[] = [];
+  for (const hunk of hunks) {
+    let oldLine = hunk.oldStart;
+    let newLine = hunk.newStart;
+    let run: ShareDiffHunk | undefined;
+    for (const line of hunk.lines) {
+      const mark = line[0];
+      // `\ No newline at end of file` 只标注上一行，不对应文件行，也不打断当前改动段：
+      // `-x`、标记、`+x` 仍是同一处改动。
+      if (mark === "\\") continue;
+      if (mark !== "+" && mark !== "-") {
+        run = undefined;
+        oldLine += 1;
+        newLine += 1;
+        continue;
+      }
+      if (!run) {
+        run = { oldStart: oldLine, oldLines: 0, newStart: newLine, newLines: 0, lines: [] };
+        result.push(run);
+      }
+      run.lines.push(line);
+      if (mark === "-") {
+        run.oldLines += 1;
+        oldLine += 1;
+      } else {
+        run.newLines += 1;
+        newLine += 1;
+      }
+    }
+  }
+  return result;
 }

@@ -79,10 +79,18 @@ async function projectAgentTask(
   context: ToolExecutionContext,
 ): Promise<TaskOutputTask> {
   const outputFile = task.outputFile;
-  const diskOutput = await readTaskOutputFile(outputFile, context);
   const completedOutput = task.output?.status === "completed" ? task.output : undefined;
   const cleanResult = completedOutput?.content.map((block) => block.text).join("\n");
-  const output = cleanResult || diskOutput;
+  // 终态时先用 registry（07-subagent.md 后台流程第 7 步）：收尾先认领终态再写结果文件，这时文件可能还没写完或是上
+  // 一次运行的内容。failed、killed 的 error 与收尾写进 output.txt 的文字相同。按“有没有”取值：报告为空也是本次的
+  // 结果，不能回退到文件（恢复过的 agent 沿用同一个 output.txt）。registry 两者都没有时（冷恢复按 metadata.json
+  // 重建的快照）、以及运行中，才读文件。
+  const registryOutput = completedOutput
+    ? cleanResult
+    : task.status === "failed" || task.status === "killed"
+      ? task.error
+      : undefined;
+  const output = registryOutput ?? (await readTaskOutputFile(outputFile, context));
 
   return {
     task_id: task.taskId,
@@ -111,6 +119,7 @@ function projectAgentActivity(task: RuntimeTaskSnapshot): NonNullable<TaskOutput
       ...(tool.summary ? { summary: tool.summary } : {}),
     })),
     waiting_for_permission: task.activity?.waitingForPermission ?? false,
+    parked: task.parked === true,
   };
 }
 

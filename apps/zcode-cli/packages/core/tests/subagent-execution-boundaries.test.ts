@@ -86,7 +86,13 @@ describe("subagent definitions at execution boundaries", () => {
     const children: string[] = [];
     const runtime = createTestAgentRuntime(
       createSessionId(),
-      { mode: "yolo", compact: { enabled: false }, titleGeneration: { enabled: false } },
+      {
+        mode: "yolo",
+        compact: { enabled: false },
+        titleGeneration: { enabled: false },
+        // 前台运行：后台完成通知会在父 turn 之间触发通知批次 turn，它也读一次定义；这里按普通 turn 计数。
+        subagents: { alwaysBackground: false },
+      },
       {
         eventStore: createTestSessionEventStore(),
         loadAgentDefinitions: load,

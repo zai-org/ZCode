@@ -239,7 +239,7 @@ stream idle 计时器要等首个 SSE 事件才起跑，请求根本没发出去
 browser backend 的 **tab 归属**（`docs/browser-use/2026-07-14-browser-tab-conversation-isolation-spec.md`，
 scope key 含 `sessionId`）。桌面 service 对这两个方法是纯中继，不按 `sessionId` 找 task；需要从会话
 解析的只有 CLI 侧 `buildBrowserRequestContext` 填的 workspace（`workspaceKey` / `workspacePath` /
-`workspaceIdentity` / `remoteSessionId`）与 `clientMode`。所以 dwf actor 的浏览器请求：
+`workspaceIdentity` / `remoteSessionId`）与 `clientMode`。其中 `workspaceKey` 取会话记录的项目 key（无 identity 时），worktree 任务的 `workspacePath` 是 worktree cwd、key 仍是项目；Host 按顶层 `workspaceKey` 路由（docs/git/worktree.md §1.1）。所以 dwf actor 的浏览器请求：
 
 ```
 actor runtime (sess_dwf-…-actor_2_1)

@@ -10,7 +10,7 @@ import {
 } from "#e2e/helpers/v4-conversation";
 
 const NATIVE_FILE_PICKER_TIMEOUT_MS = 180000;
-const ATTACHMENT_LIMIT = 8;
+const ATTACHMENT_LIMIT = 10;
 
 describe("会话区 native 文件选择器附件数量边界 E2E", () => {
   const fixtureRoot = join(tmpdir(), `zcode-e2e-native-file-picker-attachments-${Date.now()}`);
@@ -65,10 +65,10 @@ describe("会话区 native 文件选择器附件数量边界 E2E", () => {
     await assertAttachmentLimitWarningVisible(false);
   });
 
-  it("T03: native picker 一次返回超过 8 个文件时只接受前 8 个并提示", async function () {
+  it("T03: native picker 一次返回超过 10 个文件时只接受前 10 个并提示", async function () {
     this.timeout(NATIVE_FILE_PICKER_TIMEOUT_MS);
 
-    const selectedPaths = Array.from({ length: 9 }, (_, index) =>
+    const selectedPaths = Array.from({ length: ATTACHMENT_LIMIT + 1 }, (_, index) =>
       fixturePath(fixtureRoot, `limit-${String(index + 1).padStart(2, "0")}.json`),
     );
     const acceptedFilenames = selectedPaths
@@ -84,9 +84,9 @@ describe("会话区 native 文件选择器附件数量边界 E2E", () => {
     await assertAttachmentLimitWarningVisible(true);
   });
 
-  it("满 8 个后选择、重复粘贴均弹出提示，删除后可继续添加", async function () {
+  it("满 10 个后选择、重复粘贴均弹出提示，删除后可继续添加", async function () {
     this.timeout(NATIVE_FILE_PICKER_TIMEOUT_MS);
-    const paths = Array.from({ length: 8 }, (_, index) =>
+    const paths = Array.from({ length: ATTACHMENT_LIMIT }, (_, index) =>
       fixturePath(fixtureRoot, `limit-${String(index + 1).padStart(2, "0")}.json`),
     );
     await pickV4ComposerFiles(paths);
@@ -156,7 +156,10 @@ async function createFixtureFiles(root: string) {
     "multi-config.json",
     "multi-notes.md",
     "multi-script.ts",
-    ...Array.from({ length: 9 }, (_, index) => `limit-${String(index + 1).padStart(2, "0")}.json`),
+    ...Array.from(
+      { length: ATTACHMENT_LIMIT + 1 },
+      (_, index) => `limit-${String(index + 1).padStart(2, "0")}.json`,
+    ),
   ];
   await Promise.all(
     files.map((filename) =>

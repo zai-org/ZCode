@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "caseName": "conversation-session-assistant-code-comment-tolerant-syntax-mobile",
+  "spec": "./test/e2e/conversation-session/presentation/conversation-session-assistant-code-comment-tolerant-syntax-mobile.test.ts",
+  "providerFixtures": [
+    "./test/e2e/fixtures/upstream/common.json",
+    "./test/e2e/fixtures/upstream/conversation-session/conversation-session-assistant-code-comment-tolerant-syntax-mobile.json"
+  ],
+  "fileFixtures": [],
+  "requests": [
+    {
+      "id": "acc09-code-comment-tolerant-mobile",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "复用 ACC08 的兼容写法正文，确定性验证手机 /remote 对同一持久化 row 的投影，不评估模型审查质量。"
+    },
+    {
+      "id": "acc09-code-comment-tolerant-mobile-title",
+      "kind": "common",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "标题不属于 code-comment 解析语义，只需避免 sidecar 请求误命中业务 fixture。"
+    }
+  ]
+}

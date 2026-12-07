@@ -3,6 +3,10 @@ import {
   findAssistantDirectivePrefixStart,
   findMarkdownCodeRanges,
   findUnclosedAssistantDirectiveStart,
+  MODEL_TOLERANT_DIRECTIVE_NAMES,
+  MODEL_TOLERANT_DIRECTIVE_PREFIX_OPTIONS,
+  MODEL_TOLERANT_DIRECTIVE_SYNTAX,
+  ZCODE_FILE_CITATION_DIRECTIVE_NAME,
 } from "@/lib/assistantDirectiveParser.js";
 
 export type ZCodeFileCitationPreviewKind = "docx" | "xlsx" | "pptx" | "pdf" | "video" | "audio";
@@ -55,19 +59,12 @@ const PREVIEW_EXTENSION_TO_KIND: Readonly<Record<string, ZCodeFileCitationPrevie
   ".webm": "video",
   ".weba": "audio",
 };
-const ZCODE_FILE_CITATION_DIRECTIVE_NAME = "zcode-file-citation";
-const ZCODE_FILE_CITATION_SINGLE_COLON_PREFIX_LENGTH = ":zcode".length;
-const ZCODE_FILE_CITATION_SYNTAX = {
-  allowSingleColon: true,
-  allowSmartQuotes: true,
-  allowTripleColon: true,
-} as const;
 
 export function extractZCodeFileCitationDirectives(content: string): ZCodeFileCitationDirective[] {
   return extractAssistantDirectives(
     content,
     ZCODE_FILE_CITATION_DIRECTIVE_NAME,
-    ZCODE_FILE_CITATION_SYNTAX,
+    MODEL_TOLERANT_DIRECTIVE_SYNTAX,
   ).map((directive) => ({
     start: directive.start,
     end: directive.end,
@@ -111,18 +108,14 @@ export function projectZCodeFileCitations(
     content,
     ZCODE_FILE_CITATION_DIRECTIVE_NAME,
     protectedRanges,
-    ZCODE_FILE_CITATION_SYNTAX,
+    MODEL_TOLERANT_DIRECTIVE_SYNTAX,
   );
   if (unclosedStart === null) {
     const prefixStart = findAssistantDirectivePrefixStart(
       content,
-      ["code-comment", ZCODE_FILE_CITATION_DIRECTIVE_NAME],
+      MODEL_TOLERANT_DIRECTIVE_NAMES,
       protectedRanges,
-      {
-        minimumSingleColonPrefixLength: ZCODE_FILE_CITATION_SINGLE_COLON_PREFIX_LENGTH,
-        singleColonDirectiveNames: [ZCODE_FILE_CITATION_DIRECTIVE_NAME],
-        tripleColonDirectiveNames: [ZCODE_FILE_CITATION_DIRECTIVE_NAME],
-      },
+      MODEL_TOLERANT_DIRECTIVE_PREFIX_OPTIONS,
     );
     return prefixStart === null
       ? { visibleText: content }

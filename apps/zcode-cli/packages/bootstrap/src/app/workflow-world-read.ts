@@ -291,12 +291,12 @@ interface WorldRunResult {
  *   1. **非零退出是值**。执行适配器把非零退出映射成 `status:"failed"` 且 `error` 缺席
  *      （node-execution-adapter-results.ts 的 statusFromExit/statusFailure），据此与
  *      spawn 失败 / 超时可靠区分。门控循环的常态路径不该走异常控制流。
- *   2. **没有运行期命令白名单**。授权只在编译期：cmd 必须是字面量（9003），脚本能跑的命令
- *      因此在提交前就全部可读、确认图逐条展示。这里曾经再拿一份 launch 时从种子脚本收集的
- *      `declaredRunCommands` 复验一遍（"只防接线错误"）——但补全（FillWorkflowHole）编译的是
- *      有效脚本，driver 手里的集合却还是种子那份，函数体里第一次出现的命令就被当"接线错误"
- *      拒掉了。lowering 跑的就是脚本自己的文本，补全的 code 也是有效脚本自己的 lowering，
- *      那份复验防不住任何真实情况，只多出一个要手工同步的第二数据源，故删除。
+ *   2. **driver 不持命令名单**。授权分三段：cmd 必须是字面量（9003）；确认窗展示命令集；引擎在
+ *      `readWorld` 准入时按同一份命令集（`collectWorldRunCommands().commands`，即
+ *      `EngineConfig.worldRunCommands`）核验每一条 run 请求——到了这里的命令都已经核验过。名单不放在
+ *      这一层：driver 拿不到完整的编译产物，补全之后手里那份就会过期，成了一个要手工同步的第二
+ *      数据源。修 bug（2026-12-01）：以前运行期没有任何复验，脚本能绕过 lowering 直接从宿主桥发
+ *      run，没被批准的命令因此静默执行。
  *   3. **超时无上限**。缺省 300s，脚本可任意加大（为真正长跑的测试设计）；
  *      cancel 仍是最后的控制。
  *

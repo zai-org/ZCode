@@ -37,8 +37,8 @@ describe("主循环打点（端到端）", () => {
         modelStreaming: "off",
         titleGeneration: { enabled: false },
         toolSearch: { mode },
-        // TaskOutput 是内置的 deferred 工具；local 还需要 DeferredToolCall 作为控制工具。
-        toolAllowlist: [TOOL_SEARCH_NAME, "DeferredToolCall", "Read", "TaskOutput"],
+        // TaskStop 是内置的 deferred 工具；local 还需要 DeferredToolCall 作为控制工具。
+        toolAllowlist: [TOOL_SEARCH_NAME, "DeferredToolCall", "Read", "TaskStop"],
       },
       {
         eventStore: createTestSessionEventStore(),
@@ -53,7 +53,7 @@ describe("主循环打点（端到端）", () => {
                   finishReason: "tool-calls",
                   usage: {},
                   toolCalls: [
-                    { id: "call_search", name: searchName, input: { query: "select:TaskOutput" } },
+                    { id: "call_search", name: searchName, input: { query: "select:TaskStop" } },
                   ],
                 };
               return { text: "done", finishReason: "stop", usage: {} };

@@ -25,6 +25,7 @@ import {
   SESSION_CREATION_COMMANDS_SQL,
   TASK_PROJECT_COLUMNS,
   TASK_WORKTREE_ROOT_SQL,
+  TASK_UNARCHIVED_AT_SQL,
 } from "#src/project-storage/schema.js";
 
 export type {
@@ -98,6 +99,12 @@ export const projectStorage: ProjectStorageContract = {
           appVersion: "3.18.0",
           touchedTables: ["tasks"],
           sql: TASK_WORKTREE_ROOT_SQL,
+        },
+        {
+          id: "0011_task_unarchived_at",
+          appVersion: "4.0.1",
+          touchedTables: ["tasks"],
+          sql: TASK_UNARCHIVED_AT_SQL,
         },
       ],
       {

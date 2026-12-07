@@ -27,7 +27,9 @@ for (const path of [
   collectorSource,
   join(dirname(memorySource), "recorder.ts"),
   join(root, "packages/shared/src/memoryDiagnostics.ts"),
-  join(root, "packages/shared/src/feedbackPrivacy.ts"),
+  join(root, "packages/shared/src/feedback-privacy/feedbackPrivacy.ts"),
+  join(root, "packages/shared/src/feedback-privacy/logRedaction.ts"),
+  join(root, "packages/shared/src/feedback-privacy/tokenCountKey.ts"),
   join(root, "packages/shared/src/agent-crash-diagnostic/agentCrashDiagnostic.ts"),
 ]) {
   report.sourceHashes[path.slice(root.length + 1)] = createHash("sha256")
@@ -221,7 +223,7 @@ for (const [name, budget] of [["full"], ["compact", 2 * 1024 * 1024]]) {
             `[2026-11-16 12:00:00] [warn] [pid:123] [resource] ${marker} ${JSON.stringify(fields)}\n`,
         )
         .join("") +
-      `[2026-11-16 12:00:00] [info] [probe] ${JSON.stringify({ password: secret, stderr: secret })}\n`;
+      `[2026-11-16 12:00:00] [info] [probe] ${JSON.stringify({ password: secret, apiKey: secret })}\n`;
     const { files, path } = await archiveCase(`runtime-${name}`, body, budget);
     const lines = files.get("logs/app.log")?.trim().split("\n");
     assert.equal(lines?.length, diagnostics.length + 1);
@@ -233,6 +235,67 @@ for (const [name, budget] of [["full"], ["compact", 2 * 1024 * 1024]]) {
     return { path, diagnosticRecords: diagnostics.length };
   });
 }
+await check("usage-counts-and-flags-retained", async () => {
+  // ZCT-2124401327008817152：只按键名脱敏会删掉全部用量计数和开关，诊断包无法证明压缩为何连续触发。
+  // 计数键按共享白名单 isTokenCountKeyName 保留；不在白名单里的 *Tokens（refreshTokens）仍按敏感键删除。
+  const usage = {
+    inputTokens: 812345,
+    cacheReadTokens: 798000,
+    usageInputTokens: 812345,
+    providerBaseTokenCount: 230001,
+    providerCacheReadTokens: 798000,
+    estimatedTokenCount: 24000,
+    inputBudgetTokens: 990000,
+    maxOutputTokens: 32000,
+    cache_read_input_tokens: 798000,
+    inputTokenDetails: { noCacheTokens: 14345, cacheReadTokens: 798000 },
+  };
+  const flags = {
+    hasAuthorization: true,
+    hasAccessToken: false,
+    totalTokensReminderEnabled: false,
+    token: null,
+  };
+  const cliRecord = { event: "compact.auto.started", context: { ...usage, threshold: 226000 } };
+  const credentials = {
+    apiKey: secret,
+    accessToken: secret,
+    refresh_tokens: [secret],
+    refreshTokens: 123456789012,
+    password: 135792468,
+    token: 246813579,
+    sessionToken: 975318642,
+  };
+  const numericSecrets = ["123456789012", "135792468", "246813579", "975318642", "864209753"];
+  const body = `${[
+    JSON.stringify({ ...cliRecord, flags }),
+    `[2026-11-22 14:54:15.649] [info] [probe] usage ${JSON.stringify(usage)}`,
+    `[2026-11-22 14:54:15.650] [info] [probe] credentials ${JSON.stringify(credentials)}`,
+    "[2026-11-22 14:54:15.651] [info] [probe] text inputTokens=812345 cacheReadTokens=798000",
+    "[2026-11-22 14:54:15.652] [info] [probe] text accessToken=864209753",
+    // 文本里看不出值在哪里结束：敏感键的值即使以布尔开头，也要删到分隔符，后面的凭据不能留下。
+    "[2026-11-22 14:54:15.653] [info] [probe] text hasAccessToken=false",
+    `[2026-11-22 14:54:15.654] [info] [probe] text password=true}${secret}`,
+  ].join("\n")}\n`;
+  const { files, path } = await archiveCase("usage-counts", body);
+  const lines = files.get("logs/app.log")?.trim().split("\n");
+  assert.equal(lines?.length, 7);
+  const jsonOf = (line) => JSON.parse(line.slice(line.indexOf("{")));
+  // 整行 JSON（CLI JSONL）按结构脱敏：敏感键下的布尔和 null 保留。
+  assert.deepEqual(jsonOf(lines[0]), { ...cliRecord, flags });
+  assert.deepEqual(jsonOf(lines[1]), usage);
+  assert.deepEqual(
+    jsonOf(lines[2]),
+    Object.fromEntries(Object.keys(credentials).map((key) => [key, "***REDACTED***"])),
+  );
+  assert.match(lines[3], / text inputTokens=812345 cacheReadTokens=798000$/);
+  assert.match(lines[4], / text accessToken=\*\*\*REDACTED\*\*\*$/);
+  assert.match(lines[5], / text hasAccessToken=\*\*\*REDACTED\*\*\*$/);
+  assert.match(lines[6], / text password=\*\*\*REDACTED\*\*\*$/);
+  const exported = [...files.values()].join("\n");
+  for (const value of [secret, ...numericSecrets]) assert.ok(!exported.includes(value));
+  return { path };
+});
 await check("error-header-leading-context", async () => {
   const { files, path } = await archiveCase(
     "leading-context",
@@ -354,11 +417,109 @@ for (const [name, size, budget] of [
 await check("small-log-crash-projection", async () => {
   const { files, path } = await archiveCase(
     "small",
-    errorLine + JSON.stringify({ event: "ordinary", stderr: secret, prompt: secret }) + "\n",
+    errorLine + JSON.stringify({ event: "ordinary", token: secret, apiKey: secret }) + "\n",
   );
   assert.ok(files.get("logs/app.log")?.includes(crashMarker));
   assert.ok(![...files.values()].join("\n").includes(secret));
   return { path };
+});
+// ZCT-2127738000349102080：上传包原先按工单正文的严格规则脱敏，私钥缺 END 时删到文件末尾、
+// CLI JSONL 的 message 全部删除、URL 路径一律删除。现在与手动导出共用日志脱敏，rollout 模型原文仍严格。
+await check("upload-redaction-matches-manual-export", async () => {
+  const base = join(output, "upload-redaction");
+  const appDir = join(base, "logs");
+  const cliDir = join(base, "cli-log");
+  const rolloutDir = join(base, "rollout");
+  for (const directory of [appDir, cliDir, rolloutDir]) await mkdir(directory, { recursive: true });
+  const kept = [
+    "[2026-12-01 19:38:36.400] [info] [main] after key line 1",
+    "[2026-12-01 19:40:00.000] [warn] [main] after key line 2",
+    "[2026-12-01 20:13:00.000] [info] [main] after key line 3",
+  ];
+  await writeFile(
+    join(appDir, "main.log"),
+    [
+      // 使用 FAKE_SECRET 占位标记测试缺 END 的单行私钥头脱敏，避免触发开源私钥门禁。
+      `[2026-12-01 19:38:36.348] [debug] [pid:78844] [main] cert -----BEGIN RSA PRIVATE KEY----- FAKE_SECRET ${secret}`,
+      ...kept,
+      `[2026-12-01 20:13:01.000] [info] [main] login password=${secret} ok`,
+      `[2026-12-01 20:13:02.000] [info] [main] request Authorization: Bearer ${secret}`,
+      `[2026-12-01 20:13:03.000] [info] [main] GET https://api.example.com/v1/chat/completions?access_token=${secret}&page=2`,
+      `[2026-12-01 20:13:04.000] [info] [main] db postgres://u:${secret}@db.example.com/app`,
+    ].join("\n") + "\n",
+  );
+  const cliLines = [
+    { level: "info", message: "compact started for session s1", inputTokens: 812345 },
+    { level: "info", message: `login password=${secret}`, token: secret },
+    {
+      level: "debug",
+      message: "provider request",
+      data: { url: `https://api.example.com/v1/chat/completions?access_token=${secret}` },
+      headers: { Authorization: `Bearer ${secret}` },
+      dsn: `postgres://u:${secret}@db.example.com/app`,
+    },
+  ];
+  await writeFile(
+    join(cliDir, "cli.jsonl"),
+    cliLines.map((line) => JSON.stringify(line)).join("\n") + "\n",
+  );
+  const modelText = "E2E_MODEL_IO_PRIVATE_TEXT";
+  await writeFile(
+    join(rolloutDir, "model-io-1.jsonl"),
+    JSON.stringify({ type: "request", messages: [{ role: "user", content: modelText }] }) + "\n",
+  );
+  const result = await createFeedbackDiagnosticArchive({
+    sources: [
+      { directory: appDir, archivePrefix: "logs" },
+      { directory: cliDir, archivePrefix: ".zcode/cli/log" },
+      { directory: rolloutDir, archivePrefix: ".zcode/cli/rollout", contentPolicy: "model-io" },
+    ],
+    outputRootDir: join(output, "archives", "upload-redaction"),
+  });
+  const files = await unzip(result.path);
+  const appLines = files.get("logs/main.log")?.trim().split("\n");
+  // 缺 END 的私钥只删到本行末尾，后面的日志行全部保留，行前缀也保留。
+  assert.equal(appLines?.length, 8);
+  assert.equal(
+    appLines[0],
+    "[2026-12-01 19:38:36.348] [debug] [pid:78844] [main] cert ***REDACTED***",
+  );
+  assert.deepEqual(appLines.slice(1, 4), kept);
+  assert.match(appLines[4], / login password=\*\*\*REDACTED\*\*\* ok$/);
+  assert.match(appLines[5], /Authorization: Bearer \*\*\*REDACTED\*\*\*$/);
+  // URL 路径保留，只删令牌 query 的值。
+  assert.match(
+    appLines[6],
+    /GET https:\/\/api\.example\.com\/v1\/chat\/completions\?access_token=\*\*\*REDACTED\*\*\*&page=2$/,
+  );
+  assert.match(
+    appLines[7],
+    /postgres:\/\/\*\*\*REDACTED\*\*\*:\*\*\*REDACTED\*\*\*@db\.example\.com\/app$/,
+  );
+  const cli = files
+    .get(".zcode/cli/log/cli.jsonl")
+    ?.trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  assert.equal(cli?.length, 3);
+  // message 字段保留，计数键保留，凭据删除。
+  assert.deepEqual(cli[0], cliLines[0]);
+  assert.equal(cli[1].message, "login password=***REDACTED***");
+  assert.equal(cli[1].token, "***REDACTED***");
+  assert.equal(cli[2].message, "provider request");
+  assert.equal(
+    cli[2].data.url,
+    "https://api.example.com/v1/chat/completions?access_token=***REDACTED***",
+  );
+  assert.equal(cli[2].headers.Authorization, "***REDACTED***");
+  assert.equal(cli[2].dsn, "***REDACTED***");
+  // rollout 模型原文仍按严格规则删除正文。
+  const rollout = files.get(".zcode/cli/rollout/model-io-1.jsonl");
+  assert.ok(rollout, "rollout entry missing");
+  assert.ok(!rollout.includes(modelText));
+  const exported = [...files.values()].join("\n");
+  assert.ok(!exported.includes(secret));
+  return { path: result.path };
 });
 await check("old-log-reason", async () => {
   const { files } = await archiveCase("old", errorLine, undefined, { yesterday: true });

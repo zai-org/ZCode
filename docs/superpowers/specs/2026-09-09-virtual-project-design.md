@@ -948,11 +948,9 @@ D2 原生拖拽：task 行同时服务 workbench 复制和项目归属移动，d
 置顶项目名称右侧不再常显钉子。支持 hover 的设备上，鼠标进入项目行时，左侧原图标在同一个 `size-4` 槽位切换为 Pin，移出恢复当前文件夹或远程连接图标；未置顶项目和无 hover 的触屏保持原图标。通过 CSS 派生显示，不新增状态或改变标题展开、拖拽及菜单置顶操作。验收覆盖置顶／未置顶、移入／移出、多目录展开态、远程图标、深浅主题和窄屏，文字与操作按钮位置不跳动。
 
 2026-10-13 多目录图标：本地项目直接按当前 `project.roots.length > 1` 显示多目录标识，
-不按任务数、打开 tab 数或当前 cwd 推断。0/1 个 root 使用 Folder / FolderOpen，多个 root
-使用 Lucide Folders / 对应的 FoldersOpen；打开版保留叠放轮廓并展开前层文件夹。
-侧栏按现有展开态选择开/关图标；composer 当前项目 chip 和项目选项使用收起图标，
-不新增菜单开合语义。两处共用图标组件，roots 更新后直接重绘，无独立缓存或持久化字段。
-远程项目继续使用既有连接状态/云图标。尺寸、线宽、主题色和可访问名称沿用所在控件。
+不按任务数、打开 tab 数或当前 cwd 推断。0/1 个 root 使用 Folder，多个 root 使用 Lucide Folders；不随展开收起变化。
+侧栏、顶部与 composer 共用图标组件，worktree 独立标识；顶部 Git 浮层见 [顶部目录规格](../../ui/workspace-header-structure.md)。组件，roots 更新后直接重绘，无独立缓存或持久化字段。
+远程项目侧栏和顶部同样使用目录数量图标；既有连接状态/云图标移到设备信息旁独立展示，composer 远程入口保持原状。尺寸、线宽、主题色和可访问名称沿用所在控件。
 验收覆盖 0/1/多 root、侧栏展开/收起、composer 当前项/候选及 roots 由多变单；
 复用 VP14 桌面和 VP13 手机用例，在深浅主题检查实际图形与项目选择路径。
 
@@ -1022,7 +1020,7 @@ subscribe in flight -> runtime available/restart -> old ACK rejected
 
 ## 2026-09-11 用户 UI 纠偏与迁移补充（覆盖旧 UI 裁决）
 
-- 沿用本项目的项目行和分区交互，恢复项目/任务折叠、分区拖动顺序与 hover 操作，沿用原偏好。项目区新增为 Plus，任务新增为 MessageCirclePlus。时间线能力保留但暂不展示入口；项目排序移入标题右键菜单。项目行不显示独立箭头，以 Folder/FolderOpen 表达折叠状态；hover/focus/touch 保留“更多、查看文件、新建任务”三个按钮。右键包含查看文件、新建任务与更多菜单的全部操作，兼容键盘菜单键/Shift+F10 与触屏长按。
+- 沿用本项目的项目行和分区交互，恢复项目/任务折叠、分区拖动顺序与 hover 操作，沿用原偏好。项目区新增为 Plus，任务新增为 MessageCirclePlus。时间线能力保留但暂不展示入口；项目排序移入标题右键菜单。项目行不显示独立箭头，目录图标只表达 root 数量，不再表达折叠状态；hover/focus/touch 保留“更多、查看文件、新建任务”三个按钮。右键包含查看文件、新建任务与更多菜单的全部操作，兼容键盘菜单键/Shift+F10 与触屏长按。
 - 创建向导先选本地/远端，再填名称和源文件夹。名称使用文件夹图标组合输入，源文件夹使用整块可点击添加区；路径输入仅属于目录浏览器。0 root 项目仍合法。远端可选择已保存连接或在向导内添加连接，选择已有项目或创建远端项目；侧栏不提供独立“添加连接”。
 - 名称聚焦沿用当前表单的共享 Input：边框和背景使用 DESIGN.md 的 focused token，不另叠 outline 或父容器焦点环。自动聚焦、鼠标点击和 Tab 返回均遵守此规则，深浅主题、窄屏及强制颜色模式一致。`ui-shell/manual-review/pending/command-center-focus.test.ts` 的 DIALOG-FOCUS-01 验证共享创建弹窗，并用取消退出，不写入项目。
 - 复用现有连接对话框、目录浏览器和 Host 服务，不创建 workspace tab 或 Agent 来浏览目录。连接归连接管理器，表单只持有草稿，保存归所属 Host；取消/切换目标后拒绝迟到 UI 结果。只有显式选中已有项目或新项目保存成功才添加本机入口。桌面 continuous 与手机 replayable 不变。
@@ -1256,6 +1254,23 @@ Host 首轮/定时扫描 → SettingService.get → 锁内重读旧配置
 验收 AMT05：旧配置开启、存在超期会话 → 冷启动 → 开关关闭、天数保留、会话仍在；手动开启 → 旧会话归档；再次冷启动 → 开关保持开启。单测覆盖新配置、旧开关各取值、重复迁移、并发读写、独立 Host 设置及迁移落盘失败；E2E 复用 AMT02 的隔离历史 fixture，保持 pending。
 
 验证：macOS Electron `desktop-e2e-20261014095631138-p83694-9cfbd531c2af7be8` 2/2 通过，覆盖旧配置冷启动关闭、手动开启后的真实 SQLite 归档、第二次冷启动保留开启，以及既有标题/置顶/未读路径。截图与 Host 日志确认仅在手动开启后归档两条超期会话。根增量单测 1432 文件 / 16280 项通过、6 项跳过，root/E2E typecheck、lint、架构与 fixture check 通过。真实手机配对、SSH/WSL 和 Windows/Linux GUI 未实测；独立 Host 配置隔离由服务单测覆盖，用例保持 pending。
+
+### 取消归档后不被自动归档拉回（2026-11-24）
+
+用户反馈：任务列表里「取消归档」后很快又被归档。复现（真实 `TaskIndexRepo` + `ProjectRepository`）：开启自动归档后，CLI 最后活动早于保留期的任务被扫描归档；手动取消归档只把 `archived` 写回 0，`cli_updated_at` 按 I6 不变，下一轮扫描（每 5 分钟、设置变更补扫或重启首轮）仍满足判据，又被写回 `archived=1`。手动取消归档和自动归档两个写者都写 Host 的 `archived`，但扫描判据不认识用户的取消归档。
+
+- 取消归档视为一次用户活动：Host 组织态新增 `tasks.unarchived_at`（可空，加法迁移 `0011_task_unarchived_at`）。只在 `archived` 由 1 变 0 的那次 `updateTaskState` 写 `Date.now()`；重复请求、置顶、未读、导入等其他写入不改它。它只供自动归档判据使用，不进排序，不改任何 `cli_*` 列。
+- `archiveInactive` 判据补一条：`coalesce(unarchived_at, 0) < now − N 天`。即「CLI 最后活动」与「最后一次手动取消归档」都早于保留期才自动归档。取消归档后保留期内不再被拉回；之后仍无活动，才按原规则再次归档。
+- 不加超时、重试或 UI 兜底；手动归档、自动归档、置顶与运行中例外、扫描触发点均不变。降级到旧版本时新列被忽略，旧版本行为与修复前相同。
+
+```text
+手动取消归档 ─► updateTaskState(archived 1→0) ─► archived=0, unarchived_at=now
+                                                      │
+扫描（启动首轮 / 每 5 分钟 / 设置变更）─► archiveInactive：
+   cli_updated_at < cutoff ∧ coalesce(unarchived_at,0) < cutoff ∧ 其余条件不变 ─► archived=1
+```
+
+验收 AMT07：开启七天归档、28 天前任务已被自动归档 → 归档管理取消归档 → 设置变更补扫（以同样超期的哨兵任务被归档证明扫描已执行）后仍未归档 → 重启首轮扫描后仍未归档且在侧栏可见。AMT06：自动归档的超期会话在归档管理永久删除，Host 行与 CLI 会话均移除。
 
 ## 侧栏搜索与视图切换（2026-09-15，SBV01–SBV06）
 

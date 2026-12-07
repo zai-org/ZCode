@@ -75,6 +75,28 @@ export interface UsageEntitlementRequest {
   allowEnvApiKey?: boolean;
 }
 
+export interface CodingPlanCreditsRequest {
+  preferredProviderId: string;
+  accountAccess: ZCodeProviderAccountAccess | ZCodeAccountAccess;
+}
+
+export interface CodingPlanCreditsSnapshot {
+  generatedAt: number;
+  /** null 表示读取失败；无可用包由 packageCount=0 表示。 */
+  balance: {
+    remainingPercent: number | null;
+    packageCount: number;
+    nearestExpireTime: string | null;
+  } | null;
+  /** 未知资格时不能启用购买。购买与记录由官网内嵌页承载。 */
+  purchase: {
+    purchasable: boolean;
+    maxPurchaseNum: number;
+    subscriptionVersion: string | null;
+    hasProducts: boolean;
+  } | null;
+}
+
 export interface UsageEntitlementSnapshot {
   generatedAt: number;
   /** 当前额度响应的服务端时间（毫秒）；与本地快照生成时间 generatedAt 分离。 */

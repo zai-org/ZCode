@@ -67,7 +67,7 @@ describe("ToolSearch 动态目录（Runtime / HTTP 集成）", () => {
               .filter((line) => line === "TodoRead"),
           ).toHaveLength(1);
           expect(deltas(await driver.history())).toEqual([
-            { addedNames: ["TaskOutput"], removedNames: [], readdedNames: [] },
+            { addedNames: ["TaskStop"], removedNames: [], readdedNames: [] },
             { addedNames: ["TodoRead"], removedNames: [], readdedNames: [] },
           ]);
           await driver.turn("E2E_TOOLSEARCH_CATALOG_STABLE");
@@ -104,12 +104,12 @@ describe("ToolSearch 动态目录（Runtime / HTTP 集成）", () => {
         expect(summaries).toBe(1);
         expect(deltas(await driver.history())).toEqual([
           { addedNames: ["TodoRead"], removedNames: [], readdedNames: [] },
-          { addedNames: ["TaskOutput"], removedNames: [], readdedNames: [] },
+          { addedNames: ["TaskStop"], removedNames: [], readdedNames: [] },
         ]);
         for (let pass = 0; pass < 2; pass++) {
           const last = fixture.requests.at(-1)!.body;
           expect(text(last)).toContain("E2E_TOOLSEARCH_CATALOG_SUMMARY");
-          for (const name of ["TaskOutput", "TodoRead"]) {
+          for (const name of ["TaskStop", "TodoRead"]) {
             expect(
               text(last)
                 .split("\n")
@@ -136,32 +136,32 @@ describe("ToolSearch 动态目录（Runtime / HTTP 集成）", () => {
       try {
         fixture.setResponse((body, response) => reply(fixture, response, body));
         await driver.turn("E2E_TOOLSEARCH_CATALOG_INITIAL");
-        await driver.catalog("TaskOutput", "resident");
+        await driver.catalog("TaskStop", "resident");
         await driver.turn("E2E_TOOLSEARCH_CATALOG_RESIDENT");
         expect(
-          fixture.requests.at(-1)!.body.tools?.find((tool) => tool.name === "TaskOutput"),
+          fixture.requests.at(-1)!.body.tools?.find((tool) => tool.name === "TaskStop"),
         ).toBeDefined();
         expect(
-          fixture.requests.at(-1)!.body.tools?.find((tool) => tool.name === "TaskOutput")
+          fixture.requests.at(-1)!.body.tools?.find((tool) => tool.name === "TaskStop")
             ?.defer_loading,
         ).toBeUndefined();
         expect(deltas(await driver.history())).toHaveLength(1);
-        await driver.catalog("TaskOutput", "deferred");
+        await driver.catalog("TaskStop", "deferred");
         await driver.turn("E2E_TOOLSEARCH_CATALOG_DEFERRED");
-        expect(
-          fixture.requests.at(-1)!.body.tools?.some((tool) => tool.name === "TaskOutput"),
-        ).toBe(false);
+        expect(fixture.requests.at(-1)!.body.tools?.some((tool) => tool.name === "TaskStop")).toBe(
+          false,
+        );
         expect(text(fixture.requests.at(-1)!.body)).not.toContain("no longer available");
-        await driver.catalog("TaskOutput", "absent");
+        await driver.catalog("TaskStop", "absent");
         await driver.turn("E2E_TOOLSEARCH_CATALOG_REMOVED");
-        expect(deltas(await driver.history()).at(-1)?.removedNames).toEqual(["TaskOutput"]);
+        expect(deltas(await driver.history()).at(-1)?.removedNames).toEqual(["TaskStop"]);
         expect(text(fixture.requests.at(-1)!.body)).toContain("no longer available");
-        await driver.catalog("TaskOutput", "deferred");
+        await driver.catalog("TaskStop", "deferred");
         await driver.turn("E2E_TOOLSEARCH_CATALOG_RESTORED");
         expect(deltas(await driver.history()).at(-1)).toEqual({
-          addedNames: ["TaskOutput"],
+          addedNames: ["TaskStop"],
           removedNames: [],
-          readdedNames: ["TaskOutput"],
+          readdedNames: ["TaskStop"],
         });
         expect(text(fixture.requests.at(-1)!.body)).toContain("available again");
         await driver.turn("E2E_TOOLSEARCH_CATALOG_STABLE");

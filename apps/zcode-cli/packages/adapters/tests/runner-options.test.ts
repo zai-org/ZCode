@@ -42,7 +42,13 @@ describe("shouldIncludeStreamResponseBody", () => {
 });
 
 describe("isOpenCodeGoBaseUrl", () => {
-  it.each(["https://opencode.ai/zen/go/v1", "https://api.opencode.ai/zen/go/v1/"])(
+  it.each([
+    "https://opencode.ai/zen/go/v1",
+    "https://api.opencode.ai/zen/go/v1/",
+    // 2026-12-01：Go 统一入口 /inference/go/，Gemini 路径不带会话头会返回 MissingSessionID。
+    "https://opencode.ai/inference/go/google/v1beta",
+    "https://opencode.ai/inference/go",
+  ])(
     "matches OpenCode Go host and path boundaries: %s",
     (baseURL) => {
       expect(isOpenCodeGoBaseUrl(baseURL)).toBe(true);
@@ -53,6 +59,9 @@ describe("isOpenCodeGoBaseUrl", () => {
     "https://opencode.ai/zen/v1",
     "https://opencode.ai/zen/go/v2",
     "https://opencode.ai.example/zen/go/v1",
+    // Zen 的 /inference/<provider>/ 不是 Go，不能因为前缀相似误发。
+    "https://opencode.ai/inference/google/v1beta",
+    "https://opencode.ai/inference/gopher/v1",
     "not a url",
     undefined,
   ])("rejects unrelated OpenCode endpoints: %s", (baseURL) => {

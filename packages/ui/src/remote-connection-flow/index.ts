@@ -53,6 +53,7 @@ import { logger } from "@/logger.js";
 import {
   classifyRemoteConnectionError,
   formatRemoteConnectionError,
+  formatRemoteWorkspaceActionError,
   getRemoteDevicePresentationInput,
   resolveRemoteConnectionPresentation,
 } from "@/lib/remoteConnectionPresentation.js";
@@ -330,9 +331,21 @@ export function useRemoteConnectionFlow(options: RemoteConnectionFlowOptions) {
     upgradeProfileId ??
     downgradeProfileId ??
     (reinstallUpdating ? (reinstallProfile?.profileId ?? null) : null);
+  // 正在展示项目入口交接来的失败（未重新拨号）。
+  const showingInitialFailure =
+    !connectingRequestId && Boolean(initialFailure) && rawError === initialFailure?.message;
+  // Bug 原因（ZCT-2128112285624803328）：远端升级失败后从侧栏项目重开向导，向导只读交接日志；
+  // 侧栏入口不带日志，于是连接日志 0 行，失败阶段也推断不出，错误挂在“建立通道”下，像 SSH 连不上。
+  // 修复：交接没有日志时读 Host 该线路的最近日志（唯一 owner，规格允许重开后读取）；
+  // 线路沿用“重试”的定位规则。有进行中的更新时只展示更新日志，避免同一份日志出现两次。
+  const failureLogProfileId =
+    !updateProfileId && showingInitialFailure && !initialFailure?.logs?.length
+      ? (initialFailure?.profileId ?? reinstallProfile?.profileId ?? null)
+      : null;
+  const hostLogProfileId = updateProfileId ?? failureLogProfileId;
   const { logsByProfileId: sourceOperationLogs } = useSourceServerOperationLogs(
     sourceManagement,
-    updateProfileId ? [updateProfileId] : [],
+    hostLogProfileId ? [hostLogProfileId] : [],
   );
   // R3 §6.3：更新是否处于可取消的本机阶段只读 Host 快照，Renderer 不按日志阶段自行推断。
   const updateCancelable =
@@ -396,14 +409,14 @@ export function useRemoteConnectionFlow(options: RemoteConnectionFlowOptions) {
     [recognizedSourceServerId, sourceManagementSnapshot],
   );
   const visibleConnectionLogs = useMemo(() => {
-    const updateLogs = updateProfileId ? (sourceOperationLogs[updateProfileId] ?? []) : [];
+    const hostLogs = hostLogProfileId ? (sourceOperationLogs[hostLogProfileId] ?? []) : [];
     return [
       ...(connectingRequestId
         ? connectionLogs
-        : rawError === initialFailure?.message
+        : showingInitialFailure
           ? (initialFailure?.logs ?? [])
           : []),
-      ...updateLogs.map((entry, index) => ({
+      ...hostLogs.map((entry, index) => ({
         id: `source-update-${entry.timestamp}-${entry.phase}-${index}`,
         level: entry.level,
         message: `[source-server:${entry.phase}] ${entry.message}${
@@ -422,11 +435,11 @@ export function useRemoteConnectionFlow(options: RemoteConnectionFlowOptions) {
   }, [
     connectionLogs,
     connectingRequestId,
+    hostLogProfileId,
     initialFailure,
-    rawError,
     locale,
+    showingInitialFailure,
     sourceOperationLogs,
-    updateProfileId,
   ]);
   const quickOpenDirectoryData = useMemo(() => {
     if (!recognizedSourceServerId || !sourceManagementSnapshot) {
@@ -964,7 +977,7 @@ export function useRemoteConnectionFlow(options: RemoteConnectionFlowOptions) {
               return;
             }
             // 历史目录可能已被删除或权限变化；保留连接并回退目录浏览器，不能把快速入口变成死路。
-            setError(getErrorMessage(selectionError));
+            setError(formatRemoteWorkspaceActionError(selectionError, intl.formatMessage));
           }
         }
         const completionState = getRemoteConnectionCompletionDialogState("success", {
@@ -1468,13 +1481,14 @@ export function useRemoteConnectionFlow(options: RemoteConnectionFlowOptions) {
           setCurrentStep(failureState.step);
           updateConnectingRequestId(null);
         }
-        setError(getErrorMessage(selectionError));
+        setError(formatRemoteWorkspaceActionError(selectionError, intl.formatMessage));
       } finally {
         if (entryEpochRef.current === epoch) resetDirectorySelectionState();
       }
     },
     [
       connectedSessionId,
+      intl,
       localWorkspacePath,
       onSelectProject,
       resetDirectorySelectionState,

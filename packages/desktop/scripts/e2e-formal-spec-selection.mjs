@@ -49,17 +49,17 @@ export function isSshFormalSpec(spec) {
   );
 }
 
+export function isDedicatedFixtureFormalSpec(spec) {
+  const normalized = spec.replaceAll("\\", "/");
+  return dedicatedFormalSpecs.some((candidate) => normalized.endsWith(`/test/e2e/${candidate}`));
+}
+
 /** 默认正式集合的环境准入：队列 case 要 harness，尚未入队的 ssh-remote 只要凭据。 */
 export function isFormalSpecAdmittedByEnvironment(spec, env) {
   // 场景 glob 会递归命中候选；分片展开为显式文件前必须排除，不能把目录迁移当作转正。
   if (spec.replaceAll("\\", "/").includes("/manual-review/")) return false;
   // 普通 SSH 容器不代表具备 systemd、真实账号、故障注入或旧版构建；专项仅接受逐文件定向运行。
-  if (
-    dedicatedFormalSpecs.some((candidate) =>
-      spec.replaceAll("\\", "/").endsWith(`/test/e2e/${candidate}`),
-    )
-  )
-    return false;
+  if (isDedicatedFixtureFormalSpec(spec)) return false;
   if (isRemoteQueueFormalSpec(spec)) return hasSshHarnessE2EEnvironment(env);
   if (isSshFormalSpec(spec)) return hasRequiredSshE2EEnvironment(env);
   return true;

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200" viewBox="0 0 320 200">
+  <rect width="320" height="200" fill="#2563eb"/>
+  <circle cx="160" cy="100" r="60" fill="#fbbf24"/>
+  <text x="160" y="190" font-size="16" text-anchor="middle" fill="#fff">ZCode open file sample</text>
+</svg>

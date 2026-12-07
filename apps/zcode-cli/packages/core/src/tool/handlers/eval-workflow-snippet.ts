@@ -244,6 +244,10 @@ function resolveTraceContext(context: ToolExecutionContext): TraceContext {
  * 回归曾实测复现）。命令集用户可直接读自
  * 入参代码（cmd 是编译期字面量，这正是字面量规则买到的可读性）。
  *
+ * 「没有 world.run 站点就 proceed」不是 fail-open，前提在引擎（修 bug 2026-12-01）：脚本是任意
+ * TypeScript，能绕过 lowering 直接从宿主桥发 run，静态扫描扫不全这样的代码。引擎按同一次编译的
+ * 命令集核验每一条 run 请求，脚本没声明的命令以 `UndeclaredWorldRun` 让整个 run 失败、不执行
+ * （@zcode/dynamic-workflow 的 readWorld）。这里只负责诚实地报出字面量命令集。
  * 这里的编译与端口侧的编译是两次（gate 在 core、执行在 bootstrap，ts.Program 不跨包共享）；
  * snippet 体量小，两次编译的代价换来 gate 不依赖端口在场。
  */

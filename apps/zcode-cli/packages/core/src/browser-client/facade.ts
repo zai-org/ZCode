@@ -25,13 +25,28 @@ import {
   loadBrowserApiManifest,
   type BrowserApiManifest,
 } from "./manifest.js";
-import { selectBrowserForUrl, selectDefaultBrowser, selectTabForUrl } from "./selection.js";
+import {
+  defaultBrowserPreference,
+  isPreferredBrowser,
+  selectBrowserForUrl,
+  selectDefaultBrowser,
+  selectTabForUrl,
+} from "./selection.js";
 import {
   configurePlaywrightObjectWrapper,
   createPlaywrightAPI,
   type PlaywrightAPI,
 } from "./playwright.js";
 import { BrowserCommandError, base64ToBytes, expectOk, expectPayload } from "./result.js";
+
+function defaultBrowserUnavailableMessage(browserName: string): string {
+  return (
+    `The user set their own ${browserName} as the default browser for AI tasks, but ${browserName} is not connected. ` +
+    `Tell the user to connect ${browserName} in Settings → Browser Use → Default browser ` +
+    "(Chinese UI: 设置 → 浏览器控制 → 默认浏览器) and stop. " +
+    "Do not switch to the in-app browser or another browser unless the user explicitly asks for it."
+  );
+}
 
 export type BrowserExecuteFn = (command: BrowserCommand) => Promise<BrowserCommandResult>;
 export type BrowserAvailabilityGuard = () => void;
@@ -1040,6 +1055,26 @@ export class BrowsersFacade {
     return await this.transport.list();
   }
 
+  private async listForDefaultSelection(): Promise<BrowserInfo[]> {
+    const infos = await this.listAvailable();
+    const browserName = defaultBrowserPreference(infos);
+    if (browserName && !infos.some((info) => isPreferredBrowser(info, browserName))) {
+      throw new BrowserCommandError(
+        { method: "list" },
+        {
+          ok: false,
+          elapsedMs: 0,
+          error: {
+            code: "backend_unavailable",
+            message: defaultBrowserUnavailableMessage(browserName),
+          },
+        },
+        "backend_unavailable",
+      );
+    }
+    return infos;
+  }
+
   async list(): Promise<BrowserDescriptor[]> {
     return (await this.listAvailable()).map(
       ({ generation: _generation, ...descriptor }) => descriptor,
@@ -1070,7 +1105,7 @@ export class BrowsersFacade {
   }
 
   async getDefault(): Promise<Browser> {
-    const info = selectDefaultBrowser(await this.listAvailable());
+    const info = selectDefaultBrowser(await this.listForDefaultSelection());
     if (!info) {
       return this.get("__no_browser_backend__");
     }
@@ -1078,7 +1113,7 @@ export class BrowsersFacade {
   }
 
   async getForUrl(url: string): Promise<Browser> {
-    const infos = await this.listAvailable();
+    const infos = await this.listForDefaultSelection();
     if (infos.length === 0) {
       return this.get("__no_browser_backend__");
     }

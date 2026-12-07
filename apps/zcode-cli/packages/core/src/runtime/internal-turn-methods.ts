@@ -263,6 +263,7 @@ export interface AgentRuntimeTurnMethods {
     traceContext?: TraceContext;
   }): Promise<void>;
   hasRunningBackgroundTasks(): boolean;
+  hasRuntimeTask(taskId: string): boolean;
   getSessionId(): SessionId;
   listWorkspaceCheckpoints(options?: { limit?: number }): Promise<WorkspaceCheckpointSummary[]>;
   forkWorkspaceFromCheckpoint(options?: {
@@ -385,6 +386,7 @@ export interface AgentRuntimeTurnMethods {
       clientId?: string;
       intent?: TurnInputIntentMetadata;
       executionKind?: TurnExecutionKind;
+      goalBoundary?: import("@zcode/contracts").StableForkGoalBoundaryMetadata;
       epilogueStart?: number;
     },
   ): Promise<void>;

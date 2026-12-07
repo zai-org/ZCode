@@ -144,7 +144,8 @@ interface CreateWorkflowOutput {
 ```
 
 When a run starts, the response tells the model the run id, that the result will arrive as
-a notification, and not to wait for it or poll it with `TaskOutput`.
+a notification, and not to wait for it or poll it. The main agent has no `TaskOutput`
+(2026-11-20: only workflow actors register it); it ends its turn and the notification wakes it.
 
 ### From call to run
 
@@ -2326,8 +2327,8 @@ it is exactly what an `AmendWorkflow` that omits `max_concurrency` would inherit
 `subagentModel` says nothing for the same reason from its own side: a run whose subagents
 follow the session model has nothing to report, and the canonical string is present only when
 the run chose one, which again is exactly what an `AmendWorkflow` that omits `subagent_model`
-would inherit. An unknown id is `run_not_found`. The tool never waits; `TaskOutput` is the
-waiting tool for runs this session started.
+would inherit. An unknown id is `run_not_found`. The tool never waits. To wait for a run this
+session started, the main agent ends its turn: the completion notification wakes it.
 
 `phases`, `subagents` and `health` are what turn the counts above into a situation report:
 where the run is, what each subagent is doing right now, and whether any of it is moving.
@@ -2809,8 +2810,25 @@ the row explains.
 **When it takes effect.** The same rule as a server flip: sessions created or resumed after
 the change get the new tool surface, and live sessions keep the one they have. The CLI-wide
 fact does change at once: the Host re-sends `workspace/updateDynamicWorkflowPolicy` to every
-live CLI, with `enabled: false` when the choice is `disabled`, so the slash catalog of drafts
-prepared afterwards drops or regains `workflow` (and with it the composer's plus-menu entry).
+live CLI, with `enabled: false` when the choice is `disabled`, so the slash catalog drops or
+regains `workflow` (and with it the composer's plus-menu entry).
+
+An open draft that has not sent its first message is not a live session in this sense, even
+though its pre-warmed session already exists in the CLI. Once the Host has taken the choice,
+the renderer marks every workspace's draft as stale: the pane discards the pre-warmed
+session and creates a new one, and the workspace's slash catalog is cleared and read again.
+Without this, a draft opened before the change keeps both snapshots of the old mode: its
+first message runs with the old tool surface, and its `/` panel still offers `workflow` (or,
+when the session was rebuilt for another reason but the catalog was not, offers a command
+the session no longer expands, so the model receives the raw `/workflow` text). A catalog
+read that was already in flight when the draft was marked stale is dropped, not written.
+
+The Host orders the two reads after the re-send. Before it sends a session create or resume,
+or a `workspace/readPresentation`, to a CLI, it waits for the policy re-send already queued
+for that CLI. Both reads depend on the CLI's cached policy (a create for a `disabled` choice
+carries no workflow fields, see DWG-02), and the re-send is queued before
+`syncDynamicWorkflowUserMode` returns, so a read the renderer issues after that call can never
+reach the CLI ahead of the policy it must see.
 The renderer's availability snapshot is reloaded as soon as the Host has taken the choice,
 so the 「工作流」 title word, the Resume affordances and the hub follow the new effective mode
 without waiting for any CLI. The snapshot is the Host's own result (offer and choice); no CLI
@@ -2959,8 +2977,9 @@ enabling the hub fixture must not change unrelated specs or the fail-closed prod
 | DWG-20 | Host: with a latched offer `alwaysOn`, a stored choice `onDemand` makes the next session create carry `dynamicWorkflowMode: "onDemand"` without a new server read; a choice `disabled` makes it carry no workflow fields; an offer read that threw latches `onDemand` (source `default`), so with no choice the policy is `enabled: true` with mode `onDemand` and session create carries `dynamicWorkflowMode: "onDemand"`, and a stored choice `disabled` still turns it off; with a latched offer `disabled` a stored choice `alwaysOn` sends the policy `enabled: true` and makes session create carry the mode; without an offer resolver the choice is ignored; `syncDynamicWorkflowUserMode` re-sends the policy to every live workspace (`enabled: false` for `disabled`) only when the effective mode changed, in call order, and resolves without waiting for any CLI to answer |
 | DWG-21 | Desktop-attached remote Host: without a local settings resolver it applies the last pushed value; the desktop pushes the settings value when it builds the remote workspace services and forwards later changes to live remote connections |
 | DWG-22 | UI Settings row: absent while loading, on failure, and for a snapshot with no readable `offeredMode` (an older Host), where the hub's settings button is absent too; present under an offer `disabled`, showing 关闭 with the tag; with an offer `disabled` and a choice `alwaysOn` the hub shows its settings button; shows the effective mode; the 「默认」 tag sits on the offered mode; picking the offered mode writes `""`, picking another writes that mode; the store reloads after a change |
-| DWG-23 | Desktop E2E against a mock `/client/configs` sending `alwaysOn`: the row shows 始终开启 with the tag; choosing 关闭 removes the 「工作流」 title word at once and keeps it away (it does not wait for a busy CLI) and, in a new draft, the plus-menu entry; choosing 始终开启 again clears the stored value. Offer `disabled`: the row shows 关闭 with the tag; choosing 始终开启 stores it and brings back the 「工作流」 tab and, in a new draft, the plus-menu entry |
+| DWG-23 | Desktop E2E against a mock `/client/configs` sending `alwaysOn`: the row shows 始终开启 with the tag; choosing 关闭 removes the 「工作流」 title word at once and keeps it away (it does not wait for a busy CLI) and, in the draft that was already open and whose `/` panel offered `workflow` before the change, the `/` panel entry and the plus-menu entry; choosing 始终开启 again clears the stored value. Offer `disabled`: the row shows 关闭 with the tag; choosing 始终开启 stores it and brings back the 「工作流」 tab and, in a new draft, the plus-menu entry |
 | DWG-24 | Desktop E2E against a mock `/client/configs` answering HTTP 500 (the status endpoint shows the Host asked): with no stored choice, the plus menu has 「工作流」 after 「目标」, the `/` panel has `workflow` after `goal`, and the automations page shows 「自动化 / 工作流」; then, in a new session, a plain first turn's model request carries the tool surface (`Agent` present) but none of the ten workflow tools and no CreateWorkflow line in the `Agent`/`Task` descriptions, and a `/workflow` turn in the same session carries all ten from its first request. The offer of a failed read is `onDemand`, unlike an absent key (DWG-08 `disabled`) |
+| DWG-25 | Desktop E2E against a mock `/client/configs` sending `alwaysOn`: a draft is open and its pre-warmed session is ready; choosing 关闭 in Settings and returning to that draft, the first message's model request carries the tool surface (`Agent` present) but none of the ten workflow tools and no CreateWorkflow line in the `Agent`/`Task` descriptions |
 
 ## Alternatives not taken
 

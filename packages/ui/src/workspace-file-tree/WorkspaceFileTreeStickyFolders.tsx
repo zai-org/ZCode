@@ -52,8 +52,9 @@ export function WorkspaceFileTreeStickyFolders({
   }
 
   return (
-    <div className="pointer-events-none sticky top-0 z-10 h-0 overflow-visible px-1">
-      <div className="pointer-events-auto overflow-hidden rounded-lg">
+    <div className="pointer-events-none sticky top-0 z-10 h-0 overflow-visible">
+      {/* 原列表从吸顶层下方经过；整块实色背景覆盖缩进和圆角外侧，无需逐帧同步 mask。 */}
+      <div className="pointer-events-auto relative bg-background px-1 after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:border-b after:border-border/50 after:content-['']">
         {items.map((item) => {
           const row = item.row;
           const handleToggle = (nextRow: WorkspaceFileTreeRow) => {

@@ -36,6 +36,15 @@ export interface BrowserBackendDescriptor {
   metadata?: Record<string, string>;
 }
 
+/** 扩展 backend 在 descriptor metadata 里上报的浏览器名键（如 "Google Chrome"、"Microsoft Edge"）。 */
+export const BROWSER_NAME_METADATA_KEY = "browserName";
+
+/**
+ * Desktop 按用户「默认浏览器」设置写入每个 descriptor 的 metadata 键，值对应扩展的
+ * `metadata[BROWSER_NAME_METADATA_KEY]`；与 @zcode/shared 同名常量一致。
+ */
+export const BROWSER_DEFAULT_BROWSER_NAME_METADATA_KEY = "defaultBrowserName";
+
 /** ZCode Protocol 使用包装结果；BrowserControlPort.list 会解包并直接返回 browsers。 */
 export interface BrowserBackendListResult {
   browsers: BrowserBackendDescriptor[];

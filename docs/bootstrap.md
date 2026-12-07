@@ -77,3 +77,17 @@ CLI、Desktop agent 与 SEA 复用 `apps/zcode-cli/packages/cli/scripts/build.mj
 构建回归测试使用真实 session migration 入口与 esbuild，验证共享实现被内联且没有
 遗留该子路径的外部依赖。本修复只调整构建解析，不改变迁移 SQL、checksum、账本或执行顺序。
 
+## Dev 启动复用已构建的 Agent 产物
+
+`pnpm dev:desktop` / `dev:desktop:test` 每次启动都会跑 `scripts/build-desktop-agent-cli.mjs`：
+逐包 tsc 构建 Agent 依赖的 workspace 包和官方插件 runtime，再构建 Agent bundle 并暂存到
+`bundled-agents`。产物已经齐全时这一步仍会全部重做，Windows 测试机上每次启动要两分钟以上。
+
+调用方能担保产物就是当前 checkout 构建出来的（例如测试池：准备阶段已在同一提交上跑过
+`pnpm bootstrap`，执行机器从按源码指纹命中的构建缓存解压出产物）时，设置
+`ZCODE_DESKTOP_AGENT_PREBUILT=1`。脚本跳过 tsc 和插件构建，只校验插件 MCP 入口产物，
+照常暂存 Agent bundle 和 CUA 插件 runtime；缺产物时直接失败，不回退去构建。
+
+不能用「dist 存在」自动推断已构建：源码变化后 dist 仍是上一代，会让改动静默不生效
+（见 `runBootstrapWithRemoteBuild` 的注释）。所以只认这个显式变量，本地开发不要设置。
+

@@ -26,11 +26,21 @@ import { PreviewPaneOfficeContent } from "@/previewPaneOfficeContent.js";
 import type { PptxElementReferenceSource } from "@/lib/pptxElementReference.js";
 import type { MediaCodeViewerSource, PptxReferencePreviewNavigation } from "@/lib/codeViewer.js";
 import { resolveCodeReviewContentProjection } from "@/previewPaneCodeReview.js";
+import { TriangleAlertIcon } from "lucide-react";
+import {
+  TID_PREVIEW_PANE_PARTIAL_BANNER,
+  TID_PREVIEW_PANE_PARTIAL_BANNER_OPEN,
+} from "@zcode/shared/test-ids";
+import { Button } from "@/components/ui/button.js";
 
 interface PreviewPaneContentProps {
   source: CodeViewerSource;
   filePreview: FileTextSlice | null;
   fileTooLarge: boolean;
+  /** 文件超过上限、只显示了前部分：内容最后面追加警告横条。 */
+  filePartial?: boolean;
+  /** 顶栏「打开」主按钮的同一个动作；没有可用的打开入口时不传，横条只显示文字。 */
+  onOpenPartialFile?: () => void;
   loadingInitial: boolean;
   loadingImagePreview: boolean;
   imagePreview: FileMediaPreview | null;
@@ -118,6 +128,8 @@ export function PreviewPaneContent({
   source,
   filePreview,
   fileTooLarge,
+  filePartial = false,
+  onOpenPartialFile,
   loadingInitial,
   loadingImagePreview,
   imagePreview,
@@ -464,6 +476,9 @@ export function PreviewPaneContent({
       : undefined;
   const isMarkdownFile = fileLanguage === "markdown";
   const isSvgFile = isSvgPath(source.path);
+  const partialBanner = filePartial ? (
+    <PreviewPanePartialBanner onOpen={onOpenPartialFile} />
+  ) : null;
   if (source.type !== "code-review" && isMarkdownFile && markdownViewMode === "preview") {
     return (
       <MarkdownPreviewContent
@@ -474,6 +489,7 @@ export function PreviewPaneContent({
         content={filePreview.content}
         workspacePath={workspacePath}
         onOpenBrowserUrl={onOpenBrowserUrl}
+        footer={partialBanner}
       />
     );
   }
@@ -523,6 +539,40 @@ export function PreviewPaneContent({
       onDeleteCodeComment={source.type === "code-review" ? undefined : onDeleteCodeComment}
       onScroll={onScroll}
       scrollContainerRef={scrollContainerRef}
+      footer={partialBanner}
     />
+  );
+}
+
+/**
+ * 文件超过预览上限、只显示前部分时，接在预览内容最后面的警告横条。
+ * 它挂在内容滚动容器里、代码行之后，不是代码行：不占行号，也不参与行选择和评论。
+ * onOpen 是顶栏「打开」主按钮的同一个动作；没有可用的打开入口时不传，只显示文字。
+ */
+function PreviewPanePartialBanner({ onOpen }: { onOpen?: () => void }) {
+  const { intl } = useZCodeIntl();
+  return (
+    // sticky left-0：代码不换行横向滚动时，横条仍贴住可视区左侧。
+    <div
+      data-testid={TID_PREVIEW_PANE_PARTIAL_BANNER}
+      className="sticky left-0 m-3 flex select-none items-center gap-2 rounded-lg bg-warning/30 px-3 py-2 text-ui-sm text-foreground"
+    >
+      <TriangleAlertIcon className="size-4 shrink-0 text-warning" />
+      <span className="min-w-0 flex-1">
+        {intl.formatMessage({ id: "codeViewer.partialPreviewBanner" })}
+      </span>
+      {onOpen ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="shrink-0"
+          data-testid={TID_PREVIEW_PANE_PARTIAL_BANNER_OPEN}
+          onClick={onOpen}
+        >
+          {intl.formatMessage({ id: "common.open" })}
+        </Button>
+      ) : null}
+    </div>
   );
 }

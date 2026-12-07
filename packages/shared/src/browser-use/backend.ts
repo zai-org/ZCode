@@ -7,6 +7,24 @@ import { browserClientModeSchema } from "./commands.js";
 export const browserBackendTypeSchema = z.enum(["iab", "extension", "cdp"]);
 export type BrowserBackendType = z.infer<typeof browserBackendTypeSchema>;
 
+/** 设置「默认浏览器」：用户没在对话里指定浏览器时，Browser Use 用内置浏览器还是用户的 Chrome / Edge。 */
+export const browserUseDefaultBrowserSchema = z.enum(["iab", "chrome", "edge"]);
+export type BrowserUseDefaultBrowser = z.infer<typeof browserUseDefaultBrowserSchema>;
+export type BrowserUseExtensionBrowser = Exclude<BrowserUseDefaultBrowser, "iab">;
+export const DEFAULT_BROWSER_USE_DEFAULT_BROWSER: BrowserUseDefaultBrowser = "iab";
+/** 扩展握手上报的浏览器名（descriptor metadata.browserName），设置页与 Host 共用这一份映射。 */
+export const BROWSER_USE_DEFAULT_BROWSER_NAMES: Record<BrowserUseExtensionBrowser, string> = {
+  chrome: "Google Chrome",
+  edge: "Microsoft Edge",
+};
+/** 设置页安装步骤里的扩展页地址；Main 也据此决定打开或复制哪个地址。 */
+export const BROWSER_USE_EXTENSIONS_PAGE_URLS: Record<BrowserUseExtensionBrowser, string> = {
+  chrome: "chrome://extensions",
+  edge: "edge://extensions",
+};
+/** Host 在 discovery 时把设置对应的浏览器名写进每个 descriptor 的 metadata；CLI contracts 有同名常量。 */
+export const BROWSER_DEFAULT_BROWSER_NAME_METADATA_KEY = "defaultBrowserName";
+
 /** 单项 browser/tab capability 的稳定描述。 */
 export const browserCapabilityDescriptorSchema = z
   .object({

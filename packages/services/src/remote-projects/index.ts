@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import {
   type RemoteTargetSnapshot,
+  type SourceServerUpdateTarget,
   parseRemoteWorkspaceIdentity,
   buildRemoteHostWorkspaceIdentity,
 } from "@zcode/shared";
@@ -12,9 +13,11 @@ import type {
   RemoteProjectDirectory,
   RemoteProjectEntry,
   RemoteProjectHost,
+  RemoteProjectHostUpdateOutcome,
 } from "#src/remote-projects/contract.js";
 export { IRemoteProjectService } from "#src/remote-projects/contract.js";
 export { projectWorkspaceSettings } from "#src/remote-projects/workspace-settings.js";
+export { updateRemoteProjectHostServer } from "#src/remote-projects/server-update.js";
 export {
   createRemoteProjectConnectionAdmission,
   releaseRemoteProjectProfileHost,
@@ -26,6 +29,10 @@ export {
 
 import { text, targetSchema, rootSchema, cacheSchema } from "#src/remote-projects/validation.js";
 
+/** 手机按 code 区分结果；message 与 code 相同，兼容只读 message 的旧调用方。 */
+function codedError(code: string): Error {
+  return Object.assign(new Error(code), { code });
+}
 function write<T>(db: DatabaseSync, body: () => T): T {
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -85,12 +92,22 @@ export function createRemoteProjectService(options: {
   database(): Promise<DatabaseSync>;
   controller?: boolean;
   connectHost?(host: RemoteProjectHost): Promise<string>;
+  /** 按 Host 选线路并调用既有更新链；本模块不判断版本，也不持有更新状态。 */
+  updateHost?(
+    host: RemoteProjectHost,
+    input: { force: boolean; expectedTarget?: SourceServerUpdateTarget },
+  ): Promise<RemoteProjectHostUpdateOutcome>;
   readConnectionStates?(): Promise<
     ReadonlyMap<
       string,
       Pick<
         RemoteProjectHost,
-        "connectionStatus" | "lastConnectionError" | "lastConnectionStatus" | "upgradeTarget"
+        | "connectionStatus"
+        | "lastConnectionError"
+        | "lastConnectionStatus"
+        | "upgradeTarget"
+        | "errorCode"
+        | "canUpdateServer"
       >
     >
   >;
@@ -129,6 +146,8 @@ export function createRemoteProjectService(options: {
                 lastConnectionError: states.get(host.id)?.lastConnectionError,
                 lastConnectionStatus: states.get(host.id)?.lastConnectionStatus,
                 upgradeTarget: states.get(host.id)?.upgradeTarget,
+                errorCode: states.get(host.id)?.errorCode,
+                canUpdateServer: states.get(host.id)?.canUpdateServer,
               })),
             }
           : result;
@@ -149,6 +168,33 @@ export function createRemoteProjectService(options: {
       if (!connected || (connected.id === host.id && connected.membershipId !== host.membershipId))
         throw new Error("remote-project.host-removed");
       return connected;
+    },
+    async updateHost(input) {
+      requireRemote(input.id);
+      const force = z.boolean().optional().parse(input.force) === true;
+      // Bug 原因（CR-01）：force 重试曾按当时的 Profile 重新生成执行目标；确认期间 Profile 原位改址后，
+      // 用户只确认过 A 的中断，force 却发给了 B。现在 force 必须带回首次拒绝时的目标，由更新链核验。
+      if (force && !input.expectedTarget)
+        throw codedError("remote-project.update-confirmation-required");
+      const host = (await service.readDirectory()).hosts.find((item) => item.id === input.id);
+      if (!host) throw codedError("remote-project.host-not-found");
+      if (!options.updateHost) throw codedError("remote-project.update-unavailable");
+      const outcome = await options.updateHost(host, {
+        force,
+        ...(input.expectedTarget ? { expectedTarget: input.expectedTarget } : {}),
+      });
+      if (outcome.status === "running-tasks") return outcome;
+      // Bug 原因（CR-02）：首次握手前就被判为需要更新的 Host 用地址身份；更新成功后的握手把成员合并到
+      // remote:server:<id> 并删除地址行，按旧 ID 回读必然误报 host-removed。这里按端口返回的解析身份回读。
+      // ID 未变时仍校验成员换代：更新期间在桌面移除并重加了连接，旧请求不能返回新成员实例。
+      // ID 已变时旧地址行已被 bindHost 按成员实例条件合并删除，合并目标可以是已存在的稳定 Host。
+      const updated = (await service.readDirectory()).hosts.find(
+        (item) =>
+          item.id === outcome.hostId &&
+          (outcome.hostId !== host.id || item.membershipId === host.membershipId),
+      );
+      if (!updated) throw codedError("remote-project.host-removed");
+      return { status: "updated", host: updated };
     },
     async saveHost(input) {
       requireRemote(input.id);

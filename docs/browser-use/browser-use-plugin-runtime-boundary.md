@@ -40,6 +40,7 @@ owner 维持。这样 desktop browser view / CDP / 协议桥可以继续留在�
 
 - `interaction/browserExecute` 协议和 shared browser-use command/result schema。
 - Desktop main / host / renderer 的 browser view、CDP、IPC 与 tab 显示逻辑。
+- Desktop main 的浏览器扩展 backend（Chrome / Edge）与随包扩展本体 `resources/chrome-extension`；插件只携带它的模型文档 `docs/chrome-extension.md`，见 `2026-11-18-chrome-extension-backend-spec.md`。
 - `NodeReplSession` 一次性 worker 内的单次调用执行引擎、权限、超时、图片结果格式化。
 - `browser-client` 对象图实现。
 

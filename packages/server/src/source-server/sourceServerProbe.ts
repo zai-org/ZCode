@@ -4,11 +4,7 @@ import {
   resolveRemotePlatform,
 } from "@zcode/server/remote/detectEnv.js";
 import type { IRemoteBackend } from "@zcode/server/remote/backend.js";
-import {
-  assertSupportedRemoteEnvironment,
-  createUnsupportedRemotePlatformError,
-  WINDOWS_NATIVE_REMOTE_UNSUPPORTED_MESSAGE,
-} from "@zcode/server/remote/remotePlatformSupport.js";
+import { assertSupportedRemoteEnvironment } from "@zcode/server/remote/remotePlatformSupport.js";
 import {
   collectCommand,
   readLastJsonLine,
@@ -81,14 +77,6 @@ export class SourceServerProbeEnvironmentError extends Error {
   public override readonly name = "SourceServerProbeEnvironmentError";
 }
 
-// cmd.exe / PowerShell 找不到 `/bin/sh` 时的英文特征。uname 失败也会非零退出，
-// 因此只凭明确的 Windows shell 错误判定目标不支持，不能把所有探测失败都归入此类。
-// Bug 原因：旧逻辑还把 U+FFFD（非 UTF-8 字节）当成 GBK 的 Windows 报错。乱码只说明解码有损失：
-// POSIX 登录 shell 的启动脚本可在 probe 执行前输出本地编码错误并退出，WSL 里 wsl.exe 的中文提示是
-// UTF-16LE，两者都被说成“不支持 Windows 原生远程主机”。只有乱码时保留预检失败与原始 stderr。
-const WINDOWS_NATIVE_SHELL_FAILURE_PATTERN =
-  /CommandNotFoundException|FullyQualifiedErrorId|is not recognized as (?:an internal or external command|the name of a cmdlet)|The system cannot find the path specified/iu;
-
 // archive 内置官方 Node（SERVER_RUNTIME_NODE_VERSION）Linux 构建的动态链接下限，随 Node 大版本同步。
 const SOURCE_SERVER_MIN_GLIBC_VERSION = [2, 28] as const;
 
@@ -118,10 +106,6 @@ function warnUnsupportedLibc(platform: string, libcText: string, context: Transp
       `${detected} glibc ${required} required by the bundled ZCode Source Server runtime. ZCode Source Server may fail to start. ` +
       "Continuing installation or connection.",
   });
-}
-
-function isWindowsNativeShellFailure(stderr: string): boolean {
-  return WINDOWS_NATIVE_SHELL_FAILURE_PATTERN.test(stderr);
 }
 
 /** 降级标记只属于写入时的 release；current 已换成其他 release 时标记作废。 */
@@ -155,15 +139,10 @@ export async function probeSourceServer(
     // Bug 原因：Docker 的 `docker exec` 在 daemon 不可用时也只是退出码 1，与远端脚本失败无法区分，
     // docker CLI 的报错被当成远端环境检查失败；socket 无权限时还被原因文本归成“没有容器写入权限”。
     // 先让 backend 确认传输本身可用；不可用时抛出它的传输错误，不归入预检失败。
+    // SSH backend 同时在这里识别 Windows 原生 shell（找不到 `/bin/sh`），抛出平台不受支持。
+    // Bug 原因（ZCT-2124843327919136768）：旧逻辑在这里按英文 stderr 特征判定 Windows，
+    // 中文 cmd 的 GBK 报错解码成乱码后漏判；stderr 文本不再作为平台证据。
     await backend.diagnoseExecFailure?.();
-    // Bug 原因：Windows OpenSSH 的默认 shell 是 cmd/PowerShell，固定的 `/bin/sh` 无法启动，
-    // 旧逻辑只报“远端环境检查失败”并把 GBK 乱码当原因展示，用户看不出是不支持 Windows 原生主机。
-    if (isWindowsNativeShellFailure(result.stderr)) {
-      throw Object.assign(
-        createUnsupportedRemotePlatformError(WINDOWS_NATIVE_REMOTE_UNSUPPORTED_MESSAGE),
-        { cause: new Error(result.stderr.trim()) },
-      );
-    }
     throw new SourceServerProbeEnvironmentError(
       result.stderr.trim() || "Source Server environment probe failed",
     );

@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "caseName": "conversation-session-selection-comment-outside-click",
+  "spec": "./test/e2e/conversation-session/presentation/conversation-session-selection-comment-outside-click.test.ts",
+  "fixtures": [
+    {
+      "id": "title-e2e_scm_",
+      "description": "Upstream e2e title generation 的固定辅助响应，避免标题生成请求误命中业务 case fixture。",
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["Generate a concise title", "E2E_SCM_"]
+      },
+      "response": {
+        "statusCode": 200,
+        "statusMessage": "OK",
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": "{\"id\":\"upstream-e2e-title-fixture\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"deepseek-v4-flash\",\"content\":[{\"type\":\"text\",\"text\":\"{\\\"title\\\":\\\"Upstream E2E Fixture\\\"}\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":125,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":24,\"service_tier\":\"standard\"}}"
+      },
+      "metadata": {
+        "kind": "common",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "固定上游回复以复现选区注释输入浮层的点外关闭行为；真实 Agent、时间线渲染与选区注释 UI 不被替换。"
+      }
+    },
+    {
+      "id": "scm-seed-one",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "固定上游回复以复现选区注释输入浮层的点外关闭行为；真实 Agent、时间线渲染与选区注释 UI 不被替换。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_SCM_SEED_ONE"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": "下面是结果：\n\n| 项目 | 值 |\n| --- | --- |\n| 标记 | E2E_SCM_ANSWER_ONE |\n| 状态 | 完成 |\n"
+      }
+    }
+  ]
+}

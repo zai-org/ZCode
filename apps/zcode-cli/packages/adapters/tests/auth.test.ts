@@ -10,6 +10,7 @@ import {
   createBigmodelOAuthClient,
   createCliOAuthClient,
   createCodingPlanApiKeyResolver,
+  exchangeZaiBusinessToken,
   createSharedZCodeCredentialStore,
   loadSharedZCodeCredential,
   resolveSharedZCodeCredentialsPath,
@@ -607,9 +608,6 @@ describe("Coding Plan API key resolver", () => {
     "creates %s keys with Coding Plan usageScene",
     async (family) => {
       const httpClient = new FakeHttpClient([
-        ...(family === "zai"
-          ? [jsonResponse({ code: 200, data: { access_token: "biz-token" } })]
-          : []),
         customerInfoResponse(),
         jsonResponse({ code: 200, data: [] }),
         jsonResponse({
@@ -688,14 +686,21 @@ describe("Coding Plan API key resolver", () => {
     expect(httpClient.requests.at(-1)?.headers).toMatchObject({ authorization: "Bearer login" });
   });
 
-  it("exchanges a ZAI OAuth access token for a short-lived project token", async () => {
+  it.each([
+    { code: 500, msg: "private backend response" },
+    { code: 200, success: false, data: { access_token: "private-business-token" } },
+    { code: 0, data: { access_token: 42 } },
+  ])("Z.AI 登录拒绝无效业务凭据，错误不带响应正文", async (response) => {
+    const httpClient = new FakeHttpClient([jsonResponse(response)]);
+    await expect(exchangeZaiBusinessToken(httpClient, "poll-oauth")).rejects.toThrow(
+      /^project_token_login_failed$/,
+    );
+    expect(httpClient.requests).toHaveLength(1);
+    expect(httpClient.requests[0]?.url).toBe("https://api.z.ai/api/auth/z/login");
+  });
+
+  it("uses the stored Z.AI business token directly for a project token", async () => {
     const httpClient = new FakeHttpClient([
-      jsonResponse({
-        code: 0,
-        data: {
-          access_token: "zai-biz-token",
-        },
-      }),
       customerInfoResponse(),
       jsonResponse({
         code: 200,
@@ -722,15 +727,15 @@ describe("Coding Plan API key resolver", () => {
 
     await expect(
       resolver.resolve({
-        accessToken: "zai-oauth-token",
+        accessToken: "zai-biz-token",
         family: "zai",
       }),
     ).resolves.toBe("project-token");
-    expect(httpClient.requests[0]?.url).toBe("https://api.z.ai/api/auth/z/login");
-    expect(httpClient.requests[1]?.headers).toMatchObject({
+    expect(httpClient.requests[0]?.url).toBe("https://api.z.ai/api/biz/customer/getCustomerInfo");
+    expect(httpClient.requests[0]?.headers).toMatchObject({
       authorization: "zai-biz-token",
     });
-    for (const request of httpClient.requests.slice(2))
+    for (const request of httpClient.requests.slice(1))
       expect(request.headers).toMatchObject({ authorization: "Bearer zai-biz-token" });
   });
 

@@ -1386,3 +1386,85 @@ MR !2618 CR-01：MP-UI-06 使用真实模型保存成功反馈，分别注入长
 - 运行 ID：`desktop-e2e-20260819042607776-p64629-52e741b6f1da02f5`
 - 结果：3 个 case 全部通过。
 - Artifact：`packages/desktop/.e2e-artifacts/desktop-e2e-20260819042607776-p64629-52e741b6f1da02f5/summary.md`。
+
+## P0-21: Google generateContent 工具循环回放 thought signature
+
+### Case 定义
+
+| 字段     | 内容                                                                                                  |
+| -------- | ----------------------------------------------------------------------------------------------------- |
+| Spec     | [Google Gemini 协议接入](../../apps/zcode-cli/docs/design/v2/model/google-gemini-protocols.md) §4、§7 |
+| 用例文件 | `packages/desktop/test/e2e/conversation-session/models/conversation-session-google-generate-content-signature-replay.test.ts` |
+| Fixture manifest | `packages/desktop/test/e2e/fixtures/cases/conversation-session/conversation-session-google-generate-content-signature-replay.json` |
+| Provider fixture | `packages/desktop/test/e2e/fixtures/upstream/conversation-session/conversation-session-google-generate-content-signature-replay.json` |
+| 当前状态 | 已转正（2026-12-01 人工评审确认），正式路径 replay case；Docker 未准入 |
+
+### 测试场景
+
+用户在桌面端本地默认 workspace 中添加 custom provider，API 格式选择 `google-generative-ai`，Base URL 指向本地
+replay server，模型 ID 为 `gemini-4-argon`。用户选择该模型和 `high` 档位，发送一条会触发两个并行工具调用的消息。
+replay server 第一轮返回两个 `functionCall`，只有第一个带 `thoughtSignature`；工具完成后，Agent 发出第二轮请求。
+
+本 case 验证“UI 选择 → session 配置 → Adapter → generateContent 请求体”的正向合同，以及签名经过会话保存后原样
+回传。不验证真实 Google / OpenCode 服务，不与 queue、stop、edit/fork、remote、compact 叉乘。
+
+### 验证条目
+
+| 编号    | 验证项                                                                                                                          | 有效性说明                          |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| P0-21-A | 设置页 API 格式下拉框出现 Google 两个选项，保存后 provider 的 `api.type` 为 `google-generative-ai`                              | 证明新协议从 UI 写入配置            |
+| P0-21-B | 首轮请求路径为 `/models/gemini-4-argon:streamGenerateContent`，Body 含 `generationConfig.thinkingConfig.thinkingLevel = "high"` | 证明协议路由和档位映射正确          |
+| P0-21-C | 第二轮请求中，第一个 `functionCall` 带回与首轮响应**完全相同**的 `thoughtSignature`，第二个不带                                 | 证明签名链路完整，且不是 SDK 占位值 |
+| P0-21-D | 两个 `functionResponse` 的 `id` 与首轮 `functionCall.id` 对应                                                                   | 证明并行工具调用的配对正确          |
+| P0-21-E | 回复可见，完成后 `idle && queue=0`                                                                                              | 证明流被 UI 正确消费                |
+
+## P0-22: Google Interactions 无状态请求与 thought 签名回放
+
+### Case 定义
+
+| 字段     | 内容                                                                                                  |
+| -------- | ----------------------------------------------------------------------------------------------------- |
+| Spec     | [Google Gemini 协议接入](../../apps/zcode-cli/docs/design/v2/model/google-gemini-protocols.md) §2、§4 |
+| 用例文件 | `packages/desktop/test/e2e/conversation-session/models/conversation-session-google-interactions-signature-replay.test.ts` |
+| Fixture manifest | `packages/desktop/test/e2e/fixtures/cases/conversation-session/conversation-session-google-interactions-signature-replay.json` |
+| Provider fixture | `packages/desktop/test/e2e/fixtures/upstream/conversation-session/conversation-session-google-interactions-signature-replay.json` |
+| 当前状态 | 已转正（2026-12-01 人工评审确认），正式路径 replay case；Docker 未准入 |
+
+### 测试场景
+
+用户添加 custom provider，API 格式选择 `google-interactions`，Base URL 指向本地 replay server，模型 ID 为
+`gemini-4-neon`。用户选择 `xhigh` 档位，发送一条会触发一次工具调用的消息。replay server 首轮返回带 `signature`
+的 thought step、思考摘要和一个 function call。
+
+### 验证条目
+
+| 编号    | 验证项                                                                                | 有效性说明                         |
+| ------- | ------------------------------------------------------------------------------------- | ---------------------------------- |
+| P0-22-A | 请求路径为 `/interactions`，Body 含 `store: false`，且不含 `previous_interaction_id`  | 证明强制无状态，会话不留在服务端   |
+| P0-22-B | Body 含 `generation_config.thinking_level = "xhigh"` 与 `thinking_summaries = "auto"` | 证明 Interactions 的档位映射正确   |
+| P0-22-C | 思考摘要在 UI 中以推理内容显示                                                        | 证明摘要进入推理链路               |
+| P0-22-D | 第二轮请求的 thought step 带回与首轮相同的 `signature`                                | 证明推理签名经过会话保存后原样回传。抓包产物按密钥规则脱敏 `signature` 字段，真实值由最终轮 fixture 的 matcher 在原始请求体上校验，spec 断言第二轮命中该 fixture |
+| P0-22-E | 回复可见，完成后 `idle && queue=0`                                                    | 证明流被 UI 正确消费               |
+
+### 剪枝
+
+- 两个协议共用设置页下拉框，P0-21-A 覆盖一次即可，P0-22 不重复断言。
+- 档位全集、跨模型签名丢弃、错误格式由 CLI wire 测试枚举，不在桌面 E2E 叉乘。
+- 主题、语言、手机布局不改变协议行为；下拉框文案的双语与深浅主题按视觉验证另查。
+
+### P0-21 / P0-22 实际验证（2026-12-01）
+
+- `pnpm --filter @zcode/desktop typecheck:e2e`：通过。
+- `pnpm --filter @zcode/desktop e2e:fixture:check -- --spec <两个 pending spec>`：通过；仅有标题 fixture 无 E2E marker 的提示，与 P0-11 相同。
+- `pnpm --filter @zcode/desktop exec wdio run wdio.conf.ts --spec <P0-21 pending spec>`：通过，1 passing。
+  Artifact：`packages/desktop/.e2e-artifacts/desktop-e2e-20261201-123029-805/summary.md`。三条请求依次命中
+  `google-generate-tool-call-main`、`google-generate-final-main`、`google-generate-title`，没有 Missing Fixture。
+- `ZCODE_E2E_SKIP_BUILD=1 pnpm --filter @zcode/desktop exec wdio run wdio.conf.ts --spec <P0-22 pending spec>`：通过，1 passing。
+  Artifact：`packages/desktop/.e2e-artifacts/desktop-e2e-20261201-123932-430/summary.md`。
+- P0-22-D 反向验证：只把最终轮 matcher 的签名改成错误值后重跑，用例在 fixture 命中断言处失败（`Received: undefined`），证明该断言能发现签名丢失。验证后已恢复 fixture。
+- P0-22-C 定位记录：首次失败时页面没有推理触发器。运行日志显示 Agent 已产出推理（`reasoningDeltaChars: 52`），渲染层首个输出类型为 `reasoning`；原因是已完成轮次的摘要组默认收起、子项不挂载。spec 改为与既有用例相同的逐层展开后通过，产品代码无改动。
+- 转正：`pnpm --filter @zcode/desktop e2e:promote -- --spec <pending spec> --reviewed --apply`，两条均保留（覆盖率审计通过）。
+- 转正后 `e2e:fixture:check`：通过。
+- 转正后严格回放（`E2E_PROVIDER_REPLAY_FIXTURE_PATH` 只含 common 与两个本 case fixture，完整构建）：2 passed。
+  Artifact：`packages/desktop/.e2e-artifacts/desktop-e2e-20261201-130033-706/summary.md`。
+- 未执行：Docker 单 spec 准入。

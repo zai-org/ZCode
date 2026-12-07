@@ -337,8 +337,16 @@ is hardened the same way:
   programs such as git-lfs, status failed in an LFS repository and the snapshot said clean.
   The `-c` overrides and their `GIT_CONFIG_*` copy are built once per platform.
 
-A filter driver configured in the repository can still run during status. A failed
-command contributes empty output (for example `Current branch: HEAD` and
+Before running automatic `status`, `resolveGitSnapshot` runs
+`git config --includes --null --name-only --get-regexp '^filter\..*\.(clean|smudge|process|required)$'`
+under the same hardened arguments and environment to discover configured filter drivers across all
+scopes (`local`, `worktree`, `global`, `system`, and includes). When drivers are found, the
+`status` command appends overrides for every `<driver>` (`clean=""`, `process=""`, `smudge=""`,
+`required="false"`) to `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_<n>` / `GIT_CONFIG_VALUE_<n>` and, for
+drivers without `=`, also to `-c`. If a driver name contains `=` on Git `< 2.31` (or an unknown Git
+version), or if the filter-config probe fails with a code other than `0` or `1` (or returns an
+unparseable key), `status` fails closed without spawning `git status` and contributes empty output.
+A failed command contributes empty output (for example `Current branch: HEAD` and
 `(clean)`), and the result is announced once. An aborted request announces
 nothing. Running `git init` in a
 remembered directory is noticed by a new runtime: a cold resume re-reads

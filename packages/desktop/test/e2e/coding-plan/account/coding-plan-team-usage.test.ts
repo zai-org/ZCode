@@ -926,9 +926,7 @@ describe("Team Plan 设置与使用统计 E2E", () => {
         { timeout: 15000 },
       );
       expect(await $(sel(TID_V4_MODEL_CONFIG)).getAttribute("data-thought")).not.toBe("");
-      expect(
-        await $('[data-testid="composer-thought-slider"]').getAttribute("aria-valuetext"),
-      ).not.toContain("—");
+      await expectEffortShowsSelectedThought();
       const probe = await browser.execute(() => {
         const probe = (window as any).__connectionLoadingProbe;
         probe.stop();
@@ -998,9 +996,7 @@ describe("Team Plan 设置与使用统计 E2E", () => {
         { timeout: 15000, timeoutMsg: "连接 loading 未结束" },
       );
       expect(await $(sel(TID_V4_MODEL_CONFIG)).getAttribute("data-thought")).not.toBe("");
-      expect(
-        await $('[data-testid="composer-thought-slider"]').getAttribute("aria-valuetext"),
-      ).not.toContain("—");
+      await expectEffortShowsSelectedThought();
       expect(await $('[role="alert"]').isExisting()).toBe(false);
       const after = await readSettings();
       await writeFile(
@@ -2685,6 +2681,18 @@ function requestRangeDays(request: MockRequest): number | null {
   const startTime = request.query.startTime;
   const endTime = request.query.endTime;
   return startTime && endTime ? daysBetweenMonitorTimes(startTime, endTime) : null;
+}
+
+/**
+ * 模型弹层的 Effort 落在当前分组，并显示了有效档位。
+ * 维护原因（2026-11-23 空档位样式）：档位为空或弹层停在其他分组时，Effort 显示占位文案并带
+ * data-composer-thought-empty，不再显示「—」。原断言「滑杆 aria-valuetext 不含 —」因此恒为真，
+ * 发现不了「切换后 Effort 显示空档位」的回归，改为读这个标记。data-thought 只反映草稿状态，不能替代。
+ */
+async function expectEffortShowsSelectedThought() {
+  expect(
+    await $('[data-testid="composer-thought-value"]').getAttribute("data-composer-thought-empty"),
+  ).toBeNull();
 }
 
 /** 读取本窗口根 Host 中 Provider 的账号连接身份；refresh 时先按当前设置刷新。 */

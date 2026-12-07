@@ -16,7 +16,7 @@ import { turnHeaderRowSchema } from "./rows.js";
 import { v4ConversationFileRewindPreviewResultSchema } from "./transport.js";
 import { modelSelectionSchema } from "../model-selection.js";
 import { modelExecutionSchema } from "../model-execution.js";
-import { submissionModeSchema } from "./submission.js";
+import { replacementInputKindSchema, submissionModeSchema } from "./submission.js";
 import { botGroupInputSourceSchema, zcodeAutomationBotDeliveryTargetSchema } from "../bots.js";
 import { DYNAMIC_WORKFLOW_MODES } from "../dynamic-workflow-feature.js";
 import {
@@ -235,6 +235,11 @@ export const commandPayloadSchemas = {
     .object({
       target: conversationRowTargetSchema,
       newText: z.string(),
+      replacementKind: replacementInputKindSchema.optional(),
+      contextAttachmentCount: z.number().int().nonnegative().optional(),
+      genUiContext: genUiModelContextSchema.optional(),
+      context_refs: z.array(sharedContextRefSchema).max(1).optional(),
+      source: conversationInputSourceSchema.optional(),
       conversationQuotes: conversationQuotesSchema.optional(),
       attachments: z.array(attachmentRefSchema).optional(),
       // 编辑重发按新的主动发送处理：只接受本次重新 prepare 得到的卡与执行材料，
@@ -526,6 +531,7 @@ export const commandResultSchema = z.discriminatedUnion("type", [
     // fork 仅保留旧 ACK 解码兼容；新 editUserQuery 不再生成 child session。
     disposition: z.enum(["rewind", "fork", "blocked"]),
     sessionId: z.string().min(1),
+    replacementKind: replacementInputKindSchema.optional(),
     reasonCode: z.string().min(1).optional(),
     preview: v4ConversationFileRewindPreviewResultSchema.optional(),
   }),

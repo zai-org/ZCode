@@ -1,17 +1,209 @@
+import {
+  assertActivitySpacing,
+  readActivitySummary,
+  registerBatchCountCases,
+} from "./activity-summary-assertions.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { join } from "node:path";
 
 export function registerActivityHistoryCases({ getBrowser, getOrigin, artifacts }) {
+  for (const theme of ["light", "dark"]) {
+    test(`activity icon touch details ${theme}`, async () => {
+      const page = await getBrowser().newPage({
+        viewport: { width: 390, height: 900 },
+        hasTouch: true,
+      });
+      try {
+        await page.goto(
+          getOrigin() +
+            `fixture?real=1&endedOnly=1&locale=en-US&theme=${theme}&resultMix=failed,resultPending,cancelled`,
+        );
+        const capsule = page.locator('[data-status-capsule="activity"]');
+        await capsule.tap();
+        await page.locator('[data-status-capsule-content="activity"]').waitFor();
+        assert.equal(await page.locator("[data-activity-result]").count(), 3);
+        await page.getByRole("tooltip").waitFor({ state: "hidden" });
+        await page.getByTestId("outside").tap();
+        await page.locator('[data-status-capsule-content="activity"]').waitFor({ state: "hidden" });
+      } finally {
+        await page.close();
+      }
+    });
+  }
+  for (const width of [390, 1200]) {
+    for (const theme of ["light", "dark"]) {
+      test(`activity icon counts explain hover and keyboard ${width}/${theme}`, async () => {
+        const page = await getBrowser().newPage({ viewport: { width, height: 900 } });
+        try {
+          await page.goto(
+            getOrigin() +
+              `fixture?real=1&endedOnly=1&locale=en-US&theme=${theme}&resultMix=running,failed,cancelled,resultPending`,
+          );
+          const capsule = page.locator('[data-status-capsule="activity"]');
+          await capsule.waitFor();
+          assert.equal((await capsule.innerText()).replace(/\s+/g, " "), "Active 1 · 1");
+          for (const [status, color] of [
+            ["running", "text-foreground-subtle"],
+            ["failed", "text-destructive"],
+          ]) {
+            // 直接按对应状态找图标，不能只读总数证明不同状态。
+            assert.equal(
+              await capsule.locator(`[data-activity-summary-state="${status}"] .${color}`).count(),
+              1,
+            );
+          }
+          await capsule.hover();
+          const tooltip = page.getByRole("tooltip");
+          await tooltip.waitFor();
+          assert.equal(await tooltip.innerText(), "Active 1 · Failed 1");
+          assert.equal(await capsule.getAttribute("data-state"), "closed");
+          await page.locator('[data-slot="tooltip-content"]').evaluate(async (element) => {
+            await Promise.all(
+              element
+                .getAnimations({ subtree: true })
+                .map((animation) => animation.finished.catch(() => {})),
+            );
+          });
+          await page.screenshot({
+            path: join(artifacts, `activity-icons-hover-${width}-${theme}.png`),
+          });
+          // Radix 提示允许指针移入内容；连续移动越过安全区域，避免瞬移停在过渡判定中。
+          const outside = await page.getByTestId("outside").boundingBox();
+          await page.mouse.move(outside.x + outside.width / 2, outside.y + outside.height / 2, {
+            steps: 10,
+          });
+          await tooltip.waitFor({ state: "hidden" });
+          // 先把焦点移到前一个真实控件，再用 Tab 进入，覆盖实际键盘路径。
+          await page.locator('[data-status-capsule="git"]').focus();
+          await page.keyboard.press("Tab");
+          await tooltip.waitFor();
+          assert.equal(await tooltip.innerText(), await capsule.getAttribute("aria-label"));
+          await page.keyboard.press("Enter");
+          await page.locator('[data-status-capsule-content="activity"]').waitFor();
+          await tooltip.waitFor({ state: "hidden" });
+          assert.equal(await capsule.getAttribute("data-state"), "open");
+          assert.equal(await page.locator("[data-activity-id]").count(), 4);
+          await page.keyboard.press("Escape");
+          await page
+            .locator('[data-status-capsule-content="activity"]')
+            .waitFor({ state: "hidden" });
+        } finally {
+          await page.close();
+        }
+      });
+    }
+  }
+  for (const locale of ["zh-CN", "en-US", "ja-JP", "ko-KR", "ru-RU"]) {
+    test(`activity parallel localized narrow layout ${locale}`, async () => {
+      const page = await getBrowser().newPage({ viewport: { width: 390, height: 900 } });
+      try {
+        for (const theme of ["light", "dark"]) {
+          await page.goto(
+            getOrigin() +
+              `fixture?real=1&endedOnly=1&locale=${locale}&theme=${theme}&resultMix=running,failed,cancelled,resultPending`,
+          );
+          const capsule = page.locator('[data-status-capsule="activity"]');
+          await capsule.waitFor();
+          assert.deepEqual(
+            await capsule
+              .locator("[data-activity-summary-state]")
+              .evaluateAll((nodes) => nodes.map((node) => node.dataset.activitySummaryState)),
+            ["running", "failed"],
+          );
+          assert.equal(
+            await capsule
+              .locator("[data-capsule-label]")
+              .evaluate((el) => getComputedStyle(el).visibility),
+            "visible",
+          );
+          const bounds = await capsule.boundingBox();
+          assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 390);
+          assert.equal(await capsule.evaluate((el) => el.scrollWidth > el.clientWidth), false);
+          if (locale === "zh-CN")
+            assert.equal(await readActivitySummary(capsule), "活跃中 1 · 失败 1");
+          await capsule.click();
+          await page.locator('[data-status-capsule-content="activity"]').waitFor();
+          assert.equal(await page.locator("[data-activity-id]").count(), 4);
+          await page.getByTestId("outside").click();
+          await page.screenshot({
+            path: join(artifacts, `activity-parallel-${locale}-${theme}.png`),
+          });
+        }
+      } finally {
+        await page.close();
+      }
+    });
+  }
+  for (const width of [390, 1200]) {
+    for (const theme of ["light", "dark"]) {
+      test(`activity parallel status combinations ${width}/${theme}`, async () => {
+        const page = await getBrowser().newPage({ viewport: { width, height: 900 } });
+        try {
+          for (const [mix, expected] of [
+            ["running", "Active 1"],
+            ["running,failed,resultPending", "Active 1 · Failed 1"],
+            ["running,cancelled,resultPending", "Active 1"],
+            ["running,failed,cancelled,resultPending", "Active 1 · Failed 1"],
+            ["resultPending", "Finished 1"],
+            ["failed", "Finished 1 · Failed 1"],
+            ["cancelled", "Finished"],
+            ["failed,resultPending", "Finished 2 · Failed 1"],
+            ["failed,cancelled", "Finished 1 · Failed 1"],
+            ["resultPending,cancelled", "Finished 1"],
+            ["failed,resultPending,cancelled", "Finished 2 · Failed 1"],
+            ["resultPending,resultPending,failed,cancelled", "Finished 3 · Failed 1"],
+          ]) {
+            await page.goto(
+              getOrigin() +
+                `fixture?real=1&endedOnly=1&locale=en-US&theme=${theme}&resultMix=${mix}`,
+            );
+            const capsule = page.locator('[data-status-capsule="activity"]');
+            await capsule.waitFor();
+            assert.equal(await readActivitySummary(capsule), expected);
+            await assertActivitySpacing(capsule, expected);
+            assert.equal(
+              await capsule.locator("[data-activity-summary-state]").count(),
+              (mix.includes("running") || mix.includes("resultPending") || mix.includes("failed")
+                ? 1
+                : 0) + (mix.includes("failed") ? 1 : 0),
+            );
+            assert.equal(
+              await capsule.locator("[data-capsule-label]").textContent(),
+              mix.includes("running") ? "Active" : "Finished",
+            );
+            if (!mix.includes("running") && mix.includes("resultPending"))
+              assert.equal(
+                await capsule
+                  .locator('[data-activity-summary-state="completed"] .text-foreground-subtle')
+                  .count(),
+                1,
+              );
+            if (expected.includes("·")) {
+              const bounds = await capsule.boundingBox();
+              assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width);
+              assert.equal(await capsule.evaluate((el) => el.scrollWidth > el.clientWidth), false);
+            }
+          }
+          await page.screenshot({
+            path: join(artifacts, `activity-parallel-${width}-${theme}.png`),
+          });
+        } finally {
+          await page.close();
+        }
+      });
+    }
+  }
   for (const width of [390, 1200]) {
     for (const theme of ["light", "dark"]) {
       test(`unknown total preserves observed result states ${width}/${theme}`, async () => {
         const page = await getBrowser().newPage({ viewport: { width, height: 900 } });
         try {
-          for (const [mix, label, secondary] of [
-            ["resultPending,cancelled", "Completed", null],
-            ["cancelled", "Activity", "Stopped"],
-            ["failed,resultPending,cancelled", "Failed", "1"],
+          for (const [mix, expected] of [
+            ["resultPending,cancelled", "Finished"],
+            ["cancelled", "Finished"],
+            ["failed,resultPending,cancelled", "Finished · Failed 1"],
+            ["resultPending,resultPending,failed,cancelled", "Finished · Failed 1"],
           ]) {
             await page.goto(
               getOrigin() +
@@ -19,10 +211,25 @@ export function registerActivityHistoryCases({ getBrowser, getOrigin, artifacts 
             );
             const capsule = page.locator('[data-status-capsule="activity"]');
             await capsule.waitFor();
-            assert.equal(await capsule.locator("[data-capsule-label]").textContent(), label);
-            const count = capsule.locator("[data-status-capsule-secondary]");
-            if (secondary === null) assert.equal(await count.count(), 0);
-            else assert.equal(await count.textContent(), secondary);
+            assert.equal(await readActivitySummary(capsule), expected);
+            const summary = capsule.locator("[data-activity-summary-text]");
+            assert.equal(await summary.textContent(), expected.replace("Failed", ""));
+            const spaces = await summary.evaluate((el) => {
+              const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+              const widths = [];
+              while (walker.nextNode()) {
+                const node = walker.currentNode;
+                for (let i = 0; i < node.textContent.length; i++) {
+                  if (node.textContent[i] !== " ") continue;
+                  const range = document.createRange();
+                  range.setStart(node, i);
+                  range.setEnd(node, i + 1);
+                  widths.push(range.getBoundingClientRect().width);
+                }
+              }
+              return widths;
+            });
+            assert.ok(spaces.every((width) => width > 0 && Math.abs(width - spaces[0]) < 0.1));
           }
         } finally {
           await page.close();
@@ -37,7 +244,7 @@ export function registerActivityHistoryCases({ getBrowser, getOrigin, artifacts 
           );
           const capsule = page.locator('[data-status-capsule="activity"]');
           await capsule.waitFor();
-          assert.equal(await capsule.locator("[data-capsule-label]").textContent(), "Completed");
+          assert.equal(await capsule.locator("[data-capsule-label]").textContent(), "Finished");
           assert.equal(await capsule.locator("[data-status-capsule-secondary]").count(), 0);
           await capsule.click();
           assert.ok((await page.locator("[data-activity-id]").count()) > 0);
@@ -55,7 +262,7 @@ export function registerActivityHistoryCases({ getBrowser, getOrigin, artifacts 
             );
             const capsule = page.locator('[data-status-capsule="activity"]');
             await capsule.waitFor();
-            assert.equal(await capsule.locator("[data-capsule-label]").textContent(), "Completed");
+            assert.equal(await capsule.locator("[data-capsule-label]").textContent(), "Finished");
             assert.equal(
               await capsule.locator("[data-status-capsule-secondary]").innerText(),
               String(total),
@@ -115,13 +322,10 @@ export function registerActivityHistoryCases({ getBrowser, getOrigin, artifacts 
             assert.equal(await capsule.locator("[data-capsule-label]").textContent(), "Active");
             assert.equal(await capsule.locator('[data-agent-result-badge="completed"]').count(), 3);
             await page.getByTestId("settle-workflow").click();
+            assert.equal(await capsule.locator("[data-capsule-label]").textContent(), "Finished");
             assert.equal(
-              await capsule.locator("[data-capsule-label]").textContent(),
-              runStatus === "stopped" ? "Activity" : "Failed",
-            );
-            assert.equal(
-              await capsule.locator("[data-status-capsule-secondary]").textContent(),
-              runStatus === "stopped" ? "Stopped" : "1",
+              await readActivitySummary(capsule),
+              runStatus === "stopped" ? "Finished" : "Finished 1 · Failed 1",
             );
             assert.equal(
               await capsule
@@ -248,11 +452,10 @@ export function registerActivityHistoryCases({ getBrowser, getOrigin, artifacts 
             assert.equal(await capsule.locator("[data-subagent-avatar]").count(), 1);
             assert.equal(await faceColor(), "#3C82F6");
             assert.equal(
-              await capsule
-                .locator("[data-agent-result-badge]")
-                .getAttribute("data-agent-result-badge"),
-              status === "success" ? "completed" : "failed",
+              await capsule.locator('[data-agent-result-badge="completed"]').count(),
+              status === "success" ? 1 : 0,
             );
+            assert.equal(await capsule.locator('[data-agent-result-badge="failed"]').count(), 0);
           }
         } finally {
           await page.close();
@@ -261,120 +464,7 @@ export function registerActivityHistoryCases({ getBrowser, getOrigin, artifacts 
     }
   }
 
-  for (const width of [390, 1200]) {
-    for (const theme of ["light", "dark"]) {
-      test(`workflow completion survives while bash clears on next input ${width}/${theme}`, async () => {
-        const page = await getBrowser().newPage({ viewport: { width, height: 900 } });
-        try {
-          await page.goto(
-            getOrigin() + `fixture?theme=${theme}&locale=en-US&real=1&workflow=1&endedOnly=1`,
-          );
-          const capsule = page.locator('[data-status-capsule="activity"]');
-          await capsule.waitFor();
-          assert.equal(await capsule.locator("[data-status-capsule-secondary]").innerText(), "2");
-          await page.getByTestId("dismiss-activity").click();
-          assert.equal(await capsule.locator("[data-capsule-label]").textContent(), "Completed");
-          assert.equal(await capsule.locator("[data-status-capsule-secondary]").innerText(), "1");
-          await capsule.click();
-          assert.equal(await page.locator("[data-activity-result]").count(), 0);
-          await page.getByTestId("outside").click();
-          await page.screenshot({
-            path: join(artifacts, `activity-completed-retained-${width}-${theme}.png`),
-          });
-        } finally {
-          await page.close();
-        }
-      });
-    }
-  }
-
-  for (const width of [390, 1200]) {
-    for (const theme of ["light", "dark"]) {
-      test(`activity failure count resets on accepted input ${width}/${theme}`, async () => {
-        const page = await getBrowser().newPage({ viewport: { width, height: 900 } });
-        try {
-          await page.goto(
-            getOrigin() + `fixture?theme=${theme}&locale=en-US&real=1&agentStatus=failed`,
-          );
-          const capsule = page.locator('[data-status-capsule="activity"]');
-          await capsule.waitFor();
-          assert.equal(await capsule.locator("[data-capsule-label]").textContent(), "Active");
-          await page.getByTestId("end-activity").click();
-          assert.equal(await capsule.locator("[data-capsule-label]").textContent(), "Failed");
-          assert.equal(await capsule.locator("[data-status-capsule-secondary]").innerText(), "1");
-          await page.screenshot({ path: join(artifacts, `activity-failed-${width}-${theme}.png`) });
-          await page.getByTestId("start-terminal").click();
-          assert.equal(await capsule.locator("[data-capsule-label]").textContent(), "Active");
-          assert.equal(await capsule.locator("[data-status-capsule-secondary]").innerText(), "1");
-          await page.getByTestId("new-terminal").click();
-          assert.equal(await capsule.locator("[data-capsule-label]").textContent(), "Failed");
-          assert.equal(await capsule.locator("[data-status-capsule-secondary]").innerText(), "1");
-          await page.getByTestId("dismiss-activity").click();
-          assert.equal(await capsule.locator("[data-capsule-label]").textContent(), "Completed");
-          assert.equal(await capsule.locator("[data-status-capsule-secondary]").innerText(), "1");
-          await capsule.click();
-          assert.equal(await page.locator('[data-activity-result="failed"]').count(), 0);
-        } finally {
-          await page.close();
-        }
-      });
-    }
-  }
-
-  for (const theme of ["light", "dark"]) {
-    test(`all completed actor badges remain unobscured ${theme}`, async () => {
-      const page = await getBrowser().newPage();
-      try {
-        await page.goto(
-          `${getOrigin()}fixture?real=1&workflow=1&endedOnly=1&mixedActors=1&allActorsDone=1&theme=${theme}&locale=en-US`,
-        );
-        const capsule = page.locator('[data-status-capsule="activity"]');
-        const badges = capsule.locator(
-          '[data-subagent-avatar] [data-agent-result-badge="completed"]',
-        );
-        assert.equal(await badges.count(), 3);
-        assert.equal(await capsule.locator("[data-agent-result-badge]").count(), 3);
-        for (const badge of await badges.all()) {
-          assert.equal(
-            await badge.evaluate((node) => {
-              // Button 默认关闭 SVG 命中；仅为遮挡检测打开，不改变视觉或层级。
-              node.ownerSVGElement.style.pointerEvents = "all";
-              for (const child of node.querySelectorAll("*")) child.style.pointerEvents = "all";
-              const r = node.getBoundingClientRect();
-              return node.contains(
-                document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2),
-              );
-            }),
-            true,
-          );
-        }
-        await page.screenshot({ path: join(artifacts, `all-actor-badges-${theme}.png`) });
-      } finally {
-        await page.close();
-      }
-    });
-  }
-
-  for (const theme of ["light", "dark"]) {
-    test(`Workflow capsule preserves each actor state ${theme}`, async () => {
-      const page = await getBrowser().newPage({ viewport: { width: 390, height: 900 } });
-      try {
-        await page.goto(
-          `${getOrigin()}fixture?real=1&workflow=1&mixedActors=1&theme=${theme}&locale=en-US`,
-        );
-        const capsule = page.locator('[data-status-capsule="activity"]');
-        const avatars = capsule.locator("[data-subagent-avatar]");
-        assert.equal(await avatars.count(), 3);
-        assert.equal(await capsule.locator('[data-agent-result-badge="completed"]').count(), 1);
-        assert.equal(await avatars.nth(0).getAttribute("data-face-state"), "content");
-        assert.equal(await avatars.nth(1).getAttribute("data-face-state"), "scanning");
-        assert.equal(await avatars.nth(2).getAttribute("data-face-state"), "waiting");
-        await page.screenshot({ path: join(artifacts, `individual-actor-${theme}.png`) });
-      } finally {
-        await page.close();
-      }
-    });
-  }
+  registerBatchCountCases({ getBrowser, getOrigin, artifacts });
 
   for (const width of [390, 1200]) {
     for (const theme of ["light", "dark"]) {
@@ -383,9 +473,9 @@ export function registerActivityHistoryCases({ getBrowser, getOrigin, artifacts 
         try {
           await page.goto(`${getOrigin()}fixture?real=1&theme=${theme}&locale=zh-CN`);
           const capsule = page.locator('[data-status-capsule="activity"]');
-          // 窄屏按既有响应式规则收起文字，仍用同一中文无障碍名称。
-          if (width === 390) assert.equal(await capsule.getAttribute("aria-label"), "活跃中");
-          else assert.match(await capsule.innerText(), /活跃/);
+          // 数量摘要隐藏状态文字，完整中文说明保留在可访问名称与提示中。
+          assert.equal(await capsule.getAttribute("aria-label"), "活跃中 1");
+          assert.equal((await capsule.innerText()).replace(/\s+/g, " "), "活跃中 1");
         } finally {
           await page.close();
         }
@@ -408,8 +498,12 @@ export function registerActivityHistoryCases({ getBrowser, getOrigin, artifacts 
           assert.equal(await page.locator("[data-activity-result]").count(), endedAt > 10 ? 1 : 0);
           if (endedAt <= 10) {
             assert.equal(
-              (await capsule.innerText()).replace(/\s+/g, " "),
-              `Completed ${status === "success" ? 1 : 0}`,
+              await readActivitySummary(capsule),
+              status === "success"
+                ? "Finished 1"
+                : status === "failed"
+                  ? "Finished 1 · Failed 1"
+                  : "Activity history",
             );
             assert.equal(
               await page.locator("[data-agent-result-badge]").count(),
@@ -421,12 +515,15 @@ export function registerActivityHistoryCases({ getBrowser, getOrigin, artifacts 
               await page.locator("[data-activity-result]").getAttribute("data-activity-result"),
               result,
             );
-            assert.equal(
-              await capsule
-                .locator("[data-agent-result-badge]")
-                .getAttribute("data-agent-result-badge"),
-              result,
-            );
+            if (result !== "completed")
+              assert.equal(await capsule.locator("[data-agent-result-badge]").count(), 0);
+            else
+              assert.equal(
+                await capsule
+                  .locator("[data-agent-result-badge]")
+                  .getAttribute("data-agent-result-badge"),
+                result,
+              );
             assert.equal(
               await page
                 .locator(`[data-activity-result] [data-agent-result-badge="${result}"]`)
@@ -526,13 +623,13 @@ export function registerActivityHistoryCases({ getBrowser, getOrigin, artifacts 
               capsule: "git",
               query: "",
               selector: '[data-testid="status-git-files"] button',
-              result: "unstaged:shared.txt",
+              result: "patch:shared.txt",
             },
             {
               capsule: "git",
               query: "",
               selector: '[data-testid="status-git-view-all"]',
-              result: "git-details",
+              result: "review:2",
             },
           ]) {
             await page.goto(
@@ -583,7 +680,7 @@ export function registerActivityHistoryCases({ getBrowser, getOrigin, artifacts 
       await page.goto(getOrigin() + "fixture?theme=light&locale=en-US&real=1&workflow=1");
       const activity = page.locator('[data-status-capsule="activity"]');
       await activity.waitFor();
-      assert.equal((await activity.innerText()).replace(/\s+/g, " "), "Active 2");
+      assert.equal(await activity.getAttribute("aria-label"), "Active 2");
       assert.equal(await activity.locator("[data-status-capsule-secondary]").innerText(), "2");
       const secondarySizes = await page
         .locator("[data-status-capsule-secondary]")

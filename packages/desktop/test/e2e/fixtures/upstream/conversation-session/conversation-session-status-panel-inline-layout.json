@@ -4,6 +4,90 @@
   "spec": "./test/e2e/conversation-session/presentation/conversation-session-status-panel-inline-layout.test.ts",
   "fixtures": [
     {
+      "id": "file-summary-cold-start-final",
+      "description": "O16 Write 成功后结束轮次，供完整冷启动重开同一 session。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "固定最终 marker，避免模型文本波动干扰冷启动摘要断言。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": [
+          "E2E_ATC_MOBILE",
+          "toolu_file_summary_cold_start_write",
+          "File created successfully at: atc-mobile-summary.txt"
+        ],
+        "bodyExcludes": ["Generate a concise title"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "atc-mobile-final",
+          "inputTokens": 96,
+          "outputTokens": 8,
+          "text": "E2E_ATC_MOBILE_OK"
+        }
+      }
+    },
+    {
+      "id": "file-summary-cold-start-write",
+      "description": "O16 单次 Write 创建两行文件并产生 workspace checkpoint。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "真实 provider 不保证稳定选择单次 Write；固定两行内容用于精确断言 +2/-0。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ATC_MOBILE"],
+        "bodyExcludes": ["Generate a concise title", "toolu_file_summary_cold_start_write"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "id": "toolu_file_summary_cold_start_write",
+          "messageId": "msg_file_summary_cold_start_write",
+          "name": "Write",
+          "input": {
+            "file_path": "atc-mobile-summary.txt",
+            "content": "cold-summary-line-1\ncold-summary-line-2\n"
+          }
+        }
+      }
+    },
+    {
+      "id": "atc-no-changes",
+      "description": "ATC01 无修改轮保留之前的 Changes",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "固定无工具响应验证轮次保留"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ATC_NO_CHANGES"],
+        "bodyExcludes": ["Generate a concise title"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "atc-no-changes",
+          "inputTokens": 96,
+          "outputTokens": 8,
+          "text": "E2E_ATC_NO_CHANGES_OK"
+        }
+      }
+    },
+    {
       "id": "conversation-session-status-panel-inline-layout-title-sidecar",
       "description": "本例标题旁路响应。",
       "metadata": {

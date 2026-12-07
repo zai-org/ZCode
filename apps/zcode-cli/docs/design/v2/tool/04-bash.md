@@ -114,7 +114,7 @@ provider-visible output 以本文“模型 result 映射规则”为基线。
 - `backgroundTaskId` 生成三种文案：普通后台、用户手动后台化、assistant-mode 自动后台化。普通后台文案必须包含“仍在运行 / 完成会通知 / 用 Read 查看输出文件”；assistant-mode 自动后台化文案必须包含 15s blocking budget 和建议长任务使用 subagent 或 `run_in_background`。
 - 前台命令到达超时预算后转后台时（结构化字段 `timedOutAfterMs`，即实际生效的超时毫秒数，可为小数），普通后台文案的第一句改为 `Command did not complete within its <N>s timeout and was moved to the background (ID: <id>).`，N 是四舍五入的秒数（至少 1）；其后的输出路径、完成通知和 Read 提示不变。旧版本读到 `timedOutAfterMs` 时 strict 的 `BashOutputSchema` 解析失败，工具卡退回 JSON 文本显示，不报错（session-persistence.md「旧版本读取新数据」）。
 - 未失败结果中，`staleReadFileStateHint` 和 `ghRateLimitHint` 都作为独立文本段追加到最后，不能因为 Bash result 不再 JSON 化而丢失；`ghRateLimitHint` 只在前台结果中根据原始 stdout 计算。失败结果的 provider-visible error 文本不追加这两段。
-- 同步子代理里转后台的命令（`backgroundInSyncSubagent: true`），后台文案里的 `You will be notified when it completes.` 换成：`If it exits while you are still working you will be notified, but it is terminated when you give your final response and no notification can follow that — so do not end your turn to wait for it; if you need its result, wait for it before giving your final response.`。显式后台与超时转后台都适用，其余句子不变。“同步”按子代理启动时决定：父会话用前台 Agent 启动的子代理，它所有的后台命令都用这一句，中途转到后台（立即发送、前台超时）以后也一样；后台启动和 SendMessage 恢复的子代理用普通文案。这句话对 ZCode 成立的部分：子代理结束时封存自己的后台通知，最终回复之后不会再有通知（`07-subagent.md`）；ZCode 不在子代理正常结束时终止这些进程，进程继续运行到结束或到子代理后台 Bash 的最长运行时间。主会话不加这一句。
+- 同步子代理里转后台的命令（`backgroundInSyncSubagent: true`），后台文案里的 `You will be notified when it completes.` 换成：`If it exits while you are still working you will be notified, but it is terminated when you give your final response and no notification can follow that — so do not end your turn to wait for it; if you need its result, wait for it before giving your final response.`。显式后台与超时转后台都适用，其余句子不变。“同步”按子代理启动时决定：父会话用前台 Agent 启动的子代理，它所有的后台命令都用这一句，中途转到后台（立即发送、前台超时）以后也一样；后台启动和 SendMessage 恢复的子代理用普通文案。这句话与 ZCode 的行为一致：同步子代理在最终回复时结束，关闭 child runtime，停止它仍在运行的后台命令，之后不会再有通知。后台启动的子代理还有后台命令在运行时不结束，进入 parked，命令结束后开始新的一轮（`07-subagent.md`「子代理自己的后台工作」）。主会话不加这一句。
 - 转后台的命令会改目录时（`backgroundSessionCwd` 有值），后台文案末尾换行后追加一句：`Session cwd remains <cwd>; directory changes made by the backgrounded command do not apply to subsequent commands.`。显式后台与超时转后台都适用。判定：命令解析后的任一简单命令名（去掉 `command`、`builtin`、`noglob` 前缀后）是 `cd`、`pushd`、`popd` 或 `chdir`；子 shell `( … )`、`{ …; }` 与控制结构内部不展开。命令超过解析长度上限或解析抛错时不加；只有部分语句解析出错时，按已解析出的命令判定。这句话对 ZCode 成立：后台命令结束时不写回会话 cwd（主线程只有前台成功的命令写回）。旧版本读到 `backgroundSessionCwd` 时与 `timedOutAfterMs` 相同，strict schema 解析失败，工具卡退回 JSON 文本显示。
 - 后台 result 即使带有 `persistedOutputPath`，模型可见内容也只使用后台说明文案，不生成 `<persisted-output>`。
 - `bash_progress` / tool JSX update、用户手动后台化入口和 `_simulatedSedEdit` 属于 runtime / UI / internal surface；provider-visible conformance suite 只覆盖最终 tool result 内容，端到端事件能力应放在独立 runtime suite。
@@ -201,12 +201,25 @@ commit/PR 末尾附加署名行：ZCode 不下发署名行。
   persist; the shell is initialized from the user's profile."
 - `run_in_background` 一行末尾加一句："Foreground \`sleep\` of 25 seconds or more is blocked; to wait on a condition,
   run an until-loop with \`run_in_background\`."（「前台 sleep 拦截」）。
+- `run_in_background` 一行在 "No \`&\` needed." 与上面 sleep 一句之间加一句（2026-11-20）："You will be notified
+  when it exits — do not poll its output file while waiting."。原因：main 与子代理没有 `TaskOutput`（只给 workflow
+  actor，见 07-subagent.md「ZCode 当前实现」），等后台命令的方式是结束本轮、等完成通知；这句话明确不要反复 Read
+  输出文件或用 sleep 轮询。后台回执里的 "To check interim output, use Read on that file path." 不变（看一次中间输出
+  不是轮询）。
 - Git 段在 `gh` 一行之后、"Commit or push only…" 之前加一行："- GitHub notifies the owner of any \`@name\` written
   in a PR, issue, or comment. Write a bare \`@name\` only for a real login you mean to notify. Put roles,
   placeholders, and code (\`@human\`, \`@reviewer\`, \`@types/node\`) in backticks or drop the \`@\`, even when copied
   from project files."
 
-三处在主会话与子代理相同，不按模型或 `gh` 是否可用变化（上面按行折开，实际都是单行）。
+以上在主会话、子代理与 workflow actor 相同，不按模型或 `gh` 是否可用变化（上面按行折开，实际都是单行）。
+`run_in_background` 一行的全文：
+
+```text
+- `run_in_background` runs the command detached: it keeps running across turns and re-invokes you when it exits. No `&` needed. You will be notified when it exits — do not poll its output file while waiting. Foreground `sleep` of 25 seconds or more is blocked; to wait on a condition, run an until-loop with `run_in_background`.
+```
+
+已知限制：前台启动的子代理也看到这一行，但它在最终回复时结束，后台命令随之停止，之后没有通知（回执里的同步子代理
+文案说明这一点，见上面「模型 result 映射规则」）。它没有 `TaskOutput`，本轮内要等后台命令的结果时没有专门的工具。
 
 ## 权限模型
 
@@ -358,11 +371,16 @@ plan mode 因此只会自动放行这类 Bash；其他 Bash 仍按 plan mode 的
 （`dir`、`findstr`、`where`）、`whereis`、`iconv`（无 `-o`）、`xxd`（单文件）、`command -v/-V`，
 以及 `git --version`、`git ls-tree`、`git log --follow/-L` 和 `git grep -r/-I` 等。这些形态在 Plan 下放行，
 在 Build 下同样免审批；解压、写输出文件、执行程序的形态仍按非只读处理。带冒号的 tar 归档名
-（含 Windows 盘符）需要 `--force-local`。`tar`、`unzip`、`zipinfo`、`iconv`、`xxd`
+（含 Windows 盘符）需要 `--force-local`。`tar`、`unzip`、`zipinfo`、`iconv`、`xxd`、`uniq`
 带未引用通配符时不算只读（展开后的文件名可能变成选项或输出文件）。逐条规则见 [AST 权限语义](../../../bash-tool-ast-permission-semantics.md)。
 `cmd`/`legacy-shell` 不使用本名单，由 CMD 只读策略另行判定（`bash-cmd-readonly-policy.ts`，只收 dir、type、
 findstr、where、git）；其中 git 复用本名单的 `isGitReadOnlyCommand`，所以本次 git 的新增形态在 CMD 下同样生效，
 unzip、tar、iconv、xxd 等其余新命令只对 Git Bash 等 POSIX 方言生效。
+
+2026-11-27 起 `uniq` 从 `allowAnyArgs: true` 收口为安全选项白名单 + 最多一个位置参数（含 `-`），
+且首个位置参数后不允许再出现任何参数（防止第二个参数写入输出文件，以及 BSD 后置选项被当作输出文件或 GNU 选项重排）；
+`--all-repeated` 与 `--group` 只接受 `=METHOD` 内联值，不吞下一个独立词；带未引用通配符时同样按非只读处理
+（Build 审批、Plan 拒绝）。`uniq`、`uniq -c a.txt`、`sort a.txt | uniq -c` 等纯读形态保持免审批和 Plan 放行。
 
 ## 跨平台要求
 
@@ -485,7 +503,9 @@ background commit 由 execution adapter 内的 Bash lifecycle 持有。commit �
 脱离当前 foreground deadline 和 parent turn，进程仍归当前 adapter/session 所有。对于
 `subagent_child`，还要遵守 owner 生命周期：background Bash 默认最长运行
 `3600000ms`（可由内部 subagent runtime 配置覆盖），owner subagent 被取消时清理其仍在运行
-的 background Bash；owner 正常完成本身不终止已提交任务。
+的 background Bash。owner 正常结束时：同步启动的子代理在最终回复时结束，清理仍在运行的 background Bash；
+后台启动的子代理还有 background Bash 时不结束，进入 parked，等它们结束后再结束（见 `07-subagent.md`
+「子代理自己的后台工作」）。
 
 关闭语义补充：
 

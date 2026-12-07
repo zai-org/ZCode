@@ -4,6 +4,75 @@
   "spec": "./test/e2e/conversation-session/subagents/conversation-session-activity-subagent-retention.test.ts",
   "fixtures": [
     {
+      "id": "activity-avatar-bash-tool",
+      "description": "新一轮启动后台 Bash",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "真实后台 Bash 在新轮触发头像边界，验证旧成功头像清除而历史仍可访问。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": [
+          "E2E_ACTIVITY_AVATAR_BASH"
+        ],
+        "bodyExcludes": [
+          "Generate a concise title",
+          "CRITICAL: Respond with TEXT ONLY",
+          "toolu_activity_avatar_bash"
+        ]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUses": [
+          {
+            "id": "toolu_activity_avatar_bash",
+            "name": "Bash",
+            "input": {
+              "command": "node -e \"process.stdout.write('E2E_ACTIVITY_AVATAR_OUTPUT')\"",
+              "run_in_background": true,
+              "description": "E2E_ACTIVITY_AVATAR_BASH"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "activity-avatar-bash-result",
+      "description": "后台 Bash 已启动后的响应",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "真实后台 Bash 在新轮触发头像边界，验证旧成功头像清除而历史仍可访问。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": [
+          "E2E_ACTIVITY_AVATAR_BASH"
+        ],
+        "bodyIncludes": [
+          "toolu_activity_avatar_bash"
+        ],
+        "bodyExcludes": [
+          "Generate a concise title",
+          "CRITICAL: Respond with TEXT ONLY"
+        ]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "avatar-bash-done",
+          "inputTokens": 32,
+          "text": "E2E_ACTIVITY_AVATAR_STARTED"
+        }
+      }
+    },
+    {
       "id": "activity-rewind-edit-controlled",
       "description": "编辑后新响应受控结算",
       "metadata": {

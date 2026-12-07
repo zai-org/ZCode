@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -94,7 +94,10 @@ it("compiles real UAC calls when the plugin directory follows the custom include
 
     // CR-01 回归：普通 NSIS 没有 APP_DIR_*；不传测试专用 define 时，必须能从 afterPack
     // 生成的按架构 define 文件解析 helper，缺失时明确失败而不是静默打出无收口的安装包。
-    const generatedDir = join(desktopDir, "build", "generated");
+    // 模拟实际的相对布局，不能覆盖工作区可能已生成的正式 helper define。
+    const stagedInclude = join(temp, "installer.nsh");
+    await copyFile(join(desktopDir, "build", "installer.nsh"), stagedInclude);
+    const generatedDir = join(temp, "generated");
     const generatedDefine = join(generatedDir, "zcode-process-helper-x64.nsh");
     const officialDefineArgs = [
       "-V2",
@@ -103,7 +106,7 @@ it("compiles real UAC calls when the plugin directory follows the custom include
       `-DNSIS_INCLUDE_DIR=${join(nsisDir, "Include")}`,
       `-DELECTRON_BUILDER_NSIS_INCLUDE_DIR=${join(builderDir, "templates/nsis/include")}`,
       `-DNSIS_PLUGIN_DIR=${join(pluginsDir, "x86-unicode")}`,
-      `-DZCODE_INSTALLER_NSH=${join(desktopDir, "build/installer.nsh")}`,
+      `-DZCODE_INSTALLER_NSH=${stagedInclude}`,
       `-DFIXTURE_EXE=${import.meta.filename}`,
       `-DOUTPUT_FILE=${join(temp, "official-define.exe")}`,
       "-DRECOVERY_TEST",

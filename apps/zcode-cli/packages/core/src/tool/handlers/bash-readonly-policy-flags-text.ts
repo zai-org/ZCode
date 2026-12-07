@@ -349,3 +349,29 @@ export const JQ_SAFE_FLAGS = {
   "--sort-keys": "none",
   "--tab": "none",
 } as const satisfies Readonly<Record<string, SafeFlagValue>>;
+
+// uniq 接受 [INPUT [OUTPUT]]，第二个位置参数会写文件，由 uniqCommandIsDangerous 拒绝；
+// `--all-repeated` 与 `--group` 只接受 `=METHOD` 内联可选值，不消耗下一个独立词。
+export const UNIQ_SAFE_FLAGS = {
+  "-D": "none",
+  "-c": "none",
+  "-d": "none",
+  "-f": "number",
+  "-i": "none",
+  "-s": "number",
+  "-u": "none",
+  "-w": "number",
+  "-z": "none",
+  "--all-repeated": "optionalString",
+  "--check-chars": "number",
+  "--count": "none",
+  "--group": "optionalString",
+  "--help": "none",
+  "--ignore-case": "none",
+  "--repeated": "none",
+  "--skip-chars": "number",
+  "--skip-fields": "number",
+  "--unique": "none",
+  "--version": "none",
+  "--zero-terminated": "none",
+} as const satisfies Readonly<Record<string, SafeFlagValue>>;

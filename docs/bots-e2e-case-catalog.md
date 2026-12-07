@@ -25,6 +25,16 @@
 
 ## 接受用例
 
+### BOT-E2E-STORAGE-01：机器人本地 JSON 损坏
+
+- Setup：隔离 Desktop 数据目录，中文界面，配置或状态 v3 文件写入空字节；不提供渠道凭据。
+- Action：从机器人弹窗新建微信或飞书机器人。
+- Assert：保存失败提示包含损坏文件名；配置及损坏文件字节保持不变，不新增机器人。
+- 恢复补验：先取消恢复并检查文件不变，再确认恢复，检查原始字节备份和未损坏文件保持不变；从同一弹窗成功创建 Telegram Bot（不触发微信/飞书的真实二维码服务）。微信/飞书的成功保存另用隔离服务验证。覆盖深浅主题及窄窗口。
+- 恢复证据：2026-12-01 Windows 4/4 通过，同批飞书/Lark 群授权 2/2 通过；运行产物见覆盖矩阵。实际用户损坏来源及其他操作系统、手机实机未验证。
+- Evidence：真实 Desktop → RPC → BotsService → BotsRepo，以及落盘字节比较。
+- Status：accepted，manual-review pending；`bots/runtime/manual-review/pending/bot-corrupt-storage.test.ts`。2026-12-01 Windows 隔离回放 4/4 通过，证据见覆盖矩阵。服务层复现补验旧文件与截断 JSON；不代表实际损坏来源已确认。
+
 ### BOT-E2E-AT-01：文件与富文本附件提交
 
 - Setup：Feishu/Lark 私聊及已启用群聊；平台资源接口返回 6 MiB 独立文件，以及 3/6 MiB 富文本文件，使用隔离的附件缓存和任务服务替身。

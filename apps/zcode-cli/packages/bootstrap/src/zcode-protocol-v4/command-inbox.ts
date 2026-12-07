@@ -24,6 +24,14 @@ export type GuardDecision =
 
 type PersistentLookup = (key: CommandKey) => Promise<CommandAck | null> | CommandAck | null;
 
+/** Host 编排、延后发出的 fork 到新 worktree：targetCwd 只有 Host 的 worktree 服务能设置。 */
+function isHostDeferredFork(envelope: CommandEnvelope): boolean {
+  return (
+    envelope.type === "forkAssistant" &&
+    (envelope.payload as { targetCwd?: unknown } | null)?.targetCwd !== undefined
+  );
+}
+
 export interface CommandInboxHost {
   /** 幂等查询完成后、持有 session admission 时准备冷会话，不另设接受队列。 */
   prepareDecision?(envelope: CommandEnvelope): Promise<void>;
@@ -437,7 +445,11 @@ export class CommandInbox {
           },
         };
       }
-      if (envelope.baseRevision !== revision) {
+      // 修复原因：Host 编排的 fork 到新 worktree（payload.targetCwd，只有 Host 的 worktree 服务能设置）
+      // 在 worktree 建好后才发出，比用户点击晚数秒；沿用点击时的 baseRevision 时，期间任何投影变化
+      // （例如回复后生成标题）都让命令以 staleRevision 被拒，重试仍带同一个 revision，永远无法成功。
+      // "在这一行分叉"的意图由 log epoch 与下面的行目标校验（行、canFork、会话锁）保证（docs/git/worktree.md §8.2）。
+      if (envelope.baseRevision !== revision && !isHostDeferredFork(envelope)) {
         return {
           kind: "ack",
           remember: false,

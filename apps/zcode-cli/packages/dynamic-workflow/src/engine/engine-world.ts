@@ -28,6 +28,13 @@ export function readWorld(
   args: unknown[],
 ): Promise<unknown> {
   if (state.isRunSettled()) return Promise.reject(state.runError());
+  if (op === "run") {
+    const denied = undeclaredWorldRun(state, siteId, args);
+    if (denied !== undefined) {
+      state.failRun(denied);
+      return Promise.reject(denied);
+    }
+  }
   const ordinal = state.nextOrdinal(siteId);
   const instance: InstanceRef = { siteId, ordinal };
   // inputHash 覆盖 `{op, args}`（而非单实参的 `{op, arg}`）。这是**有意的载荷形变**：
@@ -130,6 +137,46 @@ export function readWorld(
       });
     },
   );
+}
+
+/**
+ * world.run 的准入核验（docs/dynamic-workflow/authoring.md「Running commands」）。它排在铸 ordinal、
+ * 落 journal、问导入缓存、进 driver **之前**——被拒的请求不留行、不发事件、不占序号，更不执行。
+ *
+ * 修 bug（2026-12-01）：以前这里不复验，授权只靠编译期（字面量 + 确认窗），假设「脚本能发的请求
+ * 都是 analyzer 扫到的调用点」。但 workflow 脚本是任意 TypeScript，cell 不是安全边界：代码能绕过
+ * lowering 直接拿到宿主桥发 `run`（`__host` 一直挂在 globalThis 上，引导脚本的顶层函数 `__worldRead`
+ * 等也是 context 全局），而确认门只认编译期扫到的字面量——文本里没有 world.run 的脚本按只读放行，
+ * 命令却跑了。所以运行期只认一样东西：用户批准过的命令集，它随编译产物带进引擎（`worldRunCommands`）。
+ *
+ * 核验的是命令，不是参数，也不是站点。这是已确认的决定（authoring.md 同一节记有确认记录）：确认窗
+ * 展示的就是命令集，对参数不作承诺；站点是编译器内部的编号，用户看不到，按站点或按命令集核验能跑
+ * 的命令完全一样。
+ */
+function undeclaredWorldRun(
+  state: EngineState,
+  siteId: string,
+  args: unknown[],
+): WorkflowError | undefined {
+  // 命令不是字符串时集合里不会有它：`has` 对任何值都安全。
+  const command = args[0];
+  if (state.worldRunCommands().has(command as string)) return undefined;
+  // 只描述本条请求。此前获准的命令可能已经改变了工作区。
+  return new WorkflowError(
+    "UndeclaredWorldRun",
+    `world.run request received at site ${echo(siteId)} with command ${echo(command)}; ` +
+      `the compiled script does not declare that command. This request was blocked.`,
+  );
+}
+
+/** 错误信息里一个值的预览上限。这两个值都来自 cell，不截断的话一段超长字符串会随 run 级失败进 journal、日志与模型结果。 */
+const UNDECLARED_RUN_ECHO_MAX_CHARS = 120;
+
+function echo(value: unknown): string {
+  const text = canonicalJson(value);
+  return text.length > UNDECLARED_RUN_ECHO_MAX_CHARS
+    ? `${text.slice(0, UNDECLARED_RUN_ECHO_MAX_CHARS)}…`
+    : text;
 }
 
 function settleWorldRead(

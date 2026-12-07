@@ -773,9 +773,10 @@ reported item. Do other work, unless the user asked you to wait.
 
 When you genuinely need to look at a run:
 
-- `TaskOutput` blocks until a run *this session started* finishes: the waiting tool.
-- `GetWorkflowRun` is an instant snapshot; use it when you must not block, or for a run
-  another session owns, which `TaskOutput` cannot see.
+- To wait for a run *this session started*, end your turn: its completion notification wakes
+  you.
+- `GetWorkflowRun` is an instant snapshot; it never waits, and it also reads a run another
+  session owns, whose notification never comes here.
 - `ListWorkflowRuns` enumerates the project's runs, including other sessions'.
 
 Read the terminal state precisely. A run ends in exactly one of three states:
@@ -1540,7 +1541,7 @@ first, and so does an amendment that would put subagents on a provider neither t
 nor the run used (a model you name under another provider, in `subagent_model` or in the
 script): that choice is the user's, and the window is where they make it. Another session's run that is still running cannot be amended or filled from here: the call is refused, and only that session can act on it. The result names the run that was superseded (if one was stopped) and the new run's
 id. The superseded run sends no notification of its own; the new run notifies when it
-settles. Do not wait for it or poll it with `TaskOutput`.
+settles. Do not wait for it or poll it.
 
 ### 16.5 `SaveWorkflow`
 

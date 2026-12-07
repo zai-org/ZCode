@@ -57,16 +57,6 @@ async function main() {
     }
     return;
   }
-  if (mode === "query") {
-    write("BDO_QUERY_HEAD\n" + "x".repeat(300000) + "\nBDO_QUERY_FIRST_TAIL");
-    await mark("query.ready");
-    await gate("query.grow");
-    write("y".repeat(300000) + "BDO_QUERY_SECOND_TAIL");
-    await mark("query.grown");
-    await gate("query.release");
-    write("\nBDO_QUERY_FINAL_TAIL");
-    return;
-  }
   if (mode === "limit") {
     // 真正向继承的 stdout fd 写 5 GiB，不通过 truncate/sparse 文件代替输出。
     const chunk = Buffer.alloc(1024 * 1024, "x");

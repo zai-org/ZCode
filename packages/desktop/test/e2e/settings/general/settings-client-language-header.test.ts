@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import { SUPPORTED_LOCALES, type Locale } from "@zcode/shared";
 import {
   TID_SETTINGS_BACK_BUTTON,
   TID_SETTINGS_LOCALE_SELECT_ITEM,
@@ -22,7 +23,6 @@ import {
 import { startHelpConfigFixture } from "#e2e/helpers/help-client-config-fixture";
 import { openFaultInjectedHostWindow } from "#e2e/helpers/subagent-host-window";
 
-type Locale = "zh-CN" | "en-US" | "ja-JP" | "ru-RU" | "ko-KR";
 type HelpServer = Awaited<ReturnType<typeof startHelpConfigFixture>>;
 type Request = HelpServer["requests"][number];
 
@@ -30,6 +30,10 @@ const HELP_MENU_TRIGGER = 'button[data-testid="workspace-help-menu-trigger"]';
 // 与 Main 启动默认语言（DEFAULT_LOCALE = zh-CN）不同，预热请求带它就说明拿到的是持久化语言。
 const PERSISTED: Locale = "en-US";
 const SWITCHED: Locale = "zh-CN";
+// 中英以外的语言没有专属社群渠道，统一走英文渠道；逐个验证请求头带真实语言。
+const NON_ZH_EN_LOCALES = SUPPORTED_LOCALES.filter(
+  (locale) => locale !== "zh-CN" && locale !== "en-US",
+);
 const HOST_PRELOAD = fileURLToPath(
   new URL("../../helpers/subagent-host-faults.cjs", import.meta.url),
 );
@@ -232,11 +236,11 @@ describe("ZCode endpoint X-Client-Language 跟随界面语言", () => {
     }
   });
 
-  it("CLH-03: 切到日/俄/韩语后，Host 与 Main 的新请求立即带对应 BCP-47 语言", async function () {
-    this.timeout(180000);
+  it("CLH-03: 切到中英以外的每种界面语言后，Host 与 Main 的新请求立即带对应 BCP-47 语言", async function () {
+    this.timeout(480000);
     await mockExternal();
     await waitForWorkspaceApp(DEFAULT_WORKSPACE, 30000);
-    for (const locale of ["ja-JP", "ru-RU", "ko-KR"] as const) {
+    for (const locale of NON_ZH_EN_LOCALES) {
       await selectLocaleInSettings(locale);
       // 降级兼容（docs/i18n/ui-locales.md）：旧字段只存中英，真实选择在 uiLocale 新字段。
       await expectPersistedLocale(locale);
@@ -244,23 +248,28 @@ describe("ZCode endpoint X-Client-Language 跟随界面语言", () => {
       const server = await startServer();
       await seedSettings({ zcodeEndpointOrigin: server.origin });
       expectLanguage(await openHelpMenuForHostRequests(server), locale);
+      // mock 的 calls 跨轮累加：以本轮打开前的调用数为基准，只断言本轮新打开的链接。
+      await external.update();
+      const callsBefore = external.mock.calls.length;
       expectLanguage(await openCommunityForMainRequests(server), locale);
       // 社群渠道只配中英；非中文界面语言打开英文渠道。
       await browser.waitUntil(
         async () => {
           await external.update();
-          return external.mock.calls.length > 0;
+          return external.mock.calls.length > callsBefore;
         },
         { timeout: 15000, timeoutMsg: `${locale} 下 openCommunity 没有打开外部链接` },
       );
-      expect(external.mock.calls.at(-1)?.[0]).toBe("https://example.com/E2E_CLIENT_LANGUAGE_EN");
+      expect(external.mock.calls[callsBefore]?.[0]).toBe(
+        "https://example.com/E2E_CLIENT_LANGUAGE_EN",
+      );
     }
   });
   async function restartWithSeed(seed: Record<string, unknown>) {
     await waitForDefaultWorkspaceReady(30000);
     const server = await startServer();
     // 渲染进程的 localStorage 偏好优先于 setting.json，且跨重启保留；清掉上一个用例（CLH-03 最后切到
-    // ko-KR）的残留，本例只验证 setting.json 的读取。
+    // 的语言）的残留，本例只验证 setting.json 的读取。
     await browser.execute(() => localStorage.removeItem("zcode-locale-preference"));
     await quitElectronAppGracefully();
     await seedSettings({

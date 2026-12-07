@@ -5,6 +5,8 @@ export interface SidePaneTabPresentationLabels {
   fileManagerTitle?: string;
   browserTitle: string;
   reviewTitle: string;
+  agentReviewTitle: string;
+  repositoryReviewTitle: string;
   codeViewerTitle: string;
   treemappingTitle: string;
   whiteboardTitle: string;
@@ -25,6 +27,7 @@ export interface SidePaneTabPresentationLabels {
   workflowActorTitle: string;
   workflowScriptTitle: string;
   workflowArtifactTitle: string;
+  attachmentPreviewTitle: string;
   /** 当前界面语言：扩展视图标题按它取。 */
   locale?: string;
 }
@@ -58,6 +61,9 @@ export function getSidePaneTabSearchHint(tab: WorkspaceSidePaneTab): string {
   if (tab.type === "workflow-artifact") {
     // 产物 id 是脚本里写死的字面量，用户与排查者手里往往就是它。
     return `${tab.title ?? ""} ${tab.artifactId} ${tab.runId} ${tab.parentSessionId} workflow artifact deliverable`;
+  }
+  if (tab.type === "attachment-preview") {
+    return `${tab.filename} ${tab.mediaType} attachment preview`;
   }
   if (tab.type === "selection-side-chat") {
     return `${tab.parentSessionId} ${tab.childSessionId} ${tab.ordinal} selection side chat`;
@@ -103,6 +109,8 @@ export function getLocalizedSidePaneTabTitle(
         "browser.title": labels.browserTitle,
         "browser.permission.settings": labels.browserPermissionsTitle,
         "sidePane.review": labels.reviewTitle,
+        "sidePane.agentReview": labels.agentReviewTitle,
+        "sidePane.repositoryReview": labels.repositoryReviewTitle,
         "codeViewer.title": labels.codeViewerTitle,
         "treemapping.title": labels.treemappingTitle,
         "whiteboard.title": labels.whiteboardTitle,
@@ -119,6 +127,7 @@ export function getLocalizedSidePaneTabTitle(
         "sidePane.workflowActor": labels.workflowActorTitle,
         "sidePane.workflowScript": labels.workflowScriptTitle,
         "sidePane.workflowArtifact": labels.workflowArtifactTitle,
+        "sidePane.attachmentPreview": labels.attachmentPreviewTitle,
       };
       return titleByMessageId[descriptor.id] ?? descriptor.id;
     },
@@ -140,6 +149,7 @@ export function getSidePaneTabTypeLabel(
   if (tab.type === "workflow-actor-session") return labels.workflowActorTitle;
   if (tab.type === "workflow-workspace") return labels.workflowScriptTitle;
   if (tab.type === "workflow-artifact") return labels.workflowArtifactTitle;
+  if (tab.type === "attachment-preview") return labels.attachmentPreviewTitle;
   if (tab.type === "selection-side-chat") return labels.selectionChatTitle;
   if (tab.type === "subagent-session") {
     return tab.subagentType.trim() || labels.subagentTypeLabel;

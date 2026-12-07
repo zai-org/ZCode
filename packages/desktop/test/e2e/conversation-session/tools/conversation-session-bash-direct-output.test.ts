@@ -45,8 +45,6 @@ const RELEASES = [
   "A.release",
   "B.release",
   "B.finish",
-  "query.grow",
-  "query.release",
   "foreground.release",
   "foreground.finish",
   "background.release",
@@ -173,8 +171,6 @@ describe("Bash 直接文件输出补充 E2E", () => {
     for (const name of await readdir(ROOT)) if (name.endsWith(".pid")) await rm(join(ROOT, name));
     for (const name of [
       ...RELEASES,
-      "query.ready",
-      "query.grown",
       "foreground.ready",
       "background.ready",
       "read-failure.ready",
@@ -469,35 +465,8 @@ describe("Bash 直接文件输出补充 E2E", () => {
     ).toBe(2);
   });
 
-  it("BDO04: TaskOutput 运行时重复头读、完成后尾读", async function () {
-    this.timeout(120000);
-    await prompt("E2E_BDO_QUERY");
-    await done("E2E_BDO_QUERY");
-    await waitFile("query.ready");
-    const path = await outputPath("toolu_bdo_query");
-    await prompt("E2E_BDO_QUERY_FIRST", false);
-    await done("E2E_BDO_QUERY_FIRST");
-    const first = (await result("toolu_bdo_query_first")).content;
-    expect(first).toContain("BDO_QUERY_HEAD");
-    expect(first).not.toContain("BDO_QUERY_FIRST_TAIL");
-    await release("query.grow");
-    await waitFile("query.grown");
-    await prompt("E2E_BDO_QUERY_SECOND", false);
-    await done("E2E_BDO_QUERY_SECOND");
-    const second = (await result("toolu_bdo_query_second")).content;
-    const firstOutput = first.match(/<output>([\s\S]*?)<\/output>/)?.[1];
-    expect(firstOutput).toBeDefined();
-    expect(second.match(/<output>([\s\S]*?)<\/output>/)?.[1]).toBe(firstOutput);
-    expect(second).not.toContain("BDO_QUERY_SECOND_TAIL");
-    await release("query.release");
-    await waitForV4AssistantMessageContaining("E2E_BDO_QUERY_NOTIFIED", 30000);
-    await prompt("E2E_BDO_QUERY_FINAL", false);
-    await done("E2E_BDO_QUERY_FINAL");
-    const final = (await result("toolu_bdo_query_final")).content;
-    expect(final).toContain("BDO_QUERY_FINAL_TAIL");
-    expect(final).not.toContain("BDO_QUERY_HEAD");
-    expect((await stat(path)).size).toBeGreaterThan(600000);
-  });
+  // BDO04（TaskOutput 运行时头读、终态尾读）已剪枝：main 没有 TaskOutput（07-subagent.md「ZCode 当前实现」）。
+  // 读法仍由 CLI 的 task-output-tool.test.ts 覆盖，workflow actor 用。
 
   for (const mode of ["foreground", "background"] as const) {
     it(`BDO05: ${mode} 真实 5 GiB 边界与 5 秒 watchdog`, async function () {

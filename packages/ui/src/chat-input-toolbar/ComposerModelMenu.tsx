@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import { CircleXIcon, SearchIcon } from "lucide-react";
+import { CircleXIcon, InfoIcon, SearchIcon } from "lucide-react";
 import { Input } from "@/components/ui/input.js";
 import { Button } from "@/components/ui/button.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
@@ -45,6 +45,8 @@ export interface ComposerModelOptions {
   modelsLabel: string;
   effortLabel: string;
   effortShortcutLabel?: string;
+  /** 档位为空时 Effort 标题、滑杆和入口无障碍名称共用的占位文案。 */
+  effortPlaceholderLabel: string;
   selectModelLabel: string;
   levels: readonly { value: string; label: string }[];
   value: string;
@@ -58,7 +60,8 @@ export function getComposerThoughtDisplay(options: ComposerModelOptions) {
     current && !isNoThoughtLevel(current)
       ? ((thinking.findIndex((level) => level.value === current.value) + 1) / thinking.length) * 100
       : 0;
-  return { label: current?.label ?? "—", progress };
+  // 档位为空：档位列表已知，当前值不在其中。列表未就绪（目录首次加载）不算空档位，不提示。
+  return { label: current?.label, empty: !current && options.levels.length > 0, progress };
 }
 
 export function isGlmHighspeedModel(name: string) {
@@ -73,15 +76,19 @@ export function ComposerThoughtIndicator({
   options: ComposerModelOptions;
   highspeed?: boolean;
 }) {
-  const { label, progress } = getComposerThoughtDisplay(options);
+  const { label, empty, progress } = getComposerThoughtDisplay(options);
   return (
     <>
-      <span
-        className="shrink-0 text-foreground-subtle group-data-[composer-compact=true]/combined:hidden"
-        data-composer-thought-label
-      >
-        {label}
-      </span>
+      {/* 原「—」看起来像已选档位；档位为空改为与自主模式同色的 i 图标，收起态与档位文字一起收起。 */}
+      {label !== undefined || empty ? (
+        <span
+          className="shrink-0 text-foreground-subtle group-data-[composer-compact=true]/combined:hidden"
+          data-composer-thought-label
+          data-composer-thought-empty={empty || undefined}
+        >
+          {empty ? <InfoIcon aria-hidden="true" className="size-3.5 text-icon-blue" /> : label}
+        </span>
+      ) : null}
       <span
         aria-hidden="true"
         data-testid="composer-thought-meter"
@@ -144,6 +151,10 @@ export function ComposerModelMenu({
   const currentGroupSelected = group?.key === selected?.key && Boolean(selected);
   const currentIndex = options.levels.findIndex((level) => level.value === options.value);
   const { label } = getComposerThoughtDisplay(options);
+  // 档位为空或浏览其他分组时没有当前档位：标题、无障碍文字显示占位文案，不画滑块。
+  // 旧版显示「—」且滑块停在首格，看起来像已选第一档。
+  const thoughtSelected = currentGroupSelected && label !== undefined;
+  const effortValue = thoughtSelected ? label : options.effortPlaceholderLabel;
   const catalogPending = groups.length === 0 && Boolean(normalizedValue);
   const showEffort = options.levels.length > 0 || catalogPending;
   const [hoveredStop, setHoveredStop] = useState<string | null>(null);
@@ -270,14 +281,16 @@ export function ComposerModelMenu({
               <div className="px-2 py-2">
                 <ComposerEffortHeading
                   label={options.effortLabel}
-                  value={currentGroupSelected ? label : "—"}
+                  value={effortValue}
+                  empty={!thoughtSelected}
                 />
               </div>
             ) : (
               <div className="px-2 py-2">
                 <ComposerEffortHeading
                   label={options.effortLabel}
-                  value={currentGroupSelected ? label : "—"}
+                  value={effortValue}
+                  empty={!thoughtSelected}
                   shortcut={options.effortShortcutLabel}
                 />
                 <div
@@ -353,10 +366,12 @@ export function ComposerModelMenu({
                         />
                       ))}
                     </div>
-                    <div
-                      className="composer-thought-slider-thumb absolute top-0.5 size-7 rounded-full shadow-sm"
-                      style={{ left: `calc((100% - 28px) * ${sliderProgress / 100})` }}
-                    />
+                    {thoughtSelected ? (
+                      <div
+                        className="composer-thought-slider-thumb absolute top-0.5 size-7 rounded-full shadow-sm"
+                        style={{ left: `calc((100% - 28px) * ${sliderProgress / 100})` }}
+                      />
+                    ) : null}
                   </div>
                   <input
                     type="range"
@@ -368,7 +383,7 @@ export function ComposerModelMenu({
                     // 用 aria-disabled 保留焦点，等待期间通过事件与提交入口阻止交互。
                     aria-disabled={sliderDisabled}
                     aria-label={options.effortLabel}
-                    aria-valuetext={currentGroupSelected ? label : "—"}
+                    aria-valuetext={effortValue}
                     data-testid="composer-thought-slider"
                     data-levels={JSON.stringify(options.levels.map((level) => level.value))}
                     className="composer-thought-range absolute inset-0 m-0 h-8 w-full cursor-pointer appearance-none bg-transparent outline-none aria-disabled:cursor-default"

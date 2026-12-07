@@ -85,6 +85,14 @@ describe("工作区文件树 compact hierarchy E2E", () => {
         JSON.stringify(await readHierarchyMetrics(CHAT_DIRECTORY, FIRST_CHAT_FILE), null, 2),
       );
       await browser.saveScreenshot(join(artifactDir, `nested-hierarchy-${theme}.png`));
+      await scrollWorkspaceFileTree(280);
+      const sticky = await waitForStickyHierarchy(COMPACT_DIRECTORY, CHAT_DIRECTORY);
+      expect(sticky.background).not.toBe("rgba(0, 0, 0, 0)");
+      expect(sticky.listMask).toBe("none");
+      expect(sticky.coversRows).toBe(true);
+      expect(Math.abs(sticky.gap)).toBeLessThanOrEqual(0.5);
+      await browser.saveScreenshot(join(artifactDir, `sticky-background-${theme}.png`));
+      await scrollWorkspaceFileTree(0);
     }
 
     await scrollWorkspaceFileTree(280);
@@ -296,6 +304,15 @@ function readStickyHierarchy(parentTestId: string, childTestId: string) {
       const parentRect = parent.getBoundingClientRect();
       const childRect = child.getBoundingClientRect();
       return {
+        background: getComputedStyle(parent.closest(".sticky")!.firstElementChild!).backgroundColor,
+        listMask: getComputedStyle(
+          parent.closest(".sticky")!.parentElement!.querySelector('[role="tree"]')!,
+        ).maskImage,
+        coversRows:
+          parent.closest(".sticky")!.firstElementChild!.getBoundingClientRect().left <=
+            parentRect.left &&
+          parent.closest(".sticky")!.firstElementChild!.getBoundingClientRect().right >=
+            parentRect.right,
         parentIsStatic: true,
         childIsStatic: true,
         gap: childRect.top - parentRect.bottom,

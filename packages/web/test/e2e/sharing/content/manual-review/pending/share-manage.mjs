@@ -40,7 +40,7 @@ try {
             exact: true,
           })
           .waitFor();
-        await page.locator('[data-share-login-provider="zai"]').click();
+        await page.locator('[data-testid="regional-login-submit"]').click();
 
         // 登录后：第一页 20 条，加载更多后共 25 条且不重复。
         const items = page.locator("[data-share-manage-item]");
@@ -145,6 +145,10 @@ try {
         await openMenu(activeRow);
         await menuItem(t("撤销", "Revoke")).click();
         const revokeDialog = page.locator('[data-share-manage-confirm="revoke"]');
+        // OSS 签名地址无法撤销：确认文案按服务端下发的剩余时长（mock 为 10 分钟）告知最长可下载时间。
+        await revokeDialog
+          .getByText(t("最长仍可在 10 分钟内下载", "for up to 10 min"), { exact: false })
+          .waitFor();
         await revokeDialog.getByRole("button", { name: t("撤销", "Revoke"), exact: true }).click();
         await page
           .locator('[data-share-manage-item="share-2"][data-share-manage-status="revoked"]')
@@ -159,9 +163,37 @@ try {
         await openMenu(activeRow);
         await menuItem(t("删除", "Delete")).click();
         const deleteDialog = page.locator('[data-share-manage-confirm="delete"]');
+        await deleteDialog
+          .getByText(t("最长仍可在 10 分钟内下载", "for up to 10 min"), { exact: false })
+          .waitFor();
         await deleteDialog.getByRole("button", { name: t("删除", "Delete"), exact: true }).click();
         await activeRow.waitFor({ state: "detached" });
         assert.equal(await items.count(), 24);
+
+        // share-5 没有附件（服务端下发 0）：撤销确认不提附件下载，取消后保持生效。
+        const noArtifactRow = page.locator('[data-share-manage-item="share-5"]');
+        await openMenu(noArtifactRow);
+        await menuItem(t("撤销", "Revoke")).click();
+        const noArtifactDialog = page.locator('[data-share-manage-confirm="revoke"]');
+        await noArtifactDialog
+          .getByText(
+            t(
+              "链接会立即失效，之后可以恢复。已导入的副本不受影响。",
+              "The link stops working now. You can restore it later. Imported copies are not affected.",
+            ),
+            { exact: true },
+          )
+          .waitFor();
+        assert.equal(
+          await noArtifactDialog.getByText(t("附件", "attachments"), { exact: false }).count(),
+          0,
+        );
+        await noArtifactDialog
+          .getByRole("button", { name: t("取消", "Cancel"), exact: true })
+          .click();
+        await page
+          .locator('[data-share-manage-item="share-5"][data-share-manage-status="active"]')
+          .waitFor();
         assert.equal(await noHorizontalOverflow(page), true);
 
         // 撤销的分享在落地页显示「分享已撤销」，且已登录时落地页有管理入口。
@@ -185,7 +217,7 @@ try {
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     const page = await context.newPage();
     await page.goto(`${baseUrl}/cn/share/manage`);
-    await page.locator('[data-share-login-provider="zai"]').click();
+    await page.locator('[data-testid="regional-login-submit"]').click();
     await page.locator("[data-share-manage-item]").first().waitFor();
     const delayMs = 4_000;
     const startedAt = Date.now();
@@ -211,7 +243,7 @@ try {
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     const page = await context.newPage();
     await page.goto(`${baseUrl}/cn/share/manage`);
-    await page.locator('[data-share-login-provider="zai"]').click();
+    await page.locator('[data-testid="regional-login-submit"]').click();
     await page.locator("[data-share-manage-item]").first().waitFor();
     const delayMs = 1_500;
     await page.goto(`${baseUrl}/cn/share/manage?mockTtlAuthFail=1&mockListDelayMs=${delayMs}`);

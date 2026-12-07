@@ -131,14 +131,38 @@ describe("Side Pane Tab responsive interactions", () => {
 
     const sidePaneToggle = await $(`[data-testid="${TID_SIDE_PANE_TOGGLE}"]`);
     await sidePaneToggle.waitForClickable({ timeout: 10_000 });
+    expect(await sidePaneToggle.$("svg path:last-child").getAttribute("d")).toBe("M17 7V17");
     const originalWidth = await browser.execute(
       () =>
         document
           .querySelector('[data-workspace-conversation-frame="true"]')
           ?.getBoundingClientRect().width ?? 0,
     );
+    const leftExpanded = await $("svg.lucide-panel-left-expanded");
+    await leftExpanded.waitForExist();
+    expect(await leftExpanded.$("path:last-child").getAttribute("d")).toBe("M9 3V21");
+    await leftExpanded.$("..").click();
+    const leftCollapsed = await $("svg.lucide-panel-left-collapsed");
+    await leftCollapsed.waitForExist();
+    expect(await leftCollapsed.$("path:last-child").getAttribute("d")).toBe("M7 7V17");
+    await leftCollapsed.$("..").click();
+    await $("svg.lucide-panel-left-expanded").waitForExist();
+    // 图标随状态立即切换；等侧栏展开动画恢复几何后再测右侧面板，避免采到中间宽度。
+    await browser.waitUntil(
+      async () => {
+        const width = await browser.execute(
+          () =>
+            document
+              .querySelector('[data-workspace-conversation-frame="true"]')
+              ?.getBoundingClientRect().width ?? 0,
+        );
+        return Math.abs(width - originalWidth) < 1;
+      },
+      { timeout: 5000, timeoutMsg: "左侧栏切换后会话宽度未恢复" },
+    );
     let expectedRestoredWidth = originalWidth;
     await sidePaneToggle.click();
+    expect(await sidePaneToggle.$("svg path:last-child").getAttribute("d")).toBe("M15 3V21");
     await browser.waitUntil(
       async () => (await readHeaderBorderBottomColor()) === "rgba(0, 0, 0, 0)",
       {
@@ -151,12 +175,12 @@ describe("Side Pane Tab responsive interactions", () => {
         const metrics = await readIndependentPanelMetrics();
         return Boolean(
           metrics &&
-          Math.abs(metrics.gap - 3) < 1 &&
+          Math.abs(metrics.gap - 4) < 1 &&
           Math.abs(metrics.topDelta) < 1 &&
           Math.abs(metrics.bottomDelta) < 1,
         );
       },
-      { timeout: 5000, timeoutMsg: "独立面板未形成上下对齐的 3px 间距" },
+      { timeout: 5000, timeoutMsg: "独立面板未形成上下对齐的 4px 间距" },
     );
     const panels = await readIndependentPanelMetrics();
     if (process.platform === "win32" || process.platform === "linux")
@@ -346,7 +370,7 @@ describe("Side Pane Tab responsive interactions", () => {
     ).toMatchObject({
       hasExtendedIndicatorLine: true,
       indicatorOpacity: "0",
-      handleWidth: 3,
+      handleWidth: 4,
     });
     await expectSidePaneIndicatorCentered();
     await hoverResizeHandle('[data-workspace-side-pane-resize-handle="true"]');
@@ -382,7 +406,7 @@ describe("Side Pane Tab responsive interactions", () => {
       },
       { timeout: 5000, timeoutMsg: "独立面板间距无法拖动调整宽度" },
     );
-    expect((await readIndependentPanelMetrics())?.gap).toBeCloseTo(3, 0);
+    expect((await readIndependentPanelMetrics())?.gap).toBeCloseTo(4, 0);
     const terminalToggle = await $(`[data-testid="${TID_TERMINAL_TOGGLE}"]`);
     await terminalToggle.click();
     await browser.waitUntil(
@@ -454,6 +478,103 @@ describe("Side Pane Tab responsive interactions", () => {
         '[data-workspace-terminal-resize-handle="true"]',
       ]) {
         expect((await readResizeHandleStyle(selector)).hasExtendedIndicatorLine).toBe(true);
+      }
+      // 面板共享原生细滚动条，具体宽度由系统决定。
+      const scrollbarStyles = await browser.execute(() => {
+        const scopes = document.querySelectorAll<HTMLElement>(
+          "[data-project-sidebar-panel], [data-workspace-conversation-frame], [data-workspace-side-frame]",
+        );
+        return Array.from(scopes).map((scope) => {
+          const scroller =
+            Array.from(scope.querySelectorAll<HTMLElement>("*")).find(
+              (node) =>
+                ["auto", "scroll"].includes(getComputedStyle(node).overflowY) &&
+                getComputedStyle(node).scrollbarWidth !== "none",
+            ) ?? scope;
+          return {
+            color: getComputedStyle(scroller).scrollbarColor,
+            width: getComputedStyle(scroller).scrollbarWidth,
+          };
+        });
+      });
+      expect(scrollbarStyles.length).toBeGreaterThanOrEqual(3);
+      for (const style of scrollbarStyles) {
+        expect(style.color).toContain("rgba(0, 0, 0, 0)");
+        expect(style.width).toBe("thin");
+      }
+      // 使用真实列表容器，临时内容仅用于制造溢出，不写入任务或持久化数据。
+      const scrollbar = await browser.execute(() => {
+        const viewport = document.querySelector<HTMLElement>(
+          "[data-project-sidebar-panel] [data-scroll-mask]",
+        )!;
+        const fixture = document.createElement("div");
+        fixture.dataset.scrollbarFixture = "true";
+        for (let index = 0; index < 80; index++) {
+          const row = document.createElement("div");
+          row.className = "h-9 px-3 text-ui-base text-foreground";
+          row.textContent = `E2E scroll row ${index + 1}`;
+          fixture.append(row);
+        }
+        viewport.firstElementChild!.append(fixture);
+        viewport.scrollTop = 300;
+        const rect = viewport.getBoundingClientRect();
+        return {
+          x: Math.round(rect.right - 3),
+          y: Math.round(
+            rect.top +
+              (viewport.scrollTop / viewport.scrollHeight) * viewport.clientHeight +
+              viewport.clientHeight ** 2 / viewport.scrollHeight / 2,
+          ),
+          gutter: viewport.offsetWidth - viewport.clientWidth,
+          scrollTop: viewport.scrollTop,
+        };
+      });
+      try {
+        await browser.performActions([
+          {
+            type: "pointer",
+            id: "scrollbar-mouse",
+            parameters: { pointerType: "mouse" },
+            actions: [
+              { type: "pointerMove", duration: 100, x: scrollbar.x, y: scrollbar.y },
+              { type: "pause", duration: 200 },
+              { type: "pointerDown", button: 0 },
+              { type: "pointerMove", duration: 300, x: scrollbar.x, y: scrollbar.y + 80 },
+            ],
+          },
+        ]);
+        await browser.waitUntil(
+          async () =>
+            browser.execute((previous) => {
+              const viewport = document.querySelector<HTMLElement>(
+                "[data-project-sidebar-panel] [data-scroll-mask]",
+              )!;
+              return viewport.scrollTop > previous + 50;
+            }, scrollbar.scrollTop),
+          { timeout: 5000, timeoutMsg: "原生滑块拖拽没有滚动任务列表" },
+        );
+        expect(
+          await browser.execute(() => {
+            const viewport = document.querySelector<HTMLElement>(
+              "[data-project-sidebar-panel] [data-scroll-mask]",
+            )!;
+            return viewport.offsetWidth - viewport.clientWidth;
+          }),
+        ).toBe(scrollbar.gutter);
+        await browser.saveScreenshot(
+          join(
+            process.env.ZCODE_E2E_ARTIFACT_DIR || process.cwd(),
+            `sidebar-scrollbar-drag-${theme}.png`,
+          ),
+        );
+      } finally {
+        await browser.releaseActions();
+        await browser.execute(() => {
+          document.querySelector("[data-scrollbar-fixture]")?.remove();
+          document.querySelector<HTMLElement>(
+            "[data-project-sidebar-panel] [data-scroll-mask]",
+          )!.scrollTop = 0;
+        });
       }
       await expectSidePaneIndicatorCentered();
       const colors = await browser.execute(() => {
@@ -640,6 +761,14 @@ describe("Side Pane Tab responsive interactions", () => {
     }
     await ensureTerminalTabCount(1);
     await setTabsViewportWidth(360);
+    expect(
+      await browser.execute(() => {
+        const header = document.querySelector('[data-workspace-side-frame] [role="tablist"]')!;
+        const overview = header.querySelector("svg.lucide-chevrons-down")!.closest("button")!;
+        const tab = header.querySelector("[data-side-pane-tab-id]")!;
+        return tab.getBoundingClientRect().left - overview.getBoundingClientRect().right;
+      }),
+    ).toBeCloseTo(4, 0);
 
     const metrics = await readTabStripMetrics();
     expect(metrics.tabWidths).toHaveLength(1);
@@ -912,7 +1041,7 @@ describe("Side Pane Tab responsive interactions", () => {
           return (
             bounds.width === normalBounds.width &&
             bounds.height === normalBounds.height &&
-            Math.abs((await readIndependentPanelMetrics())!.gap - 3) < 1
+            Math.abs((await readIndependentPanelMetrics())!.gap - 4) < 1
           );
         });
       }

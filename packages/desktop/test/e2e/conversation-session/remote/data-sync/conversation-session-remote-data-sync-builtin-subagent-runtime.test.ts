@@ -178,6 +178,7 @@ describe(`${CASE_MARKER}: 推送内置子智能体模型覆盖后远端生效`, 
       `${JSON.stringify(
         {
           disabledAgentIds: [],
+          builtInModelDefaultsRevision: 1,
           builtInModelSelectionOverrides: { Explore: exploreOverride },
           pluginAgentModelSelectionOverrides: {},
         },

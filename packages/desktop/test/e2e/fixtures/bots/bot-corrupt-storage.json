@@ -1,0 +1,6 @@
+{
+  "caseId": "BOT-E2E-STORAGE-01",
+  "classification": "synthetic",
+  "syntheticReason": "Write invalid Bot JSON in an isolated Desktop home, cancel and confirm backup/recovery, then create a Telegram bot through the same dialog. Verify original backups and valid files are preserved. No real provider credentials, registration API or model requests.",
+  "timing": "controlled-process"
+}

@@ -243,17 +243,21 @@ for (const width of [390, 1200])
           .locator("[data-summary-group-statistics]")
           .evaluate((el) => el.getBoundingClientRect().left);
         const textPositions = await childList
-          .locator(".tool-summary-kind-label, [data-reasoning-label]")
+          .locator("span[data-summary-leading-icon], [data-reasoning-label]")
           .evaluateAll((elements) => elements.map((el) => el.getBoundingClientRect().left));
         assert.ok(textPositions.length >= 2);
         for (const x of textPositions)
           assert.ok(Math.abs(x - headerX) < 0.1, `child text ${x}, header ${headerX}`);
-        const childIcons = childList.locator("[data-summary-leading-icon]");
+        const childIcons = childList.locator("span[data-summary-leading-icon]");
         assert.ok((await childIcons.count()) > 0);
         assert.ok(
           await childIcons.evaluateAll((elements) =>
-            elements.every((el) => getComputedStyle(el).display === "none"),
+            elements.every((el) => el.getBoundingClientRect().width > 0),
           ),
+        );
+        assert.equal(
+          await childList.locator("svg[data-summary-leading-icon]").first().isVisible(),
+          false,
         );
         assert.equal(await first.locator("[data-summary-group-icon]").isVisible(), true);
         await childList.locator('[data-testid="chat-reasoning-trigger"]').click();
@@ -466,11 +470,10 @@ for (const theme of ["light", "dark"])
           locale === "en-US" ? /^Run 5 commands$/ : /^执行 5 命令$/,
         );
 
-        assert.equal(
-          await group
+        assert.ok(
+          (await group
             .locator('[data-conversation-work-items="group"] [data-summary-leading-icon]:visible')
-            .count(),
-          0,
+            .count()) > 0,
         );
         await page.getByRole("button", { name: "Next summary", exact: true }).click();
         assert.equal(await group.getAttribute("data-group-running"), "false");

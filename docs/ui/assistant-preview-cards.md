@@ -9,11 +9,23 @@ rendered with the same file-link UI and opening behavior as a Markdown
 `[label](path)` link.
 
 `::zcode-file-citation{...}` remains the canonical syntax emitted by prompts and
-Skills. The renderer also accepts the model compatibility form
-`:zcode-file-citation{...}` with one missing leading colon. This tolerance is
-limited to file citations: both forms share the same parameter parsing, path
-validation, body-link projection, and preview-card eligibility, while other
-directives such as `::code-comment{...}` remain strict.
+Skills. The renderer also accepts the model compatibility forms
+`:zcode-file-citation{...}` (one colon), `:::zcode-file-citation{...}` (three
+colons), and paired smart quotes (`“…”` / `‘…’`) around parameter values. All
+forms share the same parameter parsing, path validation, body-link projection,
+and preview-card eligibility. The same tolerance applies to
+`::code-comment{...}` (see `docs/ui/assistant-code-comment-cards.md`); any
+future directive stays strict unless it opts in explicitly. Opt-in is registered
+once in `packages/ui/src/lib/assistantDirectiveParser.ts`
+(`MODEL_TOLERANT_DIRECTIVE_NAMES`). The code-comment and file-citation streaming
+projections both hold back the name prefixes of the whole list (the
+`visualize` projection keeps its own prefix handling). A single-colon name
+prefix is held back only from `:zcode` / `:code-` (6 characters) onward; shorter
+prefixes such as `:c` … `:code` stay briefly visible so that ordinary text like
+`10:c` is not hidden. A smart-quoted value must close on the same line: a value
+opened with `“` / `‘` that reaches a line break before `”` / `’` makes that
+directive unclosed. It then stays as raw text instead of merging with the next
+directive, and during streaming the text after it is not held back.
 
 ## Scope
 
@@ -227,6 +239,19 @@ instead of path existence booleans.
 - Desktop localhost HTTP cards keep the Browser side-pane behavior. When a URL
   maps to a generated HTML file, the backing file must also pass the existence
   check.
+- Localhost URL boundary (APC16): a candidate starts at `http(s)://localhost`
+  or `http(s)://127.0.0.1` only when the host is not followed by a letter,
+  digit, `-`, `_` or `.<letter|digit>`; `http://localhost.example.com/x` and
+  `http://127.0.0.1.nip.io/x` produce no card. The path ends at whitespace,
+  `<`, `>`, `(`, `)`, `]`, a backtick, `"`, `'`, `*`, any general punctuation (U+2000–U+206F, e.g. `— … “ ” ‘ ’`),
+  any CJK punctuation (U+3000–U+303F, e.g. `、。「」【】《》〈〉` and the
+  ideographic space) and any fullwidth form (U+FF00–U+FFEF, e.g. `（）！，：；？`).
+  This matches the reply-body bare-link CJK boundary. Han characters are not a
+  boundary, so `http://localhost:3000/报告.html` stays whole; a URL followed
+  directly by Han text with no punctuation or space still absorbs that text.
+  Trailing `. , ; : ! ?` and emphasis markers are trimmed. The card title comes
+  from the Markdown link label when one points to the same URL, otherwise from
+  the last path segment, otherwise from the host.
 - Desktop local and Desktop remote workspaces support the automatic PPTX open
   because they expose a right-side Preview Pane. Web `/remote` keeps the cards
   visible, but does not auto-open when the current surface has no usable right-
@@ -357,6 +382,15 @@ after the application group and directly before Save as, and clicking it sends o
 and no application-open request, while right-clicking a Markdown link to its folder
 (no Save as) sends one `OpenInFileManager(<dir>)` and no further select-file request.
 Windows/Linux labels and remote workspaces are not covered by this case.
+APC17 acceptance: with an isolated main-process probe that delays
+`getFileApplications`, right-clicking a file card never shows a single Loading
+row. A cold query renders placeholder rows sized like the final group (first three
+plus More, predicted from the last count for that extension), so the file-manager
+item keeps the same position when the list arrives. Reopening the same file shows
+the cached list at once and the background refresh does not move the item. If the refresh changes the menu height,
+the menu carries `data-layout-settling` for 400 ms and ignores pointer clicks on
+items whose position changed in that window (the menu stays open); items that did
+not move, and keyboard activation, are not blocked.
 Browser acceptance (`packages/ui/test/browser/manual-review/pending/preview-card-actions.test.mjs`)
 covers the whole-card click contract for file and website cards: clicking the
 card body previews exactly once, clicking the Open button previews exactly

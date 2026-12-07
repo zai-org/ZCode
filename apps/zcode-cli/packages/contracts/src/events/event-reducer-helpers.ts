@@ -137,6 +137,7 @@ export function applyBackgroundTaskStarted(
         childSessionId: payload.childSessionId,
         blocked: payload.blocked,
         blockedReason: payload.blockedReason,
+        parked: payload.parked,
         cancellable: payload.cancellable,
         cancelRequestedAt: payload.cancelRequestedAt,
         command: payload.command,
@@ -157,6 +158,48 @@ export function applyBackgroundTaskStarted(
         terminalId: payload.terminalId,
       },
     ],
+    updatedAt: timestamp,
+  };
+}
+
+/**
+ * SendMessage 恢复已结束的后台子代理时只发 SubagentSpawned(background, resumed)，没有 Agent 工具追踪器的
+ * BackgroundTaskStarted（07-subagent.md「SendMessage 当前范围」）。后台任务表把它当作这次运行的开始：原位换成
+ * 运行中的一项，不带上一次运行的结束时间和输出；表里没有时追加。其他 Spawned（首次启动由追踪器写 Started）不改表。
+ * 修复原因（2026-11-19）：冷恢复后表里没有这一项，parked 的 BackgroundTaskUpdated 只改已有项，旧版子代理查询和
+ * V4 冷启动种子把运行中的恢复运行判为已结束；没有冷恢复时，恢复后到第一次 parked 之前显示上一次运行的已结束状态。
+ */
+export function applyResumedSubagentSpawned(
+  projection: SessionProjection,
+  payload: unknown,
+  timestamp: Date,
+): SessionProjection {
+  const fields = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+  const text = (value: unknown): string | undefined =>
+    typeof value === "string" ? value : undefined;
+  const taskId = text(fields.taskId) ?? text(fields.agentId);
+  if (fields.background !== true || fields.resumed !== true || !taskId) {
+    return { ...projection, updatedAt: timestamp };
+  }
+  const next: SessionProjection["backgroundTasks"][number] = {
+    taskId,
+    toolCallId: text(fields.parentToolCallId),
+    toolName: "Agent",
+    taskKind: "subagent",
+    childSessionId: text(fields.childSessionId),
+    cancellable: true,
+    description: text(fields.description),
+    status: "running",
+    startedAt: timestamp,
+    outputPath: text(fields.outputFile),
+    terminalId: taskId,
+  };
+  const found = projection.backgroundTasks.some((task) => task.taskId === taskId);
+  return {
+    ...projection,
+    backgroundTasks: found
+      ? projection.backgroundTasks.map((task) => (task.taskId === taskId ? next : task))
+      : [...projection.backgroundTasks, next],
     updatedAt: timestamp,
   };
 }
@@ -188,6 +231,7 @@ export function applyBackgroundTaskCompleted(
     childSessionId: payload.childSessionId,
     blocked: payload.blocked,
     blockedReason: payload.blockedReason,
+    parked: payload.parked,
     cancellable: payload.cancellable,
     cancelRequestedAt: payload.cancelRequestedAt,
     command: payload.command,

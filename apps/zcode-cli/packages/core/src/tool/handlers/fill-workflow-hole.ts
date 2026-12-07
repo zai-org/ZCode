@@ -273,7 +273,7 @@ const fillWorkflowHoleHandler: ToolHandler = async (input, context: ToolExecutio
     fill: fillBlock(parsed),
     diagnostics: [],
     ok: true,
-    response: `The fill joined run ${parsed.run_id} at hole "${holeName}" (${parsed.hole_id}); the branch parked there has resumed and the run keeps going in the background. ${phases} ${draft} Do not wait for the run or poll it with TaskOutput; you will be notified when it completes.`,
+    response: `The fill joined run ${parsed.run_id} at hole "${holeName}" (${parsed.hole_id}); the branch parked there has resumed and the run keeps going in the background. ${phases} ${draft} Do not poll the run; you will be notified when it completes.`,
     ...(causalityGraph === undefined ? {} : { causalityGraph }),
   } satisfies CreateWorkflowOutput;
 };

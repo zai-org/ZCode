@@ -29,9 +29,9 @@ import {
   createSharedZCodeCredentialStore,
   createCliOAuthClient,
   createCliOAuthPollToken,
+  exchangeZaiBusinessToken,
   openUrlInBrowser,
   SHARED_ZCODE_CREDENTIAL_KEYS,
-  type CliOAuthClient,
   type SharedZCodeCredentialStore,
 } from "@zcode/adapters";
 import { createConfig } from "@zcode/adapters/config";
@@ -63,8 +63,8 @@ const DEFAULT_LOGIN_TIMEOUT_MS = 5 * 60 * 1_000;
 
 /**
  * Z.ai 与 BigModel 共用服务端轮询登录：init 拿授权地址，浏览器授权后轮询到 ready，
- * 再解析项目访问材料并写入凭据与默认模型。OAuth 登录不落盘派生 API Key，
- * 运行时按 `authSource: "oauth"` 用访问令牌换取请求凭据。
+ * 再校验项目访问权限并写入凭据与默认模型。Z.ai 在登录时用 OAuth token 换取并保存业务 token。
+ * 运行时直接用已保存的业务 token 申请项目访问令牌（PAT）。业务接口返回 401 时提示重新登录。
  */
 export async function loginZCodeCli(
   options: LoginZCodeCliOptions = {},
@@ -91,13 +91,19 @@ export async function loginZCodeCli(
     // Bug 原因：空库快照不访问系统库，库不可用要等用户完成授权、写入凭据时才暴露。
     // 授权前先确认写入能力，原始安全存储错误直接上抛，与已有会话时快照解密失败一致。
     await waitWithAbort(credentialStore.assertWritable(), signal);
-    const oauthClient = createOAuthClient(options, env);
+    const httpClient = options.httpClient ?? createDefaultHttpClient(env);
+    const oauthClient = createCliOAuthClient({
+      baseUrl:
+        options.baseUrl ??
+        buildZCodeEndpointUrls(resolveRuntimeZCodeEndpointOrigin(env)).apiBaseUrl,
+      providerId,
+      httpClient,
+    });
     const initData = await waitWithAbort(oauthClient.init({ pollToken }, { signal }), signal);
     // Bug 原因：旧逻辑用本机时间减服务端 expires_at，本机时钟偏快 X 秒时 300 秒的 flow 只剩
     // 300 − X 秒，偏快约 5 分钟以上就每次登录都超时。expires_at 与同一响应的 server_time 同属服务端
     // 时钟，相减得到与本机时钟无关的剩余寿命；服务端未返回 server_time 时退回本机时间。
-    const serverNowMs =
-      initData.server_time === undefined ? now() : initData.server_time * 1_000;
+    const serverNowMs = initData.server_time === undefined ? now() : initData.server_time * 1_000;
     const flowLifetimeMs = initData.expires_at * 1_000 - serverNowMs;
     const remainingMs = Math.min(deadlineMs - now(), flowLifetimeMs);
     if (remainingMs <= 0) throw timeoutError();
@@ -133,11 +139,18 @@ export async function loginZCodeCli(
         throw timeoutError();
       throw error;
     });
+    // 旧 CLI 落盘原始 OAuth token，新进程在它过期后无法换证。登录时换好业务 token，与桌面共用其存储语义。
+    const accessToken =
+      providerId === "zai"
+        ? await waitWithAbort(
+            exchangeZaiBusinessToken(httpClient, readyData.accessToken, signal),
+            signal,
+          )
+        : readyData.accessToken;
     const material = await waitWithAbort(
       resolveCodingPlanMaterial({
-        accessToken: readyData.accessToken,
-        env,
-        httpClient: options.httpClient,
+        accessToken,
+        httpClient,
         family: providerId,
         resolver: options.apiKeyResolver,
         signal,
@@ -159,7 +172,7 @@ export async function loginZCodeCli(
         if (providerId === "zai") {
           await credentialStore.saveZaiLoginCredentials(
             {
-              accessToken: readyData.accessToken,
+              accessToken,
               jwtToken: readyData.token,
               user: readyData.user,
             },
@@ -270,19 +283,6 @@ export async function configureCodingPlanApiKey(
   };
 }
 
-function createOAuthClient(options: LoginZCodeCliOptions, env: EnvRecord): CliOAuthClient {
-  return createCliOAuthClient({
-    baseUrl:
-      options.baseUrl ?? buildZCodeEndpointUrls(resolveCliZCodeEndpointOrigin(env)).apiBaseUrl,
-    providerId: options.providerId ?? "zai",
-    httpClient: options.httpClient ?? createDefaultHttpClient(env),
-  });
-}
-
-function resolveCliZCodeEndpointOrigin(env: EnvRecord): string {
-  return resolveRuntimeZCodeEndpointOrigin(env);
-}
-
 function createDefaultHttpClient(env: EnvRecord) {
   const config = createConfig({ env });
   return createNodeHttpClientAdapter({
@@ -296,17 +296,13 @@ function createDefaultHttpClient(env: EnvRecord) {
 
 async function resolveCodingPlanMaterial(input: {
   accessToken: string;
-  env: EnvRecord;
-  httpClient?: Parameters<typeof createCodingPlanApiKeyResolver>[0]["httpClient"];
+  httpClient: Parameters<typeof createCodingPlanApiKeyResolver>[0]["httpClient"];
   family: CodingPlanProviderId;
   signal?: AbortSignal;
   resolver?: ReturnType<typeof createCodingPlanApiKeyResolver>;
 }) {
   const resolver =
-    input.resolver ??
-    createCodingPlanApiKeyResolver({
-      httpClient: input.httpClient ?? createDefaultHttpClient(input.env),
-    });
+    input.resolver ?? createCodingPlanApiKeyResolver({ httpClient: input.httpClient });
   return resolver.resolveMaterial(
     {
       accessToken: input.accessToken,

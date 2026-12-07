@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "caseName": "conversation-session-assistant-code-comment-tolerant-syntax",
+  "spec": "./test/e2e/conversation-session/presentation/conversation-session-assistant-code-comment-tolerant-syntax.test.ts",
+  "providerFixtures": [
+    "./test/e2e/fixtures/upstream/common.json",
+    "./test/e2e/fixtures/upstream/conversation-session/conversation-session-assistant-code-comment-tolerant-syntax.json"
+  ],
+  "fileFixtures": [],
+  "requests": [
+    {
+      "id": "assistant-code-comment-tolerant-syntax",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "模型偶发输出的冒号与引号变体难以稳定复现，固定正文确定性验证 Renderer 解析兼容边界，不评估模型审查质量。"
+    },
+    {
+      "id": "assistant-code-comment-tolerant-syntax-title",
+      "kind": "common",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "标题不属于 code-comment 解析语义，只需避免 sidecar 请求误命中业务 fixture。"
+    }
+  ]
+}

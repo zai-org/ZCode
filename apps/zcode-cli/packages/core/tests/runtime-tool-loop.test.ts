@@ -1,3 +1,6 @@
+import * as turnFileChanges from "../src/runtime/helpers/turn-file-changes.js";
+import { restoreWorkspaceCheckpointEntries } from "../src/runtime/methods/workspace-checkpoint-persistence.js";
+import { applyPatchToolEntry } from "../src/tool/handlers/apply-patch.js";
 import { withoutAgentListingMessages } from "./test-agent-listing.js";
 import { describe, expect, it, vi } from "vitest";
 import { createTestModelSelection } from "./test-model-selection.js";
@@ -1075,6 +1078,7 @@ describe("AgentRuntime tool loop", () => {
     const startedAt = new Date(0);
     const completedAt = new Date(1);
     const backgroundCanFinish = deferred();
+    const cancelled: string[] = [];
     let childModelCallCount = 0;
     let childSessionId: SessionId | undefined;
 
@@ -1101,11 +1105,18 @@ describe("AgentRuntime tool loop", () => {
           outputPath: "/tmp/child-default-bash.log",
         };
       },
+      // 运行结束时开始关闭 child runtime（07-subagent.md「子代理自己的后台工作」），关闭会停止还在跑的后台 Bash：
+      // 取消让等待结束。
+      async cancelBackgroundTask(taskId) {
+        cancelled.push(taskId);
+        backgroundCanFinish.resolve();
+        return { taskId, status: "cancelled", startedAt, completedAt };
+      },
       async waitForBackgroundTask(taskId) {
         await backgroundCanFinish.promise;
         return {
           taskId,
-          status: "completed",
+          status: cancelled.includes(taskId) ? "cancelled" : "completed",
           startedAt,
           completedAt,
           outputPath: "/tmp/child-default-bash.log",
@@ -1190,12 +1201,14 @@ describe("AgentRuntime tool loop", () => {
       status: "completed",
     });
 
-    backgroundCanFinish.resolve();
+    // 结果不等 child runtime 关闭（07-subagent.md「子代理自己的后台工作」）：关闭随后停止后台 Bash、写下它的终态
+    // 事件；之后不再唤起 child 模型。
     await waitForCondition(async () => {
-      if (!childSessionId) return false;
-      const events = await eventStore.getEvents(childSessionId);
+      if (cancelled.length === 0) return false;
+      const events = await eventStore.getEvents(childSessionId!);
       return events.some((event) => event.type === SessionEventType.BackgroundTaskCompleted);
     });
+    expect(cancelled).toEqual(["child_default_bash_bg"]);
     await delay(20);
 
     expect(childModelCallCount).toBe(2);
@@ -12692,6 +12705,7 @@ describe("AgentRuntime tool loop", () => {
     const registry = createToolRegistry();
     const artifactStore = new RecordingArtifactStore();
     let modelCallCount = 0;
+    let noOp = false;
 
     registry.register({
       inputSchema: {},
@@ -12705,7 +12719,7 @@ describe("AgentRuntime tool loop", () => {
         sideEffectScope: "workspace",
       },
       handler: async () => ({
-        content: "export const value = 2;\n",
+        content: noOp ? "export const value = 1;\n" : "export const value = 2;\n",
         filePath: "/work/src/demo.ts",
         originalFile: "export const value = 1;\n",
         structuredPatch: [
@@ -12806,6 +12820,14 @@ describe("AgentRuntime tool loop", () => {
       toolName: "WriteLike",
       version: 1,
     });
+    noOp = true;
+    modelCallCount = 0;
+    await runtime.executeTurn("write identical content");
+    expect(
+      (await eventStore.getEvents(sessionId)).filter(
+        (event) => event.type === SessionEventType.CheckpointCreated,
+      ),
+    ).toHaveLength(1);
   });
 
   it("keeps checkpoint and file summary coverage for approved files outside the workspace", async () => {
@@ -12884,6 +12906,979 @@ describe("AgentRuntime tool loop", () => {
       events.filter((event) => event.type === SessionEventType.ModelComplete).at(-1)?.payload,
     ).toHaveProperty("fileChanges");
   });
+
+  it.each(["artifact", "event"] as const)(
+    "retains successful file changes when checkpoint %s persistence fails",
+    async (failurePoint) => {
+      const sessionId = createSessionId(`runtime-checkpoint-failure-${failurePoint}`);
+      const eventStore = createTestSessionEventStore();
+      const artifactStore = new RecordingArtifactStore();
+      const failure = new Error("disk full");
+      const append = eventStore.append.bind(eventStore);
+      const checkpointAttempts = vi.fn();
+      eventStore.append = async (event) => {
+        if (event.type === SessionEventType.CheckpointCreated && failurePoint === "event") {
+          checkpointAttempts();
+          throw failure;
+        }
+        return append(event);
+      };
+      if (failurePoint === "artifact") {
+        artifactStore.writeToolResultArtifact = async () => {
+          checkpointAttempts();
+          throw failure;
+        };
+      }
+      const logger = {
+        debug: vi.fn(),
+        info: vi.fn(),
+        warn: vi.fn(),
+        error: vi.fn(),
+        child() {
+          return this;
+        },
+      };
+      const registry = createToolRegistry();
+      registry.register({
+        inputSchema: {},
+        metadata: {
+          name: "WriteLike",
+          concurrentSafe: false,
+          destructive: false,
+          needsApproval: false,
+          readOnly: false,
+          riskLevel: "medium",
+          sideEffectScope: "workspace",
+        },
+        handler: async () => ({
+          filePath: "/work/src/demo.ts",
+          originalFile: "before\n",
+          content: "after\n",
+          structuredPatch: [
+            { oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-before", "+after"] },
+          ],
+          type: "update",
+        }),
+      });
+      let modelCalls = 0;
+      const runtime = createTestAgentRuntime(
+        sessionId,
+        { mode: "yolo", workingDirectory: "/work" },
+        {
+          artifactStore,
+          eventStore,
+          logger,
+          toolRegistry: registry,
+          modelFactory: createTestModelFactory({
+            async generateText() {
+              modelCalls += 1;
+              return {
+                finishReason: modelCalls === 1 ? "tool-calls" : "stop",
+                text: modelCalls === 1 ? "" : "done",
+                toolCalls:
+                  modelCalls === 1 ? [{ id: "write-failure", name: "WriteLike", input: {} }] : [],
+                usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+              };
+            },
+          }),
+        },
+      );
+      await expect(runtime.executeTurn("write despite checkpoint failure")).resolves.toMatchObject({
+        response: "done",
+      });
+      expect(checkpointAttempts).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        "checkpoint.create.failed",
+        expect.objectContaining({ toolCallId: "write-failure" }),
+      );
+      const events = await eventStore.getEvents(sessionId);
+      expect(
+        events.find((event) => event.type === SessionEventType.ToolCallResult)?.payload,
+      ).toMatchObject({ result: { success: true } });
+      expect(
+        events.filter((event) => event.type === SessionEventType.CheckpointCreated),
+      ).toHaveLength(0);
+      expect(await runtime.listWorkspaceCheckpoints()).toHaveLength(0);
+      expect(
+        events.filter((event) => event.type === SessionEventType.ModelComplete).at(-1)?.payload,
+      ).toMatchObject({
+        fileChanges: {
+          files: 1,
+          additions: 1,
+          deletions: 1,
+          version: 1,
+          items: [{ path: "/work/src/demo.ts", writeCount: 1 }],
+        },
+      });
+    },
+  );
+
+  it.each([1, 2])(
+    "rejects partial rewind when completed tool part %s cannot persist",
+    async (failAt) => {
+      const sessionId = createSessionId(`tool-part-gap-${failAt}`);
+      const eventStore = createTestSessionEventStore();
+      const artifactStore = new RecordingArtifactStore();
+      const sessionStore = new RecordingSessionStore();
+      const fileSystemPort = new MemoryFileSystem({ "/work/a": "old\n", "/work/b": "old\n" });
+      const savePart = sessionStore.savePart.bind(sessionStore);
+      sessionStore.savePart = async (part) => {
+        if (
+          part.type === "tool" &&
+          part.callID === `write-${failAt}` &&
+          part.state.status === "completed"
+        )
+          throw new Error("TOOL_PART_WRITE_FAILED");
+        return savePart(part);
+      };
+      const registry = createToolRegistry();
+      registry.register({
+        inputSchema: {},
+        metadata: {
+          name: "WriteLike",
+          concurrentSafe: false,
+          destructive: false,
+          needsApproval: false,
+          readOnly: false,
+          riskLevel: "medium",
+          sideEffectScope: "workspace",
+        },
+        handler: async (input: any) => {
+          fileSystemPort.files.set(input.path, "new\n");
+          return {
+            filePath: input.path,
+            originalFile: "old\n",
+            content: "new\n",
+            type: "update",
+            structuredPatch: [
+              { oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-old", "+new"] },
+            ],
+          };
+        },
+      });
+      const runtime = createTestAgentRuntime(
+        sessionId,
+        { mode: "yolo", workingDirectory: "/work" },
+        {
+          artifactStore,
+          eventStore,
+          sessionStore,
+          fileSystemPort,
+          toolRegistry: registry,
+          modelFactory: createTestModelFactory({
+            async generateText() {
+              return {
+                finishReason: "tool-calls",
+                text: "",
+                toolCalls: [
+                  { id: "write-1", name: "WriteLike", input: { path: "/work/a" } },
+                  { id: "write-2", name: "WriteLike", input: { path: "/work/b" } },
+                ],
+                usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+              };
+            },
+          }),
+        },
+      );
+      await expect(runtime.executeTurn("write both in one batch")).rejects.toBeDefined();
+      const events = await eventStore.getEvents(sessionId);
+      const turnId = events.find((event) => event.type === SessionEventType.TurnStarted)!.turnId!;
+      const summary = events.find(
+        (event) => event.type === SessionEventType.WorkspaceFileChangeSummary,
+      )?.payload;
+      expect(summary).toMatchObject({
+        files: 2,
+        version: 2,
+        additions: 2,
+        deletions: 2,
+        items: expect.arrayContaining([
+          expect.objectContaining({ path: "/work/b", checkpointMissing: true }),
+        ]),
+      });
+      const cold = createTestAgentRuntime(
+        sessionId,
+        { mode: "yolo", workingDirectory: "/work" },
+        {
+          artifactStore,
+          eventStore: createTestSessionEventStore(),
+          sessionStore,
+          fileSystemPort,
+          toolRegistry: registry,
+        },
+      );
+      await restoreWorkspaceCheckpointEntries(
+        cold as never,
+        { traceId: createTraceId("cold"), sessionId } as never,
+      );
+      for (const target of [runtime, cold]) {
+        expect((await target.previewWorkspaceFileRewind({ targetTurnId: turnId })).canApply).toBe(
+          false,
+        );
+        expect((await target.applyWorkspaceFileRewind({ targetTurnId: turnId })).applied).toBe(
+          false,
+        );
+        expect(Object.fromEntries(fileSystemPort.files)).toEqual({
+          "/work/a": "new\n",
+          "/work/b": "new\n",
+        });
+      }
+    },
+  );
+
+  it.each(["batch-event", "summary-read", "summary-compute", "stop-summary-compute"] as const)(
+    "isolates file settlement fault: %s",
+    async (fault) => {
+      const sessionId = createSessionId(`settlement-fault-${fault}`);
+      const eventStore = createTestSessionEventStore();
+      const artifactStore = new RecordingArtifactStore();
+      const sessionStore = new RecordingSessionStore();
+      const fileSystemPort = new MemoryFileSystem({ "/work/a": "old\n", "/work/b": "old\n" });
+      const registry = createToolRegistry();
+      const abort = new AbortController();
+      const logger = {
+        debug: vi.fn(),
+        info: vi.fn(),
+        warn: vi.fn(),
+        error: vi.fn(),
+        child() {
+          return this;
+        },
+      };
+      let batches = 0;
+      let calls = 0;
+      let injected = false;
+      const append = eventStore.append.bind(eventStore);
+      eventStore.append = async (event) => {
+        if (
+          event.type === SessionEventType.ToolBatchComplete &&
+          ++batches === 2 &&
+          fault === "batch-event"
+        )
+          throw new Error("BATCH_EVENT_WRITE_FAILED");
+        return append(event);
+      };
+      registry.register({
+        inputSchema: {},
+        metadata: {
+          name: "WriteLike",
+          concurrentSafe: false,
+          destructive: false,
+          needsApproval: false,
+          readOnly: false,
+          riskLevel: "medium",
+          sideEffectScope: "workspace",
+        },
+        handler: async (input: any) => {
+          fileSystemPort.files.set(input.path, "new\n");
+          return {
+            filePath: input.path,
+            originalFile: "old\n",
+            content: "new\n",
+            type: "update",
+            structuredPatch: [
+              { oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-old", "+new"] },
+            ],
+          };
+        },
+      });
+      const modelFactory = createTestModelFactory({
+        async generateText() {
+          calls++;
+          if (calls === 3 && fault === "stop-summary-compute")
+            abort.abort(new Error("stop requested"));
+          return {
+            finishReason: calls <= 2 ? "tool-calls" : "stop",
+            text: calls <= 2 ? "" : "done",
+            toolCalls:
+              calls <= 2
+                ? [
+                    {
+                      id: `write-${calls}`,
+                      name: "WriteLike",
+                      input: { path: calls === 1 ? "/work/a" : "/work/b" },
+                    },
+                  ]
+                : [],
+            usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+          };
+        },
+      });
+      const compute = vi.spyOn(turnFileChanges, "buildTurnFileChangeSummary");
+      const runtime = createTestAgentRuntime(
+        sessionId,
+        { mode: "yolo", workingDirectory: "/work" },
+        {
+          artifactStore,
+          eventStore,
+          sessionStore,
+          fileSystemPort,
+          toolRegistry: registry,
+          modelFactory,
+          logger,
+          eventSink: {
+            onSessionEvent(event) {
+              if (
+                fault.endsWith("summary-compute") &&
+                event.type === SessionEventType.TurnComplete &&
+                !injected
+              ) {
+                injected = true;
+                compute.mockImplementationOnce(() => {
+                  throw new Error("SUMMARY_COMPUTE_FAILED");
+                });
+              }
+            },
+          },
+        },
+      );
+      try {
+        const running = runtime.executeTurn("write a then b", undefined, {
+          abortSignal: abort.signal,
+        });
+        if (fault === "batch-event") await expect(running).rejects.toBeDefined();
+        else if (fault === "stop-summary-compute")
+          await expect(running).rejects.toMatchObject({ type: CoreErrorType.TurnCancelled });
+        else await expect(running).resolves.toMatchObject({ response: "done" });
+        const events = await eventStore.getEvents(sessionId);
+        const turnId = events.find((e) => e.type === SessionEventType.TurnStarted)!.turnId!;
+        if (fault.endsWith("summary-compute")) {
+          expect(injected).toBe(true);
+          expect(logger.warn).toHaveBeenCalledWith(
+            "Failed to publish file change settlement",
+            expect.objectContaining({ event: "file_change_summary.publish.failed" }),
+          );
+          await expect(runtime.executeTurn("next message")).resolves.toMatchObject({
+            response: "done",
+          });
+          return;
+        }
+        if (fault === "batch-event") {
+          expect(
+            events.find((e) => e.type === SessionEventType.WorkspaceFileChangeSummary)?.payload,
+          ).toMatchObject({
+            files: 2,
+            version: 2,
+            items: expect.arrayContaining([
+              expect.objectContaining({ path: "/work/b", checkpointMissing: true }),
+            ]),
+          });
+          expect(
+            (await runtime.previewWorkspaceFileRewind({ targetTurnId: turnId })).canApply,
+          ).toBe(false);
+          expect((await runtime.applyWorkspaceFileRewind({ targetTurnId: turnId })).applied).toBe(
+            false,
+          );
+        }
+        const read = sessionStore.sessionEntries.bind(sessionStore);
+        sessionStore.sessionEntries = async (input) => {
+          if (fault === "summary-read" && input.type === "runtime/file_change_summary")
+            throw new Error("SUMMARY_READ_FAILED");
+          return read(input);
+        };
+        const cold = createTestAgentRuntime(
+          sessionId,
+          { mode: "yolo", workingDirectory: "/work" },
+          {
+            artifactStore,
+            eventStore: createTestSessionEventStore(),
+            sessionStore,
+            fileSystemPort,
+            toolRegistry: registry,
+            modelFactory,
+            logger,
+          },
+        );
+        await cold.resumeFromStore();
+        expect((await cold.previewWorkspaceFileRewind({ targetTurnId: turnId })).canApply).toBe(
+          false,
+        );
+        expect((await cold.applyWorkspaceFileRewind({ targetTurnId: turnId })).applied).toBe(false);
+        expect(Object.fromEntries(fileSystemPort.files)).toEqual({
+          "/work/a": "new\n",
+          "/work/b": "new\n",
+        });
+        if (fault === "summary-read")
+          await expect(cold.executeTurn("continue after resume")).resolves.toMatchObject({
+            response: "done",
+          });
+      } finally {
+        compute.mockRestore();
+      }
+    },
+  );
+
+  it.each(["stop", "events", "io-before", "io-after", "io-unknown"] as const)(
+    "retains in-flight file IO before %s settlement",
+    async (fault) => {
+      const { writeToolEntry } = await import("../src/tool/handlers/write.js");
+      const sessionId = createSessionId(`inflight-${fault}`);
+      const eventStore = createTestSessionEventStore();
+      const sessionStore = new RecordingSessionStore();
+      const artifactStore = new RecordingArtifactStore();
+      const fs = new MemoryFileSystem({});
+      const registry = createToolRegistry();
+      registry.register(writeToolEntry);
+      let release!: () => void;
+      let entered!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const started = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      const write = fs.writeTextFile.bind(fs);
+      const read = fs.readTextFile.bind(fs);
+      let ioFailed = false;
+      fs.readTextFile = async (request) => {
+        if (ioFailed && fault === "io-unknown" && request.path === "/work/b")
+          throw new Error("READ_BACK_FAILED");
+        return read(request);
+      };
+      fs.writeTextFile = async (request) => {
+        if (request.path === "/work/b") {
+          entered();
+          await gate;
+        }
+        if (request.path === "/work/b" && fault === "io-before") throw new Error("BEFORE_WRITE");
+        const result = await write(request);
+        if (request.path === "/work/b" && (fault === "io-after" || fault === "io-unknown")) {
+          ioFailed = true;
+          throw new Error("AFTER_WRITE");
+        }
+        return result;
+      };
+      const append = eventStore.append.bind(eventStore);
+      eventStore.append = async (event) => {
+        if (
+          fault === "events" &&
+          (event.payload as any).toolCallId === "write-2" &&
+          [SessionEventType.ToolCallResult, SessionEventType.ToolCallError].includes(
+            event.type as any,
+          )
+        )
+          throw new Error("TOOL_EVENT_FAILED");
+        return append(event);
+      };
+      let calls = 0;
+      const modelFactory = createTestModelFactory({
+        async generateText() {
+          calls++;
+          return {
+            finishReason: calls <= 2 ? "tool-calls" : "stop",
+            text: calls <= 2 ? "" : "done",
+            toolCalls:
+              calls <= 2
+                ? [
+                    {
+                      id: `write-${calls}`,
+                      name: "Write",
+                      input: { file_path: calls === 1 ? "/work/a" : "/work/b", content: "new\n" },
+                    },
+                  ]
+                : [],
+            usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+          };
+        },
+      });
+      const runtime = createTestAgentRuntime(
+        sessionId,
+        { mode: "yolo", workingDirectory: "/work" },
+        {
+          eventStore,
+          sessionStore,
+          artifactStore,
+          fileSystemPort: fs,
+          toolRegistry: registry,
+          modelFactory,
+        },
+      );
+      const abort = new AbortController();
+      let settled = false;
+      const running = runtime
+        .executeTurn("write a then b", undefined, { abortSignal: abort.signal })
+        .then(
+          (result) => {
+            settled = true;
+            return { result };
+          },
+          (error) => {
+            settled = true;
+            return { error };
+          },
+        );
+      await started;
+      if (fault === "stop") abort.abort(new Error("user stop during write"));
+      // 让取消路径运行，不用墙钟延时猜测 IO 状态。
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const settledBeforeIO = settled;
+      release();
+      const outcome = await running;
+      expect(settledBeforeIO).toBe(false);
+      expect(outcome).toHaveProperty(fault.startsWith("io-") ? "result" : "error");
+      const events = await eventStore.getEvents(sessionId);
+      const turnId = events.find((e) => e.type === SessionEventType.TurnStarted)!.turnId!;
+      expect(
+        events.find((e) => e.type === SessionEventType.WorkspaceFileChangeSummary)?.payload,
+      ).toMatchObject({
+        files: fault === "io-before" ? 1 : 2,
+        version: fault === "io-before" ? 1 : 2,
+      });
+      const cold = createTestAgentRuntime(
+        sessionId,
+        { mode: "yolo", workingDirectory: "/work" },
+        {
+          eventStore: createTestSessionEventStore(),
+          sessionStore,
+          artifactStore,
+          fileSystemPort: fs,
+          modelFactory,
+        },
+      );
+      await cold.resumeFromStore();
+      for (const target of [runtime, cold]) {
+        const preview = await target.previewWorkspaceFileRewind({ targetTurnId: turnId });
+        expect(preview.canApply).toBe(fault !== "events" && fault !== "io-unknown");
+        if (fault === "stop")
+          expect(preview.safeFiles.map((file) => file.path).sort()).toEqual(["/work/a", "/work/b"]);
+        else if (fault === "events" || fault === "io-unknown")
+          expect((await target.applyWorkspaceFileRewind({ targetTurnId: turnId })).applied).toBe(
+            false,
+          );
+      }
+      expect(Object.fromEntries(fs.files)).toEqual(
+        fault === "io-before" ? { "/work/a": "new\n" } : { "/work/a": "new\n", "/work/b": "new\n" },
+      );
+      if (fault === "stop") {
+        expect((await cold.applyWorkspaceFileRewind({ targetTurnId: turnId })).applied).toBe(true);
+        expect(fs.files.size).toBe(0);
+      }
+      await expect(runtime.executeTurn("next turn")).resolves.toMatchObject({ response: "done" });
+      expect((runtime as any).currentTurnFileChanges.size).toBe(0);
+    },
+  );
+
+  it.each(["Write", "Edit", "ApplyPatch"] as const)(
+    "does not claim external changes after rejected %s writes",
+    async (tool) => {
+      const { mkdtemp, writeFile, readFile, rm } = await import("node:fs/promises");
+      const { tmpdir } = await import("node:os");
+      const { join } = await import("node:path");
+      const { createNodeFileSystemAdapter } = await import("../../adapters/src/fs/index.js");
+      const { writeToolEntry } = await import("../src/tool/handlers/write.js");
+      const { editToolEntry } = await import("../src/tool/handlers/edit.js");
+      const { readToolEntry } = await import("../src/tool/handlers/read.js");
+      for (const fault of ["stale", "unknown"] as const) {
+        const dir = await mkdtemp(join(tmpdir(), "external-write-"));
+        try {
+          const path = join(dir, "a.txt");
+          await writeFile(path, "original\n");
+          const fs = createNodeFileSystemAdapter();
+          const write = fs.writeTextFile.bind(fs);
+          let rejected = false;
+          fs.writeTextFile = async (request) => {
+            if (!rejected) {
+              rejected = true;
+              await writeFile(path, "external change\n");
+              if (fault === "unknown") throw new Error("UNKNOWN_COMMIT_POINT");
+            }
+            return write(request);
+          };
+          const eventStore = createTestSessionEventStore();
+          const sessionStore = new RecordingSessionStore();
+          const artifactStore = new RecordingArtifactStore();
+          const registry = createToolRegistry();
+          for (const entry of [readToolEntry, writeToolEntry, editToolEntry, applyPatchToolEntry])
+            registry.register(entry);
+          const sessionId = createSessionId(`external-${tool}-${fault}`);
+          let calls = 0;
+          const runtime = createTestAgentRuntime(
+            sessionId,
+            { mode: "yolo", workingDirectory: dir },
+            {
+              eventStore,
+              sessionStore,
+              artifactStore,
+              fileSystemPort: fs,
+              toolRegistry: registry,
+              modelFactory: createTestModelFactory({
+                async generateText() {
+                  calls++;
+                  const input =
+                    tool === "ApplyPatch"
+                      ? {
+                          patch_text:
+                            "*** Begin Patch\n*** Update File: a.txt\n@@\n-original\n+agent\n*** End Patch",
+                        }
+                      : tool === "Edit"
+                        ? { file_path: path, old_string: "original", new_string: "agent" }
+                        : { file_path: path, content: "agent\n" };
+                  return {
+                    finishReason: calls <= 2 ? "tool-calls" : "stop",
+                    text: calls <= 2 ? "" : "done",
+                    toolCalls:
+                      calls <= 2
+                        ? [
+                            {
+                              id: `call-${calls}`,
+                              name: calls === 1 ? "Read" : tool,
+                              input: calls === 1 ? { file_path: path } : input,
+                            },
+                          ]
+                        : [],
+                    usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+                  };
+                },
+              }),
+            },
+          );
+          await runtime.executeTurn("read then edit");
+          expect(rejected).toBe(true);
+          const events = await eventStore.getEvents(sessionId);
+          const turnId = events.find((e) => e.type === SessionEventType.TurnStarted)!.turnId!;
+          if (fault === "stale") expect(await runtime.listWorkspaceCheckpoints()).toHaveLength(0);
+          const cold = createTestAgentRuntime(
+            sessionId,
+            { mode: "yolo", workingDirectory: dir },
+            {
+              eventStore: createTestSessionEventStore(),
+              sessionStore,
+              artifactStore,
+              fileSystemPort: fs,
+            },
+          );
+          await cold.resumeFromStore();
+          for (const target of [runtime, cold]) {
+            expect(
+              (await target.previewWorkspaceFileRewind({ targetTurnId: turnId })).canApply,
+            ).toBe(false);
+            expect((await target.applyWorkspaceFileRewind({ targetTurnId: turnId })).applied).toBe(
+              false,
+            );
+            expect(await readFile(path, "utf8")).toBe("external change\n");
+          }
+        } finally {
+          await rm(dir, { recursive: true, force: true });
+        }
+      }
+    },
+  );
+
+  it.each(["delete", "move", "overwrite", "compensate"] as const)(
+    "restores original file bytes after %s",
+    async (operation) => {
+      const { mkdtemp, writeFile, readFile, rm } = await import("node:fs/promises");
+      const { tmpdir } = await import("node:os");
+      const { join } = await import("node:path");
+      const { createNodeFileSystemAdapter } = await import("../../adapters/src/fs/index.js");
+      const { default: iconv } = await import("iconv-lite");
+      for (const encoding of ["utf8", "gbk"] as const)
+        for (const coldStart of [false, true]) {
+          const dir = await mkdtemp(join(tmpdir(), "rewind-format-"));
+          try {
+            const a = join(dir, "a.txt"),
+              b = join(dir, "b.txt");
+            const beforeA = iconv.encode("你好世界\r\n", encoding);
+            const beforeB = iconv.encode(
+              operation === "overwrite" ? "新的正文\r\n" : "目标正文\r\n",
+              encoding === "utf8" ? "gbk" : "utf8",
+            );
+            await writeFile(a, beforeA);
+            if (operation === "overwrite" || operation === "compensate")
+              await writeFile(b, beforeB);
+            const sessionId = createSessionId(`format-${operation}-${encoding}-${coldStart}`);
+            const eventStore = createTestSessionEventStore(),
+              sessionStore = new RecordingSessionStore(),
+              artifactStore = new RecordingArtifactStore();
+            const fs = createNodeFileSystemAdapter();
+            const registry = createToolRegistry();
+            registry.register(applyPatchToolEntry);
+            let calls = 0;
+            const patch =
+              operation === "delete"
+                ? "*** Begin Patch\n*** Delete File: a.txt\n*** End Patch"
+                : "*** Begin Patch\n*** Update File: a.txt\n*** Move to: b.txt\n@@\n-你好世界\n+新的正文\n*** End Patch";
+            const runtime = createTestAgentRuntime(
+              sessionId,
+              { mode: "yolo", workingDirectory: dir },
+              {
+                eventStore,
+                sessionStore,
+                artifactStore,
+                fileSystemPort: fs,
+                toolRegistry: registry,
+                modelFactory: createTestModelFactory({
+                  async generateText() {
+                    calls++;
+                    return {
+                      finishReason: calls === 1 ? "tool-calls" : "stop",
+                      text: calls === 1 ? "" : "done",
+                      toolCalls:
+                        calls === 1
+                          ? [{ id: "patch-1", name: "ApplyPatch", input: { patch_text: patch } }]
+                          : [],
+                      usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+                    };
+                  },
+                }),
+              },
+            );
+            await runtime.executeTurn("apply patch");
+            const events = await eventStore.getEvents(sessionId);
+            const turnId = events.find((e) => e.type === SessionEventType.TurnStarted)!.turnId!;
+            const target = coldStart
+              ? createTestAgentRuntime(
+                  sessionId,
+                  { mode: "yolo", workingDirectory: dir },
+                  {
+                    eventStore: createTestSessionEventStore(),
+                    sessionStore,
+                    artifactStore,
+                    fileSystemPort: fs,
+                  },
+                )
+              : runtime;
+            if (coldStart) await target.resumeFromStore();
+            const afterB = operation !== "delete" ? await readFile(b) : undefined;
+            if (operation === "compensate") {
+              const write = fs.writeTextFile.bind(fs);
+              let writes = 0;
+              fs.writeTextFile = async (request) => {
+                if (++writes === 2) throw new Error("SECOND_RESTORE_FAILED");
+                return write(request);
+              };
+            }
+            const result = await target.applyWorkspaceFileRewind({ targetTurnId: turnId });
+            expect(result.applied).toBe(operation !== "compensate");
+            if (operation === "compensate") {
+              await expect(readFile(a)).rejects.toMatchObject({ code: "ENOENT" });
+              expect(await readFile(b)).toEqual(afterB);
+            } else {
+              expect(await readFile(a)).toEqual(beforeA);
+              if (operation === "overwrite") expect(await readFile(b)).toEqual(beforeB);
+              else if (operation === "move")
+                await expect(readFile(b)).rejects.toMatchObject({ code: "ENOENT" });
+            }
+          } finally {
+            await rm(dir, { recursive: true, force: true });
+          }
+        }
+    },
+  );
+
+  it.each(["artifact", "event", "durable"] as const)(
+    "blocks partial rewind after %s checkpoint failure",
+    async (failurePoint) => {
+      for (const ending of [
+        "complete",
+        "stop",
+        "model-error",
+        "summary-error",
+        "stop-summary-error",
+        "model-error-summary-error",
+      ] as const)
+        for (const failAt of [1, 2])
+          for (const samePath of [false, true]) {
+            const sessionId = createSessionId(`partial-${failurePoint}-${failAt}`);
+            const eventStore = createTestSessionEventStore();
+            const artifactStore = new RecordingArtifactStore();
+            const sessionStore = new RecordingSessionStore();
+            const fileSystemPort = new MemoryFileSystem({ "/work/a": "old\n", "/work/b": "old\n" });
+            const abortController = new AbortController();
+            const published: SessionEvent[] = [];
+            const logger = {
+              debug: vi.fn(),
+              info: vi.fn(),
+              warn: vi.fn(),
+              error: vi.fn(),
+              child() {
+                return this;
+              },
+            };
+            let attempts = 0;
+            const failCheckpoint = () => {
+              if (ending.startsWith("stop"))
+                abortController.abort(new Error("stop during checkpoint"));
+              throw new Error("E2E_CHECKPOINT_FAILURE");
+            };
+            const append = eventStore.append.bind(eventStore);
+            const write = artifactStore.writeToolResultArtifact.bind(artifactStore);
+            eventStore.append = async (event) => {
+              if (
+                failurePoint === "event" &&
+                event.type === SessionEventType.CheckpointCreated &&
+                ++attempts === failAt
+              )
+                failCheckpoint();
+              return append(event);
+            };
+            artifactStore.writeToolResultArtifact = async (...args) => {
+              if (failurePoint === "artifact" && ++attempts === failAt) failCheckpoint();
+              return write(...args);
+            };
+            const save = sessionStore.saveSessionEntry.bind(sessionStore);
+            sessionStore.saveSessionEntry = async (entry) => {
+              if (ending.endsWith("summary-error") && entry.type === "runtime/file_change_summary")
+                throw new Error("SUMMARY_WRITE_FAILURE");
+              if (
+                failurePoint === "durable" &&
+                entry.type === "runtime/workspace_checkpoint" &&
+                ++attempts === failAt
+              )
+                failCheckpoint();
+              return save(entry);
+            };
+            const registry = createToolRegistry();
+            registry.register({
+              inputSchema: {},
+              metadata: {
+                name: "WriteLike",
+                concurrentSafe: false,
+                destructive: false,
+                needsApproval: false,
+                readOnly: false,
+                riskLevel: "medium",
+                sideEffectScope: "workspace",
+              },
+              handler: async (input: any) => {
+                const before = fileSystemPort.files.get(input.path)!;
+                const after = before === "old\n" ? "new\n" : "newer\n";
+                fileSystemPort.files.set(input.path, after);
+                return {
+                  filePath: input.path,
+                  originalFile: before,
+                  content: after,
+                  type: "update",
+                  structuredPatch: [
+                    { oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-old", "+new"] },
+                  ],
+                };
+              },
+            });
+            let calls = 0;
+            const runtime = createTestAgentRuntime(
+              sessionId,
+              { mode: "yolo", workingDirectory: "/work" },
+              {
+                artifactStore,
+                logger,
+                eventSink: {
+                  onSessionEvent(event) {
+                    published.push(event);
+                  },
+                },
+                eventStore,
+                sessionStore,
+                fileSystemPort,
+                toolRegistry: registry,
+                modelFactory: createTestModelFactory({
+                  async generateText() {
+                    calls++;
+                    if (ending.startsWith("model-error") && calls > 2)
+                      throw new Error("MODEL_FAILURE");
+                    return {
+                      finishReason: calls <= 2 ? "tool-calls" : "stop",
+                      text: calls <= 2 ? "" : "done",
+                      toolCalls:
+                        calls <= 2
+                          ? [
+                              {
+                                id: `write-${calls}`,
+                                name: "WriteLike",
+                                input: { path: calls === 1 || samePath ? "/work/a" : "/work/b" },
+                              },
+                            ]
+                          : [],
+                      usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+                    };
+                  },
+                }),
+              },
+            );
+            const running = runtime.executeTurn("write both", undefined, {
+              abortSignal: abortController.signal,
+            });
+            if (ending.startsWith("stop") || ending.startsWith("model-error"))
+              await expect(running).rejects.toBeDefined();
+            else await expect(running).resolves.toMatchObject({ response: "done" });
+            if (ending.endsWith("summary-error"))
+              expect(logger.warn).toHaveBeenCalledWith(
+                "Failed to persist file change settlement",
+                expect.objectContaining({ event: "file_change_summary.persist.failed" }),
+              );
+            const events = await eventStore.getEvents(sessionId);
+            const turnId = events.find((e) => e.type === SessionEventType.TurnStarted)!.turnId!;
+            const preview = await runtime.previewWorkspaceFileRewind({ targetTurnId: turnId });
+            expect(preview.canApply).toBe(false);
+            expect(preview.unsafeFiles).toEqual(
+              expect.arrayContaining([
+                expect.objectContaining({
+                  path: failAt === 1 || samePath ? "/work/a" : "/work/b",
+                  reason: "checkpoint_unreadable",
+                }),
+              ]),
+            );
+            expect((await runtime.applyWorkspaceFileRewind({ targetTurnId: turnId })).applied).toBe(
+              false,
+            );
+            expect(Object.fromEntries(fileSystemPort.files)).toEqual(
+              ending.startsWith("stop") && failAt === 1
+                ? { "/work/a": "new\n", "/work/b": "old\n" }
+                : samePath
+                  ? { "/work/a": "newer\n", "/work/b": "old\n" }
+                  : { "/work/a": "new\n", "/work/b": "new\n" },
+            );
+            if (ending === "complete" || ending === "summary-error") {
+              expect(
+                published.some(
+                  (e) =>
+                    e.type === SessionEventType.ModelComplete && (e.payload as any).fileChanges,
+                ),
+              ).toBe(true);
+              const final = events.filter((e) => e.type === SessionEventType.ModelComplete).at(-1)!
+                .payload as any;
+              expect(
+                final.fileChanges.items.find(
+                  (item: any) => item.path === (failAt === 1 || samePath ? "/work/a" : "/work/b"),
+                ),
+              ).toMatchObject({ checkpointMissing: true });
+            }
+            const coldEvents = createTestSessionEventStore();
+            const cold = createTestAgentRuntime(
+              sessionId,
+              { mode: "yolo", workingDirectory: "/work" },
+              {
+                artifactStore,
+                eventStore: coldEvents,
+                sessionStore,
+                fileSystemPort,
+                toolRegistry: registry,
+              },
+            );
+            await restoreWorkspaceCheckpointEntries(
+              cold as never,
+              { traceId: createTraceId("cold"), sessionId } as never,
+            );
+            expect(
+              (await coldEvents.getEvents(sessionId)).filter(
+                (event) => event.type === SessionEventType.ModelComplete,
+              ),
+            ).toHaveLength(0);
+            expect((await cold.previewWorkspaceFileRewind({ targetTurnId: turnId })).canApply).toBe(
+              false,
+            );
+            expect((await cold.applyWorkspaceFileRewind({ targetTurnId: turnId })).applied).toBe(
+              false,
+            );
+            expect(Object.fromEntries(fileSystemPort.files)).toEqual(
+              ending.startsWith("stop") && failAt === 1
+                ? { "/work/a": "new\n", "/work/b": "old\n" }
+                : samePath
+                  ? { "/work/a": "newer\n", "/work/b": "old\n" }
+                  : { "/work/a": "new\n", "/work/b": "new\n" },
+            );
+          }
+    },
+  );
 
   it("adds per-turn file change summary to the final main model complete", async () => {
     const sessionId = createSessionId("runtime-file-change-summary");
@@ -12972,6 +13967,16 @@ describe("AgentRuntime tool loop", () => {
 
     await runtime.executeTurn("write twice");
     const events = await eventStore.getEvents(sessionId);
+    const checkpoints = events.filter((event) => event.type === SessionEventType.CheckpointCreated);
+    expect(
+      checkpoints.map(
+        (event) => (event.payload as { fileChanges: { version: number } }).fileChanges.version,
+      ),
+    ).toEqual([2, 2]); // 同批写入均已完成，首个 checkpoint 即反映整批真实修改。
+    expect(checkpoints.at(-1)?.sequenceNumber).toBeLessThan(
+      events.filter((event) => event.type === SessionEventType.ModelComplete).at(-1)!
+        .sequenceNumber,
+    );
     const finalModelComplete = events
       .filter((event) => event.type === SessionEventType.ModelComplete)
       .at(-1);
@@ -12995,195 +14000,223 @@ describe("AgentRuntime tool loop", () => {
     });
   });
 
-  it("adds per-turn file change summary to the final subagent model complete", async () => {
-    const sessionId = createSessionId("runtime-subagent-file-change-summary");
-    const eventStore = createTestSessionEventStore();
-    const registry = createToolRegistry();
-    const artifactStore = new RecordingArtifactStore();
-    const fileSystemPort = new MemoryFileSystem({});
-    const sessionStore = new RecordingSessionStore();
-    let modelCallCount = 0;
+  it.each([false, true])(
+    "restores subagent rewind only with settlement (storage failure: %s)",
+    async (failSettlement) => {
+      const sessionId = createSessionId("runtime-subagent-file-change-summary");
+      const eventStore = createTestSessionEventStore();
+      const registry = createToolRegistry();
+      const artifactStore = new RecordingArtifactStore();
+      const fileSystemPort = new MemoryFileSystem({});
+      const sessionStore = new RecordingSessionStore();
+      const save = sessionStore.saveSessionEntry.bind(sessionStore);
+      sessionStore.saveSessionEntry = async (entry) => {
+        if (failSettlement && entry.type === "runtime/file_change_summary")
+          throw new Error("SUMMARY_WRITE_FAILURE");
+        return save(entry);
+      };
+      let modelCallCount = 0;
 
-    registry.register({
-      inputSchema: {},
-      metadata: {
-        concurrentSafe: false,
-        destructive: false,
-        name: "WriteLike",
-        needsApproval: false,
-        readOnly: false,
-        riskLevel: "medium",
-        sideEffectScope: "workspace",
-      },
-      handler: async () => {
-        fileSystemPort.files.set("/work/src/child.ts", "child\n");
-        return {
-          content: "child\n",
-          filePath: "/work/src/child.ts",
-          originalFile: null,
-          structuredPatch: [
-            {
-              oldStart: 0,
-              oldLines: 0,
-              newStart: 1,
-              newLines: 1,
-              lines: ["+child"],
-            },
-          ],
-          type: "create",
-        };
-      },
-    });
+      registry.register({
+        inputSchema: {},
+        metadata: {
+          concurrentSafe: false,
+          destructive: false,
+          name: "WriteLike",
+          needsApproval: false,
+          readOnly: false,
+          riskLevel: "medium",
+          sideEffectScope: "workspace",
+        },
+        handler: async () => {
+          fileSystemPort.files.set("/work/src/child.ts", "child\n");
+          return {
+            content: "child\n",
+            filePath: "/work/src/child.ts",
+            originalFile: null,
+            structuredPatch: [
+              {
+                oldStart: 0,
+                oldLines: 0,
+                newStart: 1,
+                newLines: 1,
+                lines: ["+child"],
+              },
+            ],
+            type: "create",
+          };
+        },
+      });
 
-    const runtime = createTestAgentRuntime(
-      sessionId,
-      { mode: "yolo", taskType: "subagent_child", workingDirectory: "/work" },
-      {
-        artifactStore,
-        eventStore,
-        fileSystemPort,
-        sessionStore,
-        toolRegistry: registry,
-        modelFactory: createTestModelFactory({
-          async generateText(request: any) {
-            modelCallCount++;
-            if (modelCallCount === 1) {
+      const runtime = createTestAgentRuntime(
+        sessionId,
+        { mode: "yolo", taskType: "subagent_child", workingDirectory: "/work" },
+        {
+          artifactStore,
+          eventStore,
+          fileSystemPort,
+          sessionStore,
+          toolRegistry: registry,
+          modelFactory: createTestModelFactory({
+            async generateText(request: any) {
+              modelCallCount++;
+              if (modelCallCount === 1) {
+                return {
+                  finishReason: "tool-calls",
+                  providerMetadata: undefined,
+                  text: "",
+                  toolCalls: [{ id: "child-write", name: "WriteLike", input: {} }],
+                  usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+                };
+              }
               return {
-                finishReason: "tool-calls",
+                finishReason: "stop",
                 providerMetadata: undefined,
-                text: "",
-                toolCalls: [{ id: "child-write", name: "WriteLike", input: {} }],
+                text: "done",
                 usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
               };
-            }
-            return {
-              finishReason: "stop",
-              providerMetadata: undefined,
-              text: "done",
-              usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
-            };
-          },
-        } as never),
-      },
-    );
+            },
+          } as never),
+        },
+      );
 
-    await runtime.executeTurn("write from child");
-    const events = await eventStore.getEvents(sessionId);
-    const finalModelComplete = events
-      .filter((event) => event.type === SessionEventType.ModelComplete)
-      .at(-1);
+      await runtime.executeTurn("write from child");
+      const events = await eventStore.getEvents(sessionId);
+      const finalModelComplete = events
+        .filter((event) => event.type === SessionEventType.ModelComplete)
+        .at(-1);
 
-    expect(finalModelComplete?.payload).toMatchObject({
-      fileChanges: {
-        additions: 1,
-        deletions: 0,
-        files: 1,
-        items: [
+      expect(finalModelComplete?.payload).toMatchObject({
+        fileChanges: {
+          additions: 1,
+          deletions: 0,
+          files: 1,
+          items: [
+            {
+              additions: 1,
+              deletions: 0,
+              path: "/work/src/child.ts",
+              writeCount: 1,
+            },
+          ],
+        },
+        querySource: "subagent",
+        toolCallCount: 0,
+      });
+
+      expect(sessionStore.sessionEntryRecords.get(sessionId)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: "runtime/workspace_checkpoint",
+            data: expect.objectContaining({
+              payload: expect.objectContaining({
+                scope: RewindScope.Workspace,
+                snapshotRef: "zcode-artifact://test/artifact-1",
+              }),
+            }),
+          }),
+        ]),
+      );
+
+      const resumedEventStore = createTestSessionEventStore();
+      const resumedRuntime = createTestAgentRuntime(
+        sessionId,
+        { mode: "yolo", taskType: "subagent_child", workingDirectory: "/work" },
+        {
+          artifactStore,
+          eventStore: resumedEventStore,
+          fileSystemPort,
+          sessionStore,
+          toolRegistry: createToolRegistry(),
+          modelFactory: createTestModelFactory({
+            async generateText() {
+              throw new Error("resumed preview must not call the model");
+            },
+          } as never),
+        },
+      );
+
+      await resumedRuntime.resumeFromStore();
+      if (failSettlement) {
+        // 同一消息的旧轮次收尾不能证明本轮完整（重试/编辑可能保留消息身份）。
+        const settlement = events.find(
+          (event) => event.type === SessionEventType.WorkspaceFileChangeSummary,
+        )!;
+        await resumedEventStore.append({ ...settlement, turnId: createTurnId("previous-turn") });
+      }
+      const preview = await resumedRuntime.previewWorkspaceFileRewind({
+        targetTurnId: finalModelComplete?.turnId,
+      });
+      if (failSettlement) {
+        expect(preview.canApply).toBe(false);
+        expect(
+          (
+            await resumedRuntime.applyWorkspaceFileRewind({
+              targetTurnId: finalModelComplete?.turnId,
+            })
+          ).applied,
+        ).toBe(false);
+        expect(fileSystemPort.files.get("/work/src/child.ts")).toBe("child\n");
+        return;
+      }
+      expect(preview).toMatchObject({
+        canApply: true,
+        safeFiles: [
           {
-            additions: 1,
-            deletions: 0,
+            action: "delete",
+            operationCount: 1,
             path: "/work/src/child.ts",
-            writeCount: 1,
           },
         ],
-      },
-      querySource: "subagent",
-      toolCallCount: 0,
-    });
-
-    expect(sessionStore.sessionEntryRecords.get(sessionId)).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          type: "runtime/workspace_checkpoint",
-          data: expect.objectContaining({
-            payload: expect.objectContaining({
-              scope: RewindScope.Workspace,
-              snapshotRef: "zcode-artifact://test/artifact-1",
+        unsafeFiles: [],
+      });
+      const applied = await resumedRuntime.applyWorkspaceFileRewind({
+        targetTurnId: finalModelComplete?.turnId,
+      });
+      expect(applied.applied).toBe(true);
+      expect(fileSystemPort.files.has("/work/src/child.ts")).toBe(false);
+      expect(sessionStore.sessionEntryRecords.get(sessionId)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: "runtime/workspace_file_rewind",
+            data: expect.objectContaining({
+              payload: expect.objectContaining({
+                reason: "file_summary_rewind",
+                scope: RewindScope.Workspace,
+              }),
             }),
           }),
-        }),
-      ]),
-    );
+        ]),
+      );
 
-    const resumedEventStore = createTestSessionEventStore();
-    const resumedRuntime = createTestAgentRuntime(
-      sessionId,
-      { mode: "yolo", taskType: "subagent_child", workingDirectory: "/work" },
-      {
-        artifactStore,
-        eventStore: resumedEventStore,
-        fileSystemPort,
-        sessionStore,
-        toolRegistry: createToolRegistry(),
-        modelFactory: createTestModelFactory({
-          async generateText() {
-            throw new Error("resumed preview must not call the model");
-          },
-        } as never),
-      },
-    );
-
-    await resumedRuntime.resumeFromStore();
-    const preview = await resumedRuntime.previewWorkspaceFileRewind({
-      targetTurnId: finalModelComplete?.turnId,
-    });
-    expect(preview).toMatchObject({
-      canApply: true,
-      safeFiles: [
+      const reopenedEventStore = createTestSessionEventStore();
+      const reopenedRuntime = createTestAgentRuntime(
+        sessionId,
+        { mode: "yolo", taskType: "subagent_child", workingDirectory: "/work" },
         {
-          action: "delete",
-          operationCount: 1,
-          path: "/work/src/child.ts",
+          artifactStore,
+          eventStore: reopenedEventStore,
+          fileSystemPort,
+          sessionStore,
+          toolRegistry: createToolRegistry(),
+          modelFactory: createTestModelFactory({
+            async generateText() {
+              throw new Error("reopened session must not call the model");
+            },
+          } as never),
         },
-      ],
-      unsafeFiles: [],
-    });
-    const applied = await resumedRuntime.applyWorkspaceFileRewind({
-      targetTurnId: finalModelComplete?.turnId,
-    });
-    expect(applied.applied).toBe(true);
-    expect(fileSystemPort.files.has("/work/src/child.ts")).toBe(false);
-    expect(sessionStore.sessionEntryRecords.get(sessionId)).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          type: "runtime/workspace_file_rewind",
-          data: expect.objectContaining({
-            payload: expect.objectContaining({
-              reason: "file_summary_rewind",
-              scope: RewindScope.Workspace,
-            }),
+      );
+      await reopenedRuntime.resumeFromStore();
+      expect(await reopenedEventStore.getEvents(sessionId)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: SessionEventType.RewindTriggered,
+            payload: expect.objectContaining({ reason: "file_summary_rewind" }),
           }),
-        }),
-      ]),
-    );
-
-    const reopenedEventStore = createTestSessionEventStore();
-    const reopenedRuntime = createTestAgentRuntime(
-      sessionId,
-      { mode: "yolo", taskType: "subagent_child", workingDirectory: "/work" },
-      {
-        artifactStore,
-        eventStore: reopenedEventStore,
-        fileSystemPort,
-        sessionStore,
-        toolRegistry: createToolRegistry(),
-        modelFactory: createTestModelFactory({
-          async generateText() {
-            throw new Error("reopened session must not call the model");
-          },
-        } as never),
-      },
-    );
-    await reopenedRuntime.resumeFromStore();
-    expect(await reopenedEventStore.getEvents(sessionId)).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          type: SessionEventType.RewindTriggered,
-          payload: expect.objectContaining({ reason: "file_summary_rewind" }),
-        }),
-      ]),
-    );
-  });
+        ]),
+      );
+    },
+  );
 
   it("restores the latest workspace checkpoint through /rewind latest", async () => {
     const sessionId = createSessionId("runtime-file-rewind");
@@ -13289,6 +14322,131 @@ describe("AgentRuntime tool loop", () => {
     expect(messageText(rewindNotice!)).toContain("Workspace rewind applied.");
     expect(messageText(rewindNotice!)).not.toContain("<system-reminder>");
   });
+
+  it.each(["content", "empty"])(
+    "rewinds mixed ApplyPatch deletions and moves (%s)",
+    async (kind) => {
+      const sessionId = createSessionId("runtime-patch-delete-" + kind);
+      const eventStore = createTestSessionEventStore();
+      const artifactStore = new RecordingArtifactStore();
+      const sessionStore = new RecordingSessionStore();
+      const content = kind === "empty" ? "" : "before\n";
+      const initial = {
+        "/work/b.txt": content,
+        "/work/c.txt": "source\n",
+        ...(kind === "empty" ? { "/work/d.txt": "destination\n" } : {}),
+      };
+      const fileSystemPort = new MemoryFileSystem(initial);
+      const registry = createToolRegistry();
+      registry.register(applyPatchToolEntry);
+      registry.register({
+        inputSchema: {},
+        metadata: {
+          name: "WriteLike",
+          concurrentSafe: false,
+          destructive: false,
+          needsApproval: false,
+          readOnly: false,
+          riskLevel: "medium",
+          sideEffectScope: "workspace",
+        },
+        handler: async () => {
+          fileSystemPort.files.set("/work/a.txt", "written\n");
+          return {
+            filePath: "/work/a.txt",
+            originalFile: null,
+            content: "written\n",
+            structuredPatch: [],
+            type: "create",
+          };
+        },
+      });
+      let calls = 0;
+      const runtime = createTestAgentRuntime(
+        sessionId,
+        { mode: "yolo", workingDirectory: "/work" },
+        {
+          eventStore,
+          artifactStore,
+          sessionStore,
+          fileSystemPort,
+          toolRegistry: registry,
+          modelFactory: createTestModelFactory({
+            async generateText() {
+              calls++;
+              return {
+                finishReason: calls <= 2 ? "tool-calls" : "stop",
+                text: calls <= 2 ? "" : "done",
+                toolCalls:
+                  calls === 1
+                    ? [{ id: "write-a", name: "WriteLike", input: {} }]
+                    : calls === 2
+                      ? [
+                          {
+                            id: "patch-delete",
+                            name: "ApplyPatch",
+                            input: {
+                              patch_text:
+                                "*** Begin Patch\n*** Delete File: b.txt\n*** Update File: c.txt\n*** Move to: d.txt\n@@\n-source\n+moved\n*** End Patch",
+                            },
+                          },
+                        ]
+                      : [],
+                usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+              };
+            },
+          }),
+        },
+      );
+      await runtime.executeTurn("write, delete and move");
+      expect(fileSystemPort.files.has("/work/b.txt")).toBe(false);
+      expect(fileSystemPort.files.has("/work/c.txt")).toBe(false);
+      expect(fileSystemPort.files.get("/work/d.txt")).toBe("moved\n");
+      const events = await eventStore.getEvents(sessionId);
+      const checkpoints = events.filter(
+        (event) => event.type === SessionEventType.CheckpointCreated,
+      );
+      const target = {
+        targetMessageIds: checkpoints.map(
+          (event) => (event.payload as { messageId: MessageId }).messageId,
+        ),
+      };
+      expect(await runtime.previewWorkspaceFileRewind(target)).toMatchObject({
+        canApply: true,
+        unsafeFiles: [],
+      });
+      expect(
+        events.filter((event) => event.type === SessionEventType.ModelComplete).at(-1)?.payload,
+      ).toMatchObject({
+        fileChanges: {
+          files: 4,
+          items: expect.arrayContaining([
+            expect.objectContaining({ path: "/work/b.txt", deletions: kind === "empty" ? 0 : 1 }),
+          ]),
+        },
+      });
+      const patchArtifact = JSON.parse(
+        artifactStore.requests.find((r) => r.toolName === "ApplyPatch")!.content,
+      );
+      expect(patchArtifact.files).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ path: "/work/b.txt", afterContent: null }),
+          expect.objectContaining({ path: "/work/c.txt", afterContent: null }),
+        ]),
+      );
+      // 外部重新创建的空文件也不是“仍已删除”，不能放宽安全校验。
+      fileSystemPort.files.set("/work/b.txt", "");
+      expect(await runtime.previewWorkspaceFileRewind(target)).toMatchObject({
+        canApply: false,
+        unsafeFiles: expect.arrayContaining([
+          expect.objectContaining({ path: "/work/b.txt", reason: "external_modified" }),
+        ]),
+      });
+      fileSystemPort.files.delete("/work/b.txt");
+      expect(await runtime.applyWorkspaceFileRewind(target)).toMatchObject({ applied: true });
+      expect(Object.fromEntries(fileSystemPort.files)).toEqual(initial);
+    },
+  );
 
   it("applies workspace file rewind for every target message in one product turn", async () => {
     const sessionId = createSessionId("runtime-file-rewind-target-message-ids");

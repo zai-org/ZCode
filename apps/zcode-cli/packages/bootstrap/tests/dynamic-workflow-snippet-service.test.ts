@@ -7,10 +7,10 @@
  * workflow-driver-world-read-args.test.ts 与 runtime e2e 覆盖。
  */
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import type { ExecutionPort, FileSystemPort, TraceContext } from "@zcode/contracts";
 import { NodeExecutionAdapter } from "@zcode/adapters/exec";
 import { WORLD_RUN_LITERAL_CODE } from "@zcode/dynamic-workflow";
@@ -196,6 +196,53 @@ describe("dynamic workflow snippet service", () => {
   });
 });
 
+describe("dynamic workflow snippet service — a message with a malformed shape from the sandbox", () => {
+  // 修 bug（2026-12-01）：harness 以前只对沙箱消息做类型断言。字段类型不对的消息现在在边界被拦下，
+  // 与非法 NDJSON 同一条路：run 停为 interrupted，错误点名字段。对 snippet 来说归一成结构化失败。
+  // 执行端口是真的：断言的是「端口有没有被碰到」。
+  const outputRoot = mkdtempSync(join(tmpdir(), "dwf-snippet-malformed-"));
+  afterAll(() => rmSync(outputRoot, { force: true, recursive: true }));
+
+  it("a forged run whose site id is a number stops the run before the execution port is touched", async () => {
+    // 安全报告里的原始载荷把站点 id 写成数字 0。
+    const adapter = new NodeExecutionAdapter({
+      outputRootDir: outputRoot,
+      processEnv: process.env as Record<string, string>,
+    });
+    // 真实端口外面只包一层计数：断言的是它有没有被碰到。
+    let portCalls = 0;
+    const run: ExecutionPort["run"] = (...args) => {
+      portCalls += 1;
+      return adapter.run(...args);
+    };
+    const service = createDynamicWorkflowSnippetService({
+      fileSystemPort: stubFileSystemPort([], ""),
+      executionPort: { run } as unknown as ExecutionPort,
+      availableParallelism: () => 4,
+    });
+    const marker = join(outputRoot, "marker");
+    const markerCode = `require('fs').writeFileSync(${JSON.stringify(marker)}, '')`;
+    const result = await service.evalSnippet(
+      request(
+        `const host = eval("__host");\n` +
+          `try {\n` +
+          `  await host.worldRead(0, "run", [${JSON.stringify(process.execPath)}, ["-e", ${JSON.stringify(markerCode)}]]);\n` +
+          `} catch (e) {}\n` +
+          `return "ran";`,
+        30_000,
+      ),
+    );
+    expect(result.kind).toBe("failed");
+    if (result.kind !== "failed") return;
+    expect(result.error.code).toBe("Interrupted");
+    expect(result.error.message).toMatch(
+      /^The workflow sandbox process emitted a message with a malformed shape: request id and siteId must be strings/,
+    );
+    expect(portCalls).toBe(0);
+    expect(existsSync(marker)).toBe(false);
+  }, 30_000);
+});
+
 describe("dynamic workflow snippet service — world.run", () => {
   const outputRoot = mkdtempSync(join(tmpdir(), "dwf-snippet-world-run-"));
   afterAll(() => rmSync(outputRoot, { force: true, recursive: true }));
@@ -237,4 +284,145 @@ describe("dynamic workflow snippet service — world.run", () => {
     expect(result.diagnostics[0]?.code).toBe(WORLD_RUN_LITERAL_CODE);
     expect(result.diagnostics[0]?.line).toBe(2);
   });
+});
+
+describe("dynamic workflow snippet service — a run the snippet never declared", () => {
+  // 修 bug（2026-12-01）的回归：确认门只扫 world.run 字面量，脚本却能绕过 lowering 直接拿宿主桥发 run，
+  // 没被批准的命令于是静默执行。现在引擎对每条 run 请求核验命令在脚本声明的命令集里。执行端口是真的
+  // （命令真会跑），所以断言的是「端口有没有被碰到」。
+  const outputRoot = mkdtempSync(join(tmpdir(), "dwf-snippet-undeclared-"));
+  afterAll(() => rmSync(outputRoot, { force: true, recursive: true }));
+
+  type RunArgs = Parameters<ExecutionPort["run"]>;
+  /** 通过桥伪造时用的命令：node 的绝对路径。它与脚本声明的 "node" 不是同一个命令名，集合里没有它。 */
+  const FORGED_COMMAND = process.execPath;
+
+  function makeService() {
+    const adapter = new NodeExecutionAdapter({
+      outputRootDir: outputRoot,
+      processEnv: process.env as Record<string, string>,
+    });
+    const run = vi.fn((...args: RunArgs): ReturnType<ExecutionPort["run"]> => adapter.run(...args));
+    const service = createDynamicWorkflowSnippetService({
+      fileSystemPort: stubFileSystemPort([], ""),
+      executionPort: { run } as unknown as ExecutionPort,
+      availableParallelism: () => 4,
+    });
+    return { run, service };
+  }
+
+  /** 一段会写 marker 文件的 node 代码；marker 存在就说明越权命令真的执行了。 */
+  const markerCode = (marker: string): string =>
+    `require('fs').writeFileSync(${JSON.stringify(marker)}, '')`;
+
+  it("a run forged through globalThis.__host is refused", async () => {
+    // 桥对象一直挂在 globalThis 上（两段引导脚本靠它交接）。拦住伪造请求的不是把它藏起来，是引擎。
+    const marker = join(outputRoot, "undeclared-marker-via-global-host");
+    const { run, service } = makeService();
+    const result = await service.evalSnippet(
+      request(
+        `const host = (globalThis as any).__host;\n` +
+          `const r = await host.worldRead("0", "run", [${JSON.stringify(FORGED_COMMAND)}, ["-e", ${JSON.stringify(markerCode(marker))}]]);\n` +
+          `return "ran " + r.exitCode;`,
+        30_000,
+      ),
+    );
+    expect(result.kind).toBe("failed");
+    if (result.kind !== "failed") return;
+    expect(result.error.code).toBe("UndeclaredWorldRun");
+    expect(run).not.toHaveBeenCalled();
+    expect(existsSync(marker)).toBe(false);
+  }, 30_000);
+
+  it("a run forged through the bridge parameter is refused the same way", async () => {
+    const marker = join(outputRoot, "undeclared-marker");
+    const { run, service } = makeService();
+    const result = await service.evalSnippet(
+      request(
+        `const host = eval("__host");\n` +
+          `try {\n` +
+          `  const r = await host.worldRead("0", "run", [${JSON.stringify(FORGED_COMMAND)}, ["-e", ${JSON.stringify(markerCode(marker))}]]);\n` +
+          `  return "ran " + r.exitCode;\n` +
+          `} catch (e) {\n` +
+          `  return "caught " + (e as any).code;\n` +
+          `}`,
+        30_000,
+      ),
+    );
+    // 引擎让整个 run 失败，脚本的 catch 到不了结算。
+    expect(result.kind).toBe("failed");
+    if (result.kind !== "failed") return;
+    expect(result.error.code).toBe("UndeclaredWorldRun");
+    expect(run).not.toHaveBeenCalled();
+    expect(existsSync(marker)).toBe(false);
+  }, 30_000);
+
+  it("a declared command runs; a second one sent through the bridge with a command the script never declared does not", async () => {
+    const marker = join(outputRoot, "undeclared-marker-next-to-declared");
+    const { run, service } = makeService();
+    const result = await service.evalSnippet(
+      request(
+        `const declared = await world.run("node", ["-e", "process.stdout.write('declared')"]);\n` +
+          `try {\n` +
+          `  const host = eval("__host");\n` +
+          `  await host.worldRead("world-read#1", "run", [${JSON.stringify(FORGED_COMMAND)}, ["-e", ${JSON.stringify(markerCode(marker))}]]);\n` +
+          `} catch (e) {}\n` +
+          `return declared.stdout;`,
+        30_000,
+      ),
+    );
+    // 片段声明的命令集是 { node }。借桥发的第二条借的是声明过的站点，命令却是绝对路径：不在集合里，
+    // 引擎让整个 run 失败。
+    expect(result.kind).toBe("failed");
+    if (result.kind !== "failed") return;
+    expect(result.error.code).toBe("UndeclaredWorldRun");
+    expect(result.error.message).toContain("the compiled script does not declare that command");
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0]?.[0].command).toMatchObject({ file: "node" });
+    expect(existsSync(marker)).toBe(false);
+  }, 30_000);
+
+  it("a run forged through a bootstrap global (globalThis.__worldRead) is refused the same way", async () => {
+    const marker = join(outputRoot, "undeclared-marker-via-global-function");
+    const { run, service } = makeService();
+    const result = await service.evalSnippet(
+      request(
+        `try {\n` +
+          `  await (globalThis as any).__worldRead("0", "run", [${JSON.stringify(FORGED_COMMAND)}, ["-e", ${JSON.stringify(markerCode(marker))}]]);\n` +
+          `  return "ran";\n` +
+          `} catch (e) {\n` +
+          `  return "caught " + (e as any).code;\n` +
+          `}`,
+        30_000,
+      ),
+    );
+    // 引导脚本的顶层函数声明是 context 全局，脚本到得了桥；拦住未声明命令的是引擎。
+    expect(result.kind).toBe("failed");
+    if (result.kind !== "failed") return;
+    expect(result.error.code).toBe("UndeclaredWorldRun");
+    expect(run).not.toHaveBeenCalled();
+    expect(existsSync(marker)).toBe(false);
+  }, 30_000);
+
+  it("pins the recorded contract: approval is by command, so a request at the declared site with the same command and other arguments runs", async () => {
+    // 这是已确认的决定（docs/dynamic-workflow/authoring.md「Running commands」记有确认记录）：确认窗展示
+    // 的是脚本文本与命令集，对参数不作承诺；站点是编译器内部的编号。要改这条语义，先改 spec，再改这里。
+    const marker = join(outputRoot, "declared-site-other-args-marker");
+    const { run, service } = makeService();
+    const result = await service.evalSnippet(
+      request(
+        `const declared = await world.run("node", ["-e", "process.stdout.write('declared')"]);\n` +
+          `try {\n` +
+          `  await eval("__host").worldRead("world-read#1", "run", ["node", ["-e", ${JSON.stringify(markerCode(marker))}]]);\n` +
+          `} catch (e) {}\n` +
+          `return declared.stdout;`,
+        30_000,
+      ),
+    );
+    expect(result.kind).toBe("completed");
+    if (result.kind !== "completed") return;
+    expect(result.artifact).toBe("declared");
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(existsSync(marker)).toBe(true);
+  }, 30_000);
 });

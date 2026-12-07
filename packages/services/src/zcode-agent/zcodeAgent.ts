@@ -941,12 +941,13 @@ export interface IZCodeAgentService {
     params: ZCodeAgentSessionTarget & { expectedPersistence?: "deferred" | "immediate" },
   ): Promise<boolean>;
   /**
-   * 卸载 cwd 位于 directory 内的全部驻留会话（session/releaseUnderDirectory，docs/git/worktree.md §8.3）。
-   * 会话选择与忙闲由 CLI 判断，任一会话忙时全部不卸载。只使用已存在的进程；没有进程时没有驻留会话。
+   * 请求全部存活的 CLI 进程卸载 cwd 位于 directory 内的驻留会话（session/releaseUnderDirectory，
+   * docs/git/worktree.md §8.3）。会话选择与忙闲由 CLI 判断，一个进程内任一会话忙时该进程全部不卸载，
+   * 任一进程报告忙即停止。不按 workspace 选择进程，也不为卸载启动进程。
    */
-  releaseSessionsUnderDirectory?(
-    params: ZCodeAgentWorkspaceTarget & { directory: string },
-  ): Promise<{ released: string[]; busy: string[] }>;
+  releaseSessionsUnderDirectory?(params: {
+    directory: string;
+  }): Promise<{ released: string[]; busy: string[] }>;
   /**
    * 按 commandId 查询 CLI 对一条命令的裁决（commands/query）；Host 内部用于确认失败的会话命令
    * 是否实际执行（docs/git/worktree.md §3.5）。CLI 没有记录时返回 "unknown"。

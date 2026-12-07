@@ -1,10 +1,11 @@
 import { chmod, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import type { Server } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Key } from "webdriverio";
 import {
+  TID_BROWSER_ADDRESS_INPUT,
   TID_BROWSER_DESIGN_INSPECTOR,
   TID_BROWSER_DESIGN_PANEL_BUTTON,
   TID_BROWSER_DESIGN_SLIDE_COUNTER,
@@ -13,6 +14,7 @@ import {
   TID_BROWSER_DESIGN_TOOLBAR,
   TID_BROWSER_ELEMENT_PICKER_BUTTON,
   TID_BROWSER_REFRESH_BUTTON,
+  TID_BROWSER_WEBVIEW,
   TID_SIDE_PANE_FULL_VIEW_HOST,
   TID_WEB_ELEMENT_CONTEXT_CHIP,
 } from "@zcode/shared/test-ids";
@@ -734,6 +736,54 @@ describe("BU-E2E-021：内置浏览器设计工具", () => {
       }
     } finally {
       await chmod(localFile, 0o644);
+    }
+  });
+
+  // ZP-20261117-05：页面用 history.replaceState 把预览地址里的源目录改到目录外（同 origin，不重新加载）。
+  // 写回只认 main 验签还原的源文件：改写后的地址验签失败，面板只读，目录外同名文件一个字节都不动。
+  it("页面改写预览地址到目录外后面板只读，目录外同名文件不变", async function () {
+    this.timeout(120_000);
+    await prepareV4ConversationE2E();
+    await enableDesignPlugin();
+    // 全新 tab 起步：隐藏的旧 tab 不卸载 webview，下面按 testid 取 webview 时不能有第二个
+    await openFreshBrowserTab();
+    const sourceFile = join(localDir, "rewrite.html");
+    await writeFile(sourceFile, FIXTURE_HTML, "utf-8");
+    const outsideDir = await mkdtemp(join(tmpdir(), "zcode-e2e-design-outside-"));
+    try {
+      const outsideFile = join(outsideDir, "rewrite.html");
+      await writeFile(outsideFile, FIXTURE_HTML, "utf-8");
+      await navigateBrowser(pathToFileURL(sourceFile).href, "E2E design mode", LOCAL_GUEST_PREFIX);
+      const outsideRoot = encodeURIComponent(`${pathToFileURL(outsideDir).href}/`);
+      // 经当前 tab 的 webview 改写，之后按改写后的唯一地址找 guest
+      const forgedUrl = (await browser.execute(
+        async (testId, path) => {
+          const guest = document.querySelector(`[data-testid="${testId}"]`) as
+            | (HTMLElement & { executeJavaScript(code: string): Promise<unknown> })
+            | null;
+          if (!guest) throw new Error("Browser guest is missing");
+          return guest.executeJavaScript(
+            `history.replaceState(null, "", ${JSON.stringify(path)}); location.href`,
+          );
+        },
+        TID_BROWSER_WEBVIEW,
+        `/${outsideRoot}/rewrite.html`,
+      )) as string;
+      // 等宿主收到页内导航（地址栏换成目录外路径），再点选；否则点选会落在换页前的状态上
+      await browser.waitUntil(
+        async () =>
+          (await $(`[data-testid="${TID_BROWSER_ADDRESS_INPUT}"]`).getValue()).includes(
+            basename(outsideDir),
+          ),
+        { timeout: 10_000, timeoutMsg: "地址栏没有显示改写后的地址" },
+      );
+      await selectGuestElement(forgedUrl, "#title");
+      await waitForWritable("false", "改写地址后不应写回到目录外的同名文件");
+      if ((await readFile(outsideFile, "utf-8")) !== FIXTURE_HTML) {
+        throw new Error("目录外的文件不应被改动");
+      }
+    } finally {
+      await rm(outsideDir, { recursive: true, force: true });
     }
   });
 

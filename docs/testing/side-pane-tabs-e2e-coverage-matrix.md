@@ -98,11 +98,11 @@ STF01–04 为 accepted，候选仍为 `ui-shell/navigation/sidebar-toggle-perfo
 
 - 2026-09-10 CR-01：SPT-E2E-000 平台期望为 Windows 5px、Sequoia/更早 macOS 6px、Tahoe 26+ 与 Linux 12px；三处指示线为 foreground-subtlest/50、沿边原长度、无 mask。useAppChromeStateAutoUpdate.test.ts 补齐平台查询→hook→半径的数据链路，验证 macOS 15/26 的异步结果和订阅清理；macOS 真机视觉待补。
 
-- 2026-09-07 补齐 resize handle 与平台圆角覆盖：SPT-E2E-000 接受 Windows 5px、macOS/Linux/Web 12px；验证 Sidebar、Terminal 的 4px 热区和 Side Pane 热区（当前期望为 3px，2026-10-29 更新断言后尚未重跑）、2px `bg-foreground` 指示线、默认隐藏及 hover/拖动态显示，并以真实指针分别改变 Sidebar 宽度、左右面板宽度和会话/终端高度。设置页 Sidebar 的 268px 桌面宽度由 `settings/general/settings-ui-polish.test.ts` 覆盖，紧凑 68px 继续由组件测试覆盖。
+- 2026-09-07 补齐 resize handle 与平台圆角覆盖：SPT-E2E-000 接受 Windows 5px、macOS/Linux/Web 12px；验证 Sidebar、Terminal 的 4px 热区和 Side Pane 热区（当前期望为 4px，2026-11-24 macOS 验证通过）、2px `bg-foreground` 指示线、默认隐藏及 hover/拖动态显示，并以真实指针分别改变 Sidebar 宽度、左右面板宽度和会话/终端高度。设置页 Sidebar 的 268px 桌面宽度由 `settings/general/settings-ui-polish.test.ts` 覆盖，紧凑 68px 继续由组件测试覆盖。
 - 2026-09-07 补齐验收：Workspace suite 7/7 通过，运行 ID `desktop-e2e-20260907065558567-p30371-3b85b0c85fbbae83`；Settings suite 5/5 通过，运行 ID `desktop-e2e-20260907065702167-p33040-7fa462d329a4436b`。47 项相关单测通过。
 - 开关按钮迁移：SPT-E2E-000 检查空态展开后 WorkspaceHeader 不再显示开关、Side Header 可收起；SPT-E2E-001 覆盖有标签时在 Side Header 收起、从 WorkspaceHeader 再展开并保留标签。
 - 迁移验证：`desktop-e2e-20260904085939961-p43497-9ecade9b51e2c858`，macOS Electron 7/7；相关单测 33/33、typecheck、E2E typecheck、lint 通过（41 个已有警告）。已检查深色空态截图；Windows/Linux 与手机端未单独执行视觉 E2E。
-  依据 `docs/design/workspace-independent-panels.md`，SPT-E2E-000 增加面板上下对齐、3px 间距（当前规格）、Header 归属、xl 圆角与关闭恢复宽度断言。现有 tab 展开/关闭、缩放、拖动用例继续覆盖持久挂载行为；手机分支和 Windows/Linux 控制区由针对性单测覆盖。
+  依据 `docs/design/workspace-independent-panels.md`，SPT-E2E-000 增加面板上下对齐、4px 间距（当前规格）、Header 归属、xl 圆角与关闭恢复宽度断言。现有 tab 展开/关闭、缩放、拖动用例继续覆盖持久挂载行为；手机分支和 Windows/Linux 控制区由针对性单测覆盖。
 
 最终验收：`desktop-e2e-20260904084050358-p6937-68e000533efda13e`，7/7 通过。SPT-E2E-000 同时覆盖真实拖动、底部终端、双主题截图；截图文件为该 artifact 目录下 `independent-panels-zai-light.png` / `independent-panels-zai-dark.png`。其他平台独立视觉验证待补，详见布局 spec。
 
@@ -152,3 +152,56 @@ STF01–04 为 accepted，候选仍为 `ui-shell/navigation/sidebar-toggle-perfo
 ## 2026-11-18 Side Pane 手柄居中
 
 SPT-E2E-000 新增指示线中心与两面板间隙中心误差小于 0.1px 的断言，覆盖初次展开及拖动后的深浅主题。修复前真实 macOS Electron 测得偏移 0.5px（`desktop-e2e-20261118-111325-140`）；移除固定 left 偏移、复用 flex 居中后定向 1/1 通过（`desktop-e2e-20261118-111412-350`）。验证同时覆盖三处手柄显隐、实际拖动和尺寸变化；Windows/Linux、手机实机未重跑。
+
+## 2026-11-24 面板图标与间距
+
+自定义左右展开/收起图标及 Side Pane 4px 间距完成 macOS Electron 验收。`side-pane-tabs-responsive-interactions.test.ts` 10/10 通过，包含四种图标路径、面板切换、指示线居中、真实拖动和深浅主题；双主题截图已核对。证据：`packages/desktop/.e2e-artifacts/desktop-e2e-20261124073952678-p51366-75b14dedd85f0723/`。首轮新增左侧栏切换后在动画中采样宽度导致恢复断言失败，已等待原始几何恢复后再继续。typecheck、typecheck:e2e、lint、架构与源码格式检查通过；Lint 保留既有 670 条警告，本次组件无相关诊断。Windows/Linux、手机实机未执行。
+
+- 2026-11-24 滚动条修复：SPT-E2E-000 在 macOS Electron 双主题通过，证据 `packages/desktop/.e2e-artifacts/desktop-e2e-20261124-095428-096/`。真实列表容器追加临时测试内容后，以指针拖拽验证滚动与占位稳定，并保存 `sidebar-scrollbar-drag-zai-light.png` / `sidebar-scrollbar-drag-zai-dark.png`。另以完整构建 CSS 验证 390px 触屏模拟的双主题滚动（300→525，零占位）；这不是手机 App 实机验收。未验证 Windows/Linux 与手机实机。
+
+## New tab 增量验收（NTL）
+
+- NTL-001：草稿编码模式四项、办公模式两项，隐藏 Sites/辅助对话；忽略旧偏好、无更多菜单及真实终端打开。NTL-003 验证本地正式任务显示六项。
+- NTL-002：文件查询（含 README-NTL.md、package.json、index.ts 完整文件名回车打开）、直接 URL、空历史、键盘/输入法与标签承接；查询未完成时不跳转裸域名。RPC 探针须捕获指定文件名的查询，再验证逐字输入网址期间的请求。
+- NTL-003：真实浏览后显示最近卡片/搜索历史，移除与任务隔离。
+- NTL-004：宽窄面板、深浅主题、中英文，无横向溢出。
+
+候选：`packages/desktop/test/e2e/ui-shell/panels/manual-review/pending/new-tab-launcher.test.ts`。NTL-001～004 自动验收通过；仍为 pending，待人工评审转正。
+
+运行证据：`packages/desktop/.e2e-artifacts/desktop-e2e-20261124-120236-209`（4 passing）。NTL-001 验证首页最多四项、草稿菜单保留六项、固定上限、取消后不自动补位、补选 Sites、跨 New tab 共享、排序和重置；NTL-002 验证文件查询与打开替换、URL 候选、输入法 Enter 和 Esc；NTL-003 使用 bridge 准备两个 task owner，通过真实 guest HTTP 导航写历史，验证显示、删除和 owner 隔离，以及无历史/删除最后一条后整个分区隐藏，不代表真实 CLI 任务创建；NTL-004 验证 1200/390 renderer viewport、中英文与 Zai Light/Zai Dark，等待动画后截图。
+
+手机浏览器补充验收：`packages/desktop/.e2e-artifacts/new-tab-mobile-20261124`，390×844 触屏 Chrome，真实组件与注入的文件服务夹具。覆盖无 Browser 能力、深浅主题、无横向溢出、迟到查询隔离、错误重试、打开回调与固定/重置。此证据不代表手机远控配对或真实远端文件 IO。未执行原生 Windows/Linux、实体手机远控及远端断连验收。
+
+六项菜单补充浏览器证据：`packages/desktop/.e2e-artifacts/launcher-six-20261124`。真实组件配合注入服务夹具，390/1200 宽度、Zai Light/Zai Dark；检查首页四项、菜单六项、满额禁用额外固定、取消后剩三项和补选后恢复四项。
+
+眼睛开关与菜单打开验收：`packages/desktop/.e2e-artifacts/desktop-e2e-20261124-121633-592`，macOS Electron 4/4 通过。NTL-001 验证 Eye/EyeOff、首页上限、草稿两项点击提示且不创建标签、隐藏 Terminal 仍从菜单打开真实终端标签，以及显示偏好与打开操作独立。双主题 390/1200 浏览器组件夹具通过，证据 `packages/desktop/.e2e-artifacts/launcher-eye-20261124`；不代表实体手机远控或真实任务下 Sites/侧边对话的完整服务链路验收。既有正式任务打开回调未改。
+
+2026-11-24 恢复原有工具区：NTL-001 改为检查原有条件和顺序、无更多菜单、忽略旧显示偏好及真实终端打开；NTL-003 检查正式任务显示六项而非四项。搜索、历史和双主题宽窄验收保持。macOS Electron `desktop-e2e-20261124-124134-847` 四项全部通过。浏览器组件夹具 `launcher-restore-20261124` 在 390/1200 宽度、Zai Light/Zai Dark 验证全部入口、无菜单、原打开回调及搜索；此夹具不代表真实手机远控。代码检查通过，物理手机和 Windows/Linux 未验证。
+
+首页六项直接展示：NTL-001 更新为草稿显示六项、Sites/Side conversation 点击提示且不建空白标签、不受旧偏好影响；保留正式任务六项及搜索历史回归。macOS Electron `desktop-e2e-20261124-124705-145` 四项全部通过，包含草稿六项、无任务点击提示、正式任务六项、搜索/历史和 1200/390 宽度双主题截图。代码检查通过；物理手机、Windows/Linux 未验证。
+
+搜索文件图标：NTL-002 检查 Markdown 类型图标资源和 naturalWidth，macOS Electron `desktop-e2e-20261124-125529-579` 4/4 通过；浏览器组件夹具 `search-icon-20261124` 的 390/1200 双主题图标加载、搜索和打开通过。图标解析与资源失败回退复用 fileDisplay，不新增类型映射。
+
+2026-11-25 MR 修复回归：macOS Electron `desktop-e2e-20261125-075846-336` 的 NTL-001～004 全部通过，新增办公模式四项/编码模式六项、完整文件名回车打开断言。该次组合运行的模式用例因未固定中文而前置失败；用既有 pinE2ELocale 固定中文后，`desktop-e2e-20261125-080115-018` 正式 MODE-01、MODE-02/03 两项通过，覆盖入口过滤与既有终端、Review、PTY 保留。浏览器组件夹具 `mr3886-search-browser` 在 390/1200、双主题、有无浏览器能力八组通过：受控查询未完成时 Enter 不打开历史或网址、文件优先、无匹配裸域名回退、显式网址立即打开、迟到查询隔离。夹具不是手机远控端到端验收；Windows/Linux 和实体手机未验证。
+
+2026-11-25 入口条件恢复：Sites/辅助对话沿用既有 task、手机视口和工作区能力条件。`desktop-e2e-20261125-082429-707` 的 NTL 四项通过，验证草稿隐藏、本地正式任务六项、搜索与真实浏览历史。NTL-003 改用公开历史导入建立真实持久任务；旧虚构 task id 触发 Host 的 Session not found，不能用其偶然通过证明正式任务场景。`desktop-e2e-20261125-081632-094` 的正式模式两项通过。类型、Lint、架构与 E2E 类型检查通过；手机远控、远端连接与 Windows/Linux 未运行。
+
+2026-11-25 文件索引补查：NTL-002 先查询建立索引，再新建唯一文件名并 Enter 打开，确认不新增浏览器标签。修复前在真实 Electron 中复现网址误回退；修复后 `desktop-e2e-20261125-085331-512` 四项通过。受控浏览器在窄/宽视口、深/浅主题与浏览器能力开/关的 8 组场景中通过，覆盖补查期间禁止网址回退、失败提示、手动重试不重复补查及迟到响应隔离；手机远控、真实远端 IO 与 Windows/Linux 未运行。
+
+2026-11-25 NTL-002: track real file-search RPCs while typing an explicit URL; at most one automatic refresh per open cycle and no file search for direct URLs. Preserve newly-created file priority. Verified: desktop-e2e-20261125-102516-137 (4/4 passed); controlled browser checks passed in 8 desktop/narrow-screen, light/dark, browser-enabled/disabled combinations, including shared pending refresh, stale responses, failure retention and one-shot retry. Before the fix, the same real Electron typing probe recorded 20 forced refreshes.
+
+2026-11-27 NTL 最近网站响应式数量候选：`packages/ui/test/browser/manual-review/pending/new-tab-recent-grid.test.mjs`。真实组件浏览器回放覆盖 1/2/3 列默认 6 个、4 列默认 8 个，6/7/8/9 条历史的展开入口、展开/收起及容器缩放；深浅主题、中英文。16 组浏览器回放通过（双主题 × 中英文 × 4 种记录数量，每组动态切换 1/2/3/4 列）；证据：`packages/desktop/.e2e-artifacts/new-tab-recent-grid/`。仍为 pending，不代表 Electron/手机远控服务链验收。
+
+2026-11-27 工作区历史与预览：NTL-003 验证真实 HTTP 页面经 main 截图后压缩为本地 JPEG，断言解码尺寸与页面背景像素；同工作区切换任务共享记录，删除后搜索同步移除。NTL 四项在 `desktop-e2e-20261127023205521-p41150-e62f9686034a7c3a` 通过；该轮历史组因确认框未挂载就查按钮而失败，并未整轮通过。补齐确认框可见等待、更新旧任务桶断言后，历史组在 `desktop-e2e-20261127024000636-p46925-cbc79f4c34dbad10` 八项通过，含重启、删除、清理、元数据与恢复。候选保持 pending。
+
+浏览器证据 `packages/desktop/.e2e-artifacts/new-tab-recent-grid/`：旧任务桶按工作区合并去重、远端/工作区隔离、预览压缩与透明底、IndexedDB 重载、删除后拒绝迟到写入、坏图回退双主题通过；16 组响应式数量回归通过。根类型、E2E 类型、Lint（668 条既有警告，0 错误）、架构与修改源码格式通过。当前为 macOS Electron 与浏览器夹具证据，Windows/Linux、物理手机和真实远端未验证。
+
+2026-11-27 MR 评审修复候选（保持 pending，未人工转正）：浏览器 `new-tab-recent-grid.test.mjs` 增加迁移配额失败后删除重载、预览与主动取帧串行；Desktop 候选 `browser/tabs/manual-review/pending/browser-recent-review-regressions.test.ts` 验证草稿升级后 guest attach 的任务身份与自动预览期间主动 PNG 导出。保留 main 原有截图超时回归。
+
+本轮验证：`desktop-e2e-20261127033656507-p61089-9737a6eb755dc9c6` 三个规格、12 项通过（CR-02/03 两项、历史八项、main 超时两项）。浏览器 28 组通过，包含配额失败后的部分/最后一条删除重载、并发主动取帧及失败后队列恢复。证据为 macOS Electron 和浏览器夹具，未验证 Windows/Linux、物理手机或真实远端。
+
+第二轮候选（保持 pending）：同源双窗口仅更新标题保留预览、真实删除同步清理；同 URL 不同内容双 tab 切回旧 tab 不覆盖新图；主动截图排队/取帧期间导航时取消旧结果，之后新请求成功。沿用上述 browser 和 Desktop pending 入口，不新增正式 CI 准入。
+
+第二轮实测：`desktop-e2e-20261127035740430-p80084-3390a3d6767f0680` 新增四项及历史八项通过；新标签页四项在 `desktop-e2e-20261127035437144-p75883-ae84b985e057ae0e` 通过，该整轮另有两个用例失败，不宣称整轮通过。双 tab 用例限定 active 面板修复隐藏地址栏定位；历史导航日志曾出现旧地址拼接新 URL，改为全选/删除/输入后，`desktop-e2e-20261127035933947-p82885-cf8e281e52c54a4f` 历史八项最终通过。双窗口元数据/真实删除与排队及在途导航取消纳入浏览器 28 组回归并通过。类型、E2E 类型、lint、架构通过；原生其他系统、手机和真实远端未验证。
+
+第三轮候选（保持 pending）：同源 A 先启动、B 写预览后关闭，A 删除或清空后直接读取共享 IndexedDB；清空返回即事务完成，失败可观察；阻断 storage 事件的旧窗口迟到写入不能恢复缓存。元数据按访问版本校验，真实旧 tab 标题变化只更新自身，不能改写较新访问。浏览器 30 组通过；Electron `desktop-e2e-20261127041238391-p96381-50c2e42327102576` 三规格 16 项通过，清空实现收尾后 `desktop-e2e-20261127041531955-p5225-151f70a215c8c784` 历史八项再次通过。根类型、E2E 类型、lint（668 条既有警告）、架构与源码格式检查通过。未验证 Windows/Linux、物理手机和真实远端。

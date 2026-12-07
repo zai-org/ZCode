@@ -36,7 +36,7 @@
         "source": "synthetic",
         "syntheticReason": "goal slash 需要一个已存在 session；首轮文案固定。"
       },
-      "maxMatches": 1,
+      "maxMatches": 2,
       "match": {
         "method": "POST",
         "pathIncludes": "/messages",
@@ -58,6 +58,35 @@
       }
     },
     {
+      "id": "v4-goal-edited-to-text",
+      "description": "Goal replacement executes a normal prompt with no removed goal context.",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "Check the goal is cleared when editing its creating user turn into text."
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_V4_GOAL_REPLACEMENT"],
+        "bodyExcludes": [
+          "E2E_V4_GOAL_OBJECTIVE",
+          "Continue working toward the active session goal",
+          "Generate a concise title"
+        ]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "v4-goal-edited-to-text",
+          "inputTokens": 80,
+          "outputTokens": 8,
+          "text": "V4_GOAL_REPLACEMENT_REPLY"
+        }
+      }
+    },
+    {
       "id": "v4-goal-continuation-slow",
       "description": "M4 /goal continuation 首个输出投影后挂起，由真实暂停操作中止请求。",
       "metadata": {
@@ -66,7 +95,7 @@
         "source": "synthetic",
         "syntheticReason": "首个输出新增行会递增 revision；先等待输出投影，再在显式关卡内验证暂停 ACK 与 paused，避免固定慢流的竞争窗口。"
       },
-      "maxMatches": 1,
+      "maxMatches": 3,
       "match": {
         "method": "POST",
         "pathIncludes": "/messages",

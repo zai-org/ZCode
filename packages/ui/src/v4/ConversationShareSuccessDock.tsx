@@ -1,15 +1,13 @@
 import { useEffect, useState } from "react";
 import { cn } from "@/components/lib/utils.js";
-import { CheckCircle2, Copy, ExternalLink, X } from "lucide-react";
+import { CheckCircle2, CircleAlert, Copy, ExternalLink, X } from "lucide-react";
 import { Input } from "@/components/ui/input.js";
 import { Button } from "@/components/ui/button.js";
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover.js";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import type { ConversationShareDisplayWarnings } from "@/store/conversationShareSelectionStore.js";
-import {
-  formatConversationShareAllowedArtifacts,
-  formatConversationShareArtifactType,
-  resolveConversationShareWarningMessageId,
-} from "@/lib/conversationShareError.js";
+import { ConversationShareWarningGroups } from "@/conversation-share-interaction/ConversationShareWarningGroups.js";
 
 export interface ConversationShareSuccessDockProps {
   url?: string;
@@ -18,16 +16,6 @@ export interface ConversationShareSuccessDockProps {
   onOpen: () => void;
   onCopy: () => void | Promise<boolean>;
   onDismiss: () => void;
-}
-
-function formatValue(value: number | undefined, code: string): string {
-  if (value === undefined) return "—";
-  if (code.includes("size") || code === "payload_size_limit") {
-    if (value >= 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} MB`;
-    if (value >= 1024) return `${Math.round(value / 1024)} KB`;
-    return `${value} B`;
-  }
-  return String(value);
 }
 
 export function ConversationShareSuccessDock({
@@ -44,7 +32,10 @@ export function ConversationShareSuccessDock({
     const timer = setTimeout(() => setCopied(false), 2000);
     return () => clearTimeout(timer);
   }, [copied]);
-  const { intl, locale } = useZCodeIntl();
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [detailsTooltipOpen, setDetailsTooltipOpen] = useState(false);
+  const { intl } = useZCodeIntl();
+  const detailsLabel = intl.formatMessage({ id: "conversationShare.warning.details" });
 
   return (
     // 分享 dock 曾在同一输入区额外叠加 popover ring、阴影和固定宽度，
@@ -106,47 +97,52 @@ export function ConversationShareSuccessDock({
         />
       ) : null}
       {warnings && warnings.issues.length > 0 ? (
-        <details
+        // 提示条不写数量：降级提示不是文件，混在一起计数会误导；明细在 (!) 打开的 Popover 里分组列出。
+        <div
           data-testid="conversation-share-success-warning"
-          className={cn(
-            "rounded-lg border border-warning/30 bg-warning/5 px-3 py-2 text-foreground",
-          )}
+          className="flex items-center justify-between gap-2 rounded-lg bg-warning-surface px-3 py-2 text-ui-base text-warning-surface-foreground"
         >
-          <summary className="cursor-pointer text-ui-base font-medium text-warning">
-            {intl.formatMessage(
-              { id: "conversationShare.warning.summary" },
-              { count: warnings.issueCount },
-            )}
-          </summary>
-          <ul className="mt-2 grid gap-1.5 text-ui-base leading-normal">
-            {warnings.issues.map((issue, index) => (
-              <li key={`${issue.code}-${issue.rowId ?? "global"}-${index}`}>
-                {intl.formatMessage(
-                  { id: resolveConversationShareWarningMessageId(issue) },
-                  {
-                    turnOrdinal: issue.turnOrdinal ?? "—",
-                    artifactDisplayName: issue.artifactDisplayName ?? "—",
-                    artifactType: formatConversationShareArtifactType(issue, locale),
-                    extension: issue.extension ?? "—",
-                    mimeType: issue.mimeType ?? "—",
-                    allowedFormats: formatConversationShareAllowedArtifacts(issue, locale),
-                    actual: formatValue(issue.actual, issue.code),
-                    limit: formatValue(issue.limit, issue.code),
-                    phase: issue.phase ?? "—",
-                  },
-                )}
-              </li>
-            ))}
-          </ul>
-          {warnings.omittedIssueCount ? (
-            <p className="mt-2 text-ui-sm text-foreground-subtle">
-              {intl.formatMessage(
-                { id: "conversationShare.issue.more" },
-                { count: warnings.omittedIssueCount },
-              )}
-            </p>
-          ) : null}
-        </details>
+          <p className="min-w-0">
+            {intl.formatMessage({ id: "conversationShare.warning.banner" })}
+          </p>
+          <Popover open={detailsOpen} onOpenChange={setDetailsOpen}>
+            {/* Tooltip 始终受控：Popover 打开时压住提示；open 在 undefined 与布尔间切换会触发 React 受控告警。 */}
+            <Tooltip open={detailsTooltipOpen && !detailsOpen} onOpenChange={setDetailsTooltipOpen}>
+              <TooltipTrigger asChild>
+                <PopoverTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={detailsLabel}
+                    data-testid="conversation-share-success-warning-details"
+                    className="shrink-0 rounded-md text-warning-surface-foreground"
+                  >
+                    <CircleAlert className="size-3.5" aria-hidden="true" />
+                  </Button>
+                </PopoverTrigger>
+              </TooltipTrigger>
+              <TooltipContent side="top">{detailsLabel}</TooltipContent>
+            </Tooltip>
+            <PopoverContent
+              side="top"
+              align="end"
+              collisionPadding={12}
+              data-testid="conversation-share-success-warning-popover"
+              className="w-96 max-w-[calc(100vw-1.5rem)] gap-2 p-3"
+            >
+              <PopoverTitle className="text-ui-base font-medium">
+                {intl.formatMessage({ id: "conversationShare.warning.popoverTitle" })}
+              </PopoverTitle>
+              <div className="max-h-56 overflow-y-auto">
+                <ConversationShareWarningGroups
+                  warnings={warnings.issues}
+                  omittedCount={warnings.omittedIssueCount}
+                />
+              </div>
+            </PopoverContent>
+          </Popover>
+        </div>
       ) : null}
 
       <div data-testid="conversation-share-success-actions" className={"grid grid-cols-2 gap-2"}>

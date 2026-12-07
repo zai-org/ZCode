@@ -351,9 +351,13 @@ function buildBrowserRequestContext(
     ...((input.turnId ?? input.traceContext?.turnId)
       ? { turnId: String(input.turnId ?? input.traceContext?.turnId) }
       : {}),
-    // workspacePath 可能在不同 remote workspace 中相同，隔离 key 必须优先使用
-    // workspaceIdentity，避免 browser backend/tab ownership 跨工作区串线。
-    workspaceKey: workspaceIdentity ?? workspacePath,
+    // worktree 任务的 workspacePath 是 worktree 目录（会话 cwd），workspace key 仍属于原项目
+    // （docs/git/worktree.md §1.1）。此前这里用 identity ?? path，worktree 任务下得到 worktree 路径，
+    // Host 与 clientSessions 登记的项目 key 对不上，报 "Request workspace is not owned by this CLI"。
+    // 所以在没有 workspaceIdentity 时取会话记录里的 workspaceKey（与其他协议请求一致），旧数据缺省才用
+    // workspacePath；remote 同路径不同工作区仍优先靠 identity 隔离，避免 tab ownership 串线。
+    workspaceKey:
+      workspaceIdentity ?? (record.workspace.workspaceKey?.trim() || workspacePath),
     workspacePath,
     ...(workspaceIdentity ? { workspaceIdentity } : {}),
     ...(remoteSessionId ? { remoteSessionId } : {}),

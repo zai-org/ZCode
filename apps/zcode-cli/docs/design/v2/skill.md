@@ -84,6 +84,7 @@ ZCode skill 采用“两层加载”：
 - 读取正文。
 - 处理 symlink、权限错误、路径规范化、大小写差异和 max bytes。
 - 返回结构化 diagnostics。
+- 扫描失败分级：非插件来源的根下，单个直接子条目读不出来只跳过该条目，并记一条以该条目路径为 `path` 的 `skill_scan_failed`，同一根的其他 skill 照常加载。条目不是目录而报 ENOTDIR 的（例如指向普通文件的链接）属于常态缺失，跳过且不报诊断。根目录自身读不出来、或插件来源的根，仍是整根失败、一条根级诊断。实时目录采纳快照时，只对上次采纳的结果里没有的诊断记 warn。细则见根目录 `docs/skills-live-catalog.md`「唯一事实与时序」。
 
 `core` 增加 skill registry / manager：
 
@@ -126,7 +127,7 @@ Workflow instructions.
 P0 frontmatter：
 
 - `name`：必填。建议 `^[a-z0-9]+(-[a-z0-9]+)*$`，长度 1-64。
-- `description`：必填，长度 1-1024。
+- `description`：有 frontmatter 时必填，上限 1024 字符；超过 1024 字符时不丢弃 skill，按上限截断（不切开 UTF-16 代理对）并记录 `skill_description_too_long` warning 诊断。桌面端 `skillsService` 与 CLI `NodeSkillAdapter` 遵循同一规则。
 - `when_to_use`：可选，追加到描述预算中。
 - `license`：可选，仅 metadata。
 - `metadata`：可选，string map。

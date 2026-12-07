@@ -1,0 +1,180 @@
+{
+  "version": 1,
+  "caseName": "app-control-create-session-reasoning-level",
+  "spec": "./test/e2e/conversation-session/session-control/app-control-create-session-reasoning-level.test.ts",
+  "providerFixtures": [
+    "./test/e2e/fixtures/upstream/common.json",
+    "./test/e2e/fixtures/upstream/conversation-session/app-control-create-session-reasoning-level.json"
+  ],
+  "fileFixtures": [],
+  "requests": [
+    {
+      "id": "sct09-title",
+      "kind": "common",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+    },
+    {
+      "id": "sct09-caller-ready",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+    },
+    {
+      "id": "sct09-projects",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+    },
+    {
+      "id": "sct09-projects-returned",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+    },
+    {
+      "id": "sct09-models",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+    },
+    {
+      "id": "sct09-models-returned",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+    },
+    {
+      "id": "sct09-create_low",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+    },
+    {
+      "id": "sct09-create_low-returned",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+    },
+    {
+      "id": "sct09-target-low",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+    },
+    {
+      "id": "sct09-create_omit",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+    },
+    {
+      "id": "sct09-create_omit-returned",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+    },
+    {
+      "id": "sct09-target-omit",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+    },
+    {
+      "id": "sct09-create_bare",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+    },
+    {
+      "id": "sct09-create_bare-returned",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+    },
+    {
+      "id": "sct09-target-bare",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+    },
+    {
+      "id": "sct09-create_bare_dup",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+    },
+    {
+      "id": "sct09-create_bare_dup-returned",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+    },
+    {
+      "id": "sct09-create_default",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+    },
+    {
+      "id": "sct09-create_default-returned",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+    },
+    {
+      "id": "sct09-target-default",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+    },
+    {
+      "id": "sct09-create_unknown",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+    },
+    {
+      "id": "sct09-create_unknown-returned",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+    },
+    {
+      "id": "sct09-target-low-followup",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+    },
+    {
+      "id": "sct09-target-low-cold",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+    }
+  ]
+}

@@ -97,7 +97,10 @@ output、read_failed、unsupported 直接返回；无匹配任务时返回 unava
 执行记录冻结启动时的 trace.sessionId，查询必须同时匹配 workId、原始 sessionId 和后台 Bash 类型。
 不新增 owner 索引、任务迁移或 runtime 保留；详情完全只读，不扩展命令 admission 或子会话停止能力。
 BGV04 从运行时入口保留输出 tab，关闭子会话详情并等待 publisher 释放；展开父会话执行历史，
-通过 Agent 摘要冷恢复子会话后重新激活已有输出 tab。冷恢复不新增历史后台任务目录。
+通过 Agent 摘要冷恢复子会话后重新激活已有输出 tab。冷恢复不新增历史后台任务目录。child 首轮结束时这个
+Bash 仍在运行，后台子代理进入 parked（`apps/zcode-cli/docs/design/v2/tool/07-subagent.md`「子代理自己的后台工作」），
+冷恢复发生在 parked 期间；Bash 退出后 child 开始新的一轮，用例等它的终态通知送达 parent 再结束
+（macOS Desktop `desktop-e2e-20261119063643663-p63269-cde42e8eabc42683` 通过）。
 该 case 使用真实 120s grace / 60s 清理节拍；WDIO 在 test body 之前包装超时，故只为这份
 spec 配置 360s 外层预算，不能仅依赖用例中的 this.timeout，也不修改产品定时器。
 

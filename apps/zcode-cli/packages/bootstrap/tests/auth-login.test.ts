@@ -2,16 +2,18 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { HttpClientPort, HttpClientRequest, HttpClientResponse } from "@zcode/contracts";
 import {
   SHARED_ZCODE_CREDENTIAL_KEYS,
+  createCodingPlanApiKeyResolver,
   createSharedZCodeCredentialStore,
 } from "@zcode/adapters/auth";
 import { BUILTIN_MODEL_PROVIDER_IDS } from "@zcode/shared";
 import { createSystemCredentialCipher } from "@zcode/shared/credential-security";
 import { acquireFileLock, atomicWritePrivateTextFile, withFileLock } from "@zcode/shared/node";
 import {
+  createStandaloneProviderRuntimeHeadersPort,
   standaloneAccountIdentityCredentialKey,
   standaloneAccountAuthSourceCredentialKey,
   standaloneAccountProviderCredentialKey,
@@ -99,7 +101,7 @@ describe("ZCode CLI login", () => {
     }
   });
 
-  it("polls OAuth, stores account credentials, and updates the configured default", async () => {
+  it("polls OAuth, stores the Z.AI business token, and updates the configured default", async () => {
     const dir = await mkdtemp(join(tmpdir(), "zcode-login-"));
     const credentialsBaseDir = join(dir, "home");
     const personalProviderConfigPath = join(dir, "provider_config.json");
@@ -214,10 +216,13 @@ describe("ZCode CLI login", () => {
       });
       expect(authorizeUrl).toBe("https://chat.z.ai/oauth/authorize?state=state");
       expect(statuses).toEqual(["pending", "ready"]);
+      expect(await credentialStore.load(SHARED_ZCODE_CREDENTIAL_KEYS.zaiAccessToken)).toBe(
+        "zai-biz-token",
+      );
       expect(result).toMatchObject({
         configPath: personalProviderConfigPath,
         credentialsPath: credentialStore.filePath,
-        model: `${BUILTIN_MODEL_PROVIDER_IDS.zaiIndividualCodingPlan}/GLM-5.3`,
+        model: `${BUILTIN_MODEL_PROVIDER_IDS.zaiIndividualCodingPlan}/GLM-5.4`,
         providerId: "zai",
         user: {
           user_id: "u_1",
@@ -225,9 +230,10 @@ describe("ZCode CLI login", () => {
           name: "Alice",
         },
       });
-      expect(await credentialStore.load(SHARED_ZCODE_CREDENTIAL_KEYS.zaiAccessToken)).toBe(
-        "zai-access-token",
-      );
+      expect(await credentialStore.load(SHARED_ZCODE_CREDENTIAL_KEYS.zaiRefreshToken)).toBeNull();
+      expect(
+        httpClient.requests.filter((request) => request.url.endsWith("/api/auth/z/login")),
+      ).toHaveLength(1);
       expect(await credentialStore.load(SHARED_ZCODE_CREDENTIAL_KEYS.zcodeJwtToken)).toBe(
         "jwt-token",
       );
@@ -244,11 +250,63 @@ describe("ZCode CLI login", () => {
         config: {
           defaultModelSelection: {
             providerId: BUILTIN_MODEL_PROVIDER_IDS.zaiIndividualCodingPlan,
-            modelId: "GLM-5.3",
+            modelId: "GLM-5.4",
           },
         },
       });
+
+      // 模拟退出一小时后冷启动：新凭据库和新 resolver 只共享磁盘，不共享登录进程缓存。
+      vi.setSystemTime(Date.now() + 3_600_001);
+      const reopenedStore = createSharedZCodeCredentialStore({
+        baseDir: credentialsBaseDir,
+        env: TEST_ENV,
+      });
+      const coldClient = new FakeHttpClient([
+        jsonResponse({
+          code: 200,
+          data: {
+            organizations: [{ organizationId: "org-1", projects: [{ projectId: "project-1" }] }],
+          },
+        }),
+        jsonResponse({ code: 200, data: [{ apiKey: "zai-api-key", name: "zcode-api-key" }] }),
+        jsonResponse({
+          code: 200,
+          data: {
+            accessToken: "cold-project-token",
+            tokenType: "Bearer",
+            expiresIn: 600,
+            expiresAt: Date.now() / 1_000 + 600,
+          },
+        }),
+      ]);
+      const port = createStandaloneProviderRuntimeHeadersPort(
+        reopenedStore,
+        TEST_ENV,
+        createCodingPlanApiKeyResolver({ httpClient: coldClient }),
+      );
+      await expect(
+        port.refreshBeforeModelRequest({
+          providerId: BUILTIN_MODEL_PROVIDER_IDS.zaiIndividualCodingPlan,
+          modelId: "GLM-5.4",
+          accountAccess: {
+            type: "zhipu-account",
+            accountType: "zai",
+            entitled: true,
+            mode: "individual-coding-plan",
+          },
+          reason: "model-request",
+          sessionId: "session" as never,
+          traceContext: { traceId: "trace" } as never,
+        }),
+      ).resolves.toMatchObject({ requestAuth: { apiKey: "cold-project-token" } });
+      expect(coldClient.requests.map(({ url }) => new URL(url).pathname)).toEqual([
+        "/api/biz/customer/getCustomerInfo",
+        "/api/biz/v1/organization/org-1/projects/project-1/api_keys",
+        "/api/biz/v1/organization/org-1/projects/project-1/api_keys/zai-api-key/access_tokens",
+      ]);
+      expect(coldClient.requests.at(-1)?.headers?.authorization).toBe("Bearer zai-biz-token");
     } finally {
+      vi.useRealTimers();
       await rm(dir, { force: true, recursive: true });
     }
   });
@@ -488,7 +546,8 @@ describe("ZCode CLI login", () => {
         }
       });
     }
-    for (const pauseAt of ["init", "poll", "material", "config-lock"] as const) {
+    for (const pauseAt of ["init", "poll", "business", "material", "config-lock"] as const) {
+      if (pauseAt === "business" && providerId !== "zai") continue;
       it(`${providerId} 在 ${pauseAt} 等待期间恢复凭据库后拒绝旧登录，新登录仍可成功`, async () => {
         const dir = await mkdtemp(join(tmpdir(), "zcode-login-recovery-"));
         const credentialStore = createSharedZCodeCredentialStore({ baseDir: dir, env: TEST_ENV });
@@ -536,6 +595,9 @@ describe("ZCode CLI login", () => {
                 [providerId]: { access_token: "new-access" },
               },
             }),
+            ...(providerId === "zai"
+              ? [jsonResponse({ code: 0, data: { access_token: "new-business-token" } })]
+              : []),
           ]);
           return {
             providerId,
@@ -549,6 +611,7 @@ describe("ZCode CLI login", () => {
               request: async (request: HttpClientRequest) => {
                 if (request.url.endsWith("/init")) await pause("init");
                 if (request.url.includes("/poll/")) await pause("poll");
+                if (request.url.endsWith("/api/auth/z/login")) await pause("business");
                 return http.request(request);
               },
             },

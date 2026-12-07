@@ -283,10 +283,11 @@ class SqliteDwfJournalStore implements JournalStorePort, DwfRunIntrospectionQuer
     const runs = this.db
       .prepare(`
       select r.id as runId, r.status,
-        coalesce((select max(e.sequence) from dwf_event e where e.run_id = r.id), -1) as sequence
+        coalesce((select max(e.sequence) from dwf_event e where e.run_id = r.id), -1) as sequence,
+        (select e.time_created from dwf_event e where e.run_id = r.id and e.type = 'run-settled' order by e.sequence desc limit 1) as settledAt
       from dwf_run r where r.parent_session_id = ?
     `)
-      .all(parentSessionId) as Array<{ runId: string; status: string; sequence: number }>;
+      .all(parentSessionId) as import("@zcode/contracts").DynamicWorkflowActivityHistory["runs"];
     const children = this.db
       .prepare(`
       select distinct a.session_id as sessionId from dwf_actor a

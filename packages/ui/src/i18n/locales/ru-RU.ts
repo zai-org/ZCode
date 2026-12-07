@@ -1,13 +1,31 @@
 /** Russian translations（缺失 key 由 IntlProvider 回退到 en-US） */
 const ruRU: Record<string, string> = {
+  "newTab.unavailable": "Недоступно в этой среде",
+  "newTab.open": "Открыть",
+  "newTab.recent": "Недавно открытые сайты",
+  "newTab.searchPlaceholder": "Найти файл или ввести URL",
+  "newTab.filesPlaceholder": "Поиск файлов",
+  "newTab.openWebsite": "Открыть сайт",
+  "newTab.results": "Результаты поиска",
+  "newTab.loading": "Поиск файлов…",
+  "newTab.searchError": "Не удалось найти файлы",
+  "newTab.retry": "Повторить",
+  "newTab.noResults": "Нет результатов",
+  "newTab.noRecent": "Нет недавно открытых сайтов",
+  "newTab.remove": "Удалить из недавних",
+  "newTab.showMore": "Показать больше",
+  "newTab.showLess": "Свернуть",
   "chat.capsule.todo.running": "Выполняется",
   "chat.capsule.todo.completed": "Завершено",
   "chat.capsule.todo.pending": "Ожидание",
+  "chat.capsule.files.one": "Изменено файлов: {count}",
   "chat.capsule.files": "Изменено файлов: {count}",
   "chat.capsule.activity.completed": "Завершено",
   "chat.capsule.activity.stopped": "Остановлено",
   "chat.capsule.activity.failed": "Ошибка",
   "chat.capsule.activity.running": "Активно",
+  "chat.capsule.activity.finished": "Завершено",
+  "chat.capsule.activity.history": "История активности",
   "chat.capsule.activityLabel": "Действия:",
   "chat.capsule.staged": "В индексе",
   "chat.capsule.unstaged": "Вне индекса",
@@ -382,6 +400,10 @@ const ruRU: Record<string, string> = {
   "remote.error.hostNotFound.reason": "Проверьте имя хоста или попробуйте IP-адрес.",
   "remote.error.hostKeyChanged.reason":
     "Идентификатор устройства отличается от сохранённого. Проверьте его с администратором, прежде чем обновлять known hosts.",
+  "remote.error.sourceServerReleaseDnsFailed":
+    "Не удалось разрешить адрес загрузки удалённого сервиса",
+  "remote.error.sourceServerReleaseDnsFailed.reason":
+    "Проверьте сеть этого устройства или настройки прокси ZCode.",
   "remote.error.downloadFailed.reason":
     "Не удалось скачать установочный пакет. Проверьте подключение и повторите попытку.",
   "remote.error.uploadFailed.reason":
@@ -861,7 +883,8 @@ const ruRU: Record<string, string> = {
   "conversationShare.copyLink": "Копировать ссылку",
   "conversationShare.copySucceeded": "Ссылка скопирована",
   "conversationShare.publishSucceeded": "Ссылка создана",
-  "conversationShare.publishSucceededWithSkips": "Ссылка создана; пропущено файлов: {count}",
+  "conversationShare.publishSucceededWithSkips":
+    "Ссылка создана; часть содержимого включена не полностью",
   "conversationShare.copyFailed": "Не удалось скопировать ссылку",
   "conversationShare.error.serviceUnavailable":
     "Сервис публикации временно недоступен. Повторите позже.",
@@ -1015,8 +1038,11 @@ const ruRU: Record<string, string> = {
   "conversationShare.issue.deselectTurn": "Снять выбор с хода",
   "conversationShare.issue.retryPreflight": "Проверить снова",
   "conversationShare.issue.more": "Ещё не показано проблем: {count}.",
-  "conversationShare.warning.summary":
-    "Опубликовано. Пропущено файлов: {count}, они не включены в ссылку.",
+  "conversationShare.warning.banner": "Часть содержимого не полностью включена в публикацию",
+  "conversationShare.warning.details": "Подробнее",
+  "conversationShare.warning.popoverTitle": "Не полностью включённое содержимое",
+  "conversationShare.warning.groupFiles": "Не загруженные файлы",
+  "conversationShare.warning.groupDegraded": "Показано в упрощённом виде",
   "conversationShare.warning.artifactSkipped":
     "Ход {turnOrdinal}: не удалось прочитать {artifactDisplayName}, файл пропущен. Если он нужен в публикации, создайте его заново и поделитесь снова.",
   "conversationShare.warning.inputAttachmentSkipped":
@@ -1027,18 +1053,20 @@ const ruRU: Record<string, string> = {
     "Ход {turnOrdinal}: {artifactDisplayName} ({artifactType}) не поддерживается и пропущен. Поддерживаемые типы: {allowedFormats}.",
   "conversationShare.warning.artifactChangedSkipped":
     "Ход {turnOrdinal}: {artifactDisplayName} изменился до публикации и пропущен.",
+  "conversationShare.warning.toolPresentationUnavailable":
+    "Ход {turnOrdinal}: результаты инструментов ({actual}), например diff файлов или вывод терминала, на странице публикации показаны только текстом.",
+  "conversationShare.warning.toolPresentationLimit":
+    "Результаты инструментов ({actual}) превышают лимит отображения ({limit} блоков) и на странице публикации показаны только текстом.",
   "conversationShare.partial.panelLabel": "Выберите диалоги для публикации",
   "conversationShare.partial.empty": "Нет завершённых диалогов для публикации",
   "conversationShare.preflight.reviewIssues": "Проблемы публикации",
-  "conversationShare.preflight.reviewSkipped": "Файлы будут пропущены · Подробнее",
+  "conversationShare.preflight.reviewSkipped": "Часть содержимого будет неполной · Подробнее",
   "conversationShare.preflight.reviewDeferred": "Часть файлов нужно проверить · Подробнее",
   "conversationShare.partial.preflightChecking": "Проверка содержимого публикации…",
   "conversationShare.partial.preflightUnavailable":
     "Не удалось проверить публикацию. Следуйте инструкциям ниже.",
   "conversationShare.partial.preflightBlocked":
     "Часть содержимого нельзя опубликовать. Сначала устраните проблемы ниже.",
-  "conversationShare.partial.preflightSkipped":
-    "Файлов не будет включено в публикацию: {count}. Если продолжить, они будут пропущены.",
   "conversationShare.partial.preflightDeferred":
     "Часть файлов пока нельзя проверить. Они будут проверены снова при публикации.",
   "conversationShare.publish.failedTitle": "Не удалось опубликовать",
@@ -1803,6 +1831,7 @@ const ruRU: Record<string, string> = {
   "sidePane.workflowActor": "Субагент рабочего процесса",
   "sidePane.workflowScript": "Шаги скрипта",
   "sidePane.workflowArtifact": "Артефакт",
+  "sidePane.attachmentPreview": "Вложение",
   "subagentDirectory.title": "Субагенты",
   "subagentDirectory.running": "Выполняются",
   "subagentDirectory.runningEmpty": "Нет выполняющихся субагентов",
@@ -1812,6 +1841,7 @@ const ruRU: Record<string, string> = {
   "subagentDirectory.status.running": "Выполняется",
   "subagentDirectory.status.waiting": "Ожидание",
   "subagentDirectory.status.blocked": "Заблокирован",
+  "subagentDirectory.status.parked": "Ожидает фоновые задачи",
   "subagentDirectory.status.success": "Завершён",
   "subagentDirectory.status.failed": "Ошибка",
   "subagentDirectory.status.cancelled": "Отменён",
@@ -1853,7 +1883,6 @@ const ruRU: Record<string, string> = {
   "chat.selections.type.reasoning": "Рассуждение",
   "chat.selections.type.tool": "Результат инструмента",
   "chat.selections.limit.single": "Аннотация может цитировать не более 8 000 символов.",
-  "chat.selections.limit.count": "Можно добавить не более 8 аннотаций.",
   "chat.selections.limit.total": "Аннотации могут цитировать не более 16 000 символов в сумме.",
   "sidePane.launcher.selection-side-conversation": "Продолжить диалог в боковой панели.",
   "sidePane.launcher.sites": "Сайты, развёртывания и использование.",
@@ -1870,6 +1899,8 @@ const ruRU: Record<string, string> = {
   "sidePane.openFileEmpty": "Файлы не найдены.",
   "sidePane.openFile.category": "Файлы",
   "sidePane.openFile.emptyQuery": "Начните ввод для поиска файлов",
+  "sidePane.agentReview": "Изменения агента",
+  "sidePane.repositoryReview": "Изменения Git",
   "sidePane.review": "Ревью",
   "pluginUi.loading": "Загрузка интерфейса плагина...",
   "pluginUi.loadFailed": "Не удалось загрузить интерфейс плагина.",
@@ -2084,6 +2115,31 @@ const ruRU: Record<string, string> = {
     "Чтение статуса Git и изменённых файлов текущего рабочего пространства.",
   "git.error.title": "Не удалось загрузить изменения Git",
   "git.error.description": "Git вернул ошибку: {message}",
+  "git.branchComparison.truncated":
+    "Изменено слишком много файлов. Показано только {shown} файлов.",
+  "git.branchComparison.truncatedHelp.title": "Почему показаны не все файлы",
+  "git.branchComparison.truncatedHelp.body":
+    "Текущая ветка и её upstream различаются слишком многими файлами. Чтобы панель оставалась отзывчивой, вывод Git не читается после {limit}, поэтому остальные файлы не показаны.",
+  "git.branchComparison.truncatedHelp.hint":
+    "Если upstream указан неверно, измените отслеживаемую ветку и обновите панель. Все изменения можно посмотреть командой git diff --stat в терминале.",
+  "git.branchComparison.help.shownLabel": "Показано",
+  "git.branchComparison.help.shownOfTotal": "{shown} / {total} файлов",
+  "git.branchComparison.help.shownOnly": "{shown} файлов",
+  "git.branchComparison.help.compareLabel": "Сравнение",
+  "git.branchComparison.noCommonHistory.title": "Не удаётся сравнить с upstream-веткой",
+  "git.branchComparison.noCommonHistory.description":
+    "У текущей ветки нет общей истории коммитов с {upstream}.",
+  "git.branchComparison.noCommonHistory.helpTitle": "Почему сравнение невозможно",
+  "git.branchComparison.noCommonHistory.helpBody":
+    "Для «Всех изменений ветки» нужен общий коммит текущей ветки и её upstream. {branch} отслеживает {upstream}, у которой нет общей истории с {branch}. Частые причины:",
+  "git.branchComparison.noCommonHistory.reasonWrongUpstream": "Ветка отслеживает неверный upstream",
+  "git.branchComparison.noCommonHistory.reasonForcePush": "Upstream перезаписан через force push",
+  "git.branchComparison.noCommonHistory.reasonShallow":
+    "В поверхностном клоне (--depth) нет общего коммита",
+  "git.branchComparison.noCommonHistory.helpHint":
+    "Измените отслеживаемую ветку и обновите панель. Неподготовленные и подготовленные изменения не затронуты.",
+  "git.help.open": "Подробнее",
+  "git.branchComparison.truncatedShort": "Слишком большие различия",
   "git.empty.gitUnavailableTitle": "Git недоступен в этом окружении",
   "git.empty.gitUnavailableDescription":
     "Сначала установите Git или убедитесь, что текущее окружение может выполнять команду git.",
@@ -2302,7 +2358,12 @@ const ruRU: Record<string, string> = {
   "codeViewer.pptx.exportPdfFailed": "Не удалось экспортировать PDF",
   "codeViewer.empty": "Файл пуст",
   "codeViewer.fileTooLarge":
-    "Файл превышает лимит предпросмотра 256 KB. Откройте его в другом редакторе, чтобы увидеть полностью.",
+    "Файл превышает лимит предпросмотра 512 KB. Откройте его в другом редакторе, чтобы увидеть полностью.",
+  "codeViewer.partialPreview": "Показаны первые 512 KB",
+  "codeViewer.partialPreviewHint":
+    "Файл большой, поэтому показаны только первые 512 KB. Чтобы увидеть всё содержимое, используйте «Открыть».",
+  "codeViewer.partialPreviewBanner":
+    "Файл превышает лимит предпросмотра. Откройте его в другом приложении.",
   "codeViewer.viewCode": "Код",
   "codeViewer.viewDiff": "Diff",
   "codeViewer.openSourcePreview": "Предпросмотр исходника",
@@ -2376,6 +2437,7 @@ const ruRU: Record<string, string> = {
   "appHeader.openInFileManagerFailed": "Не удалось открыть в системном файловом менеджере",
   "appHeader.openInEditor": "Открыть в {editor}",
   "appHeader.selectOpenApp": "Выбрать приложение",
+  "appHeader.editorName.explorer": "Проводник",
   "appHeader.copyPath": "Копировать путь",
   "fileActions.saved": "Сохранено",
   "fileActions.downloadStarted": "Загрузка началась",
@@ -2479,6 +2541,13 @@ const ruRU: Record<string, string> = {
   "updateDialog.downloadingAction": "Загрузка",
   "updateDialog.downloadProgress": "Прогресс загрузки",
   "updateDialog.restartToUpdate": "Перезапустить для обновления",
+  "updateDialog.verifyingInstaller": "Проверка установщика…",
+  "updateDialog.installerVerificationUnavailable":
+    "Не удалось проверить установщик. Попробуйте ещё раз.",
+  "updateDialog.installerSignatureInvalid":
+    "Цифровая подпись установщика недействительна. Установка заблокирована.",
+  "updateDialog.retryVerification": "Повторить проверку",
+  "updateDialog.keepCurrentVersion": "Оставить текущую версию",
   "updateDialog.skipVersion": "Пропустить эту версию",
   "updateDialog.later": "Позже",
   "update.toast.upToDate": "У вас последняя версия (v{version})",
@@ -3382,8 +3451,9 @@ const ruRU: Record<string, string> = {
   "chat.changeSummary.rewindDialog.reason.fileReadFailed": "текущий файл не читается",
   "chat.changeSummary.rewindDialog.reason.unsupportedCheckpoint":
     "старую контрольную точку нельзя безопасно восстановить",
-  "chat.edit.resetConversationAndFiles": "Сбросить чат и файлы",
-  "chat.edit.resetConversationAndFiles.tooltip": "Сбросить вместе с файлами",
+  "chat.edit.resetConversationAndFiles": "Также восстановить файлы",
+  "chat.edit.resetConversationAndFiles.tooltip":
+    "При отправке отменить изменения файлов за этот ход",
   "chat.edit.resetConversationAndFiles.available":
     "Восстановить файлы этого хода, сбросить диалог и отправить",
   "chat.edit.resetConversationAndFiles.noFiles": "В этом ходе нет обратимых изменений файлов",
@@ -3675,7 +3745,7 @@ const ruRU: Record<string, string> = {
     "При включённых уведомлениях можно отдельно отключить звук уведомлений о задачах.",
   "settings.mobilePush": "Push-уведомления на телефон",
   "settings.mobilePushDescription":
-    "Когда вы не у компьютера, уведомления о завершении, ошибке или ожидании подтверждения задачи отправляются в ZCode App, где выполнен вход.",
+    "Когда задача завершена, завершилась с ошибкой или ждёт подтверждения, уведомление отправляется в мобильное приложение, где выполнен вход в этот аккаунт.",
   "notification.taskWithTitle": "Задача: {title}",
   "notification.taskWaiting": "Задача ждёт вашего подтверждения",
   "notification.completed": "Задача завершена",
@@ -3898,9 +3968,9 @@ const ruRU: Record<string, string> = {
   "resourceManager.storage.confirmDescription.backups":
     "Эти копии позволяют восстановиться при неудачном обновлении или миграции; удаление нельзя отменить.",
   "settings.browser.title": "Browser Use",
-  "settings.browser.control.title": "Разрешить управление встроенным браузером",
+  "settings.browser.control.title": "Разрешить управление браузером",
   "settings.browser.control.description":
-    "Включить официальный плагин Browser Use, чтобы новые сеансы могли открывать веб-страницы во встроенном браузере и управлять ими.",
+    "Включить официальный плагин Browser Use, чтобы новые сеансы могли открывать веб-страницы в браузере и управлять ими.",
   "settings.browser.control.enabledToast": "Управление встроенным браузером включено",
   "settings.browser.control.disabledToast": "Управление встроенным браузером выключено",
   "settings.browser.open.section": "Открытие файлов",
@@ -3918,6 +3988,31 @@ const ruRU: Record<string, string> = {
   "settings.browser.data.section": "Данные браузера",
   "settings.browser.desktopOnly":
     "Данными браузера можно управлять только в настольном приложении ZCode.",
+  "settings.browser.otherBrowser.defaultBrowser": "Браузер по умолчанию",
+  "settings.browser.otherBrowser.defaultBrowserDescription":
+    "Выберите встроенный браузер или внешний браузер, например Google Chrome.",
+  "settings.browser.otherBrowser.option.iab": "Встроенный браузер",
+  "settings.browser.otherBrowser.option.chrome": "Google Chrome",
+  "settings.browser.otherBrowser.option.edge": "Microsoft Edge",
+  "settings.browser.otherBrowser.saveError":
+    "Не удалось сохранить настройку браузера по умолчанию.",
+  "settings.browser.otherBrowser.control.chrome": "Управлять моим Google Chrome",
+  "settings.browser.otherBrowser.control.edge": "Управлять моим Microsoft Edge",
+  "settings.browser.otherBrowser.connected": "Подключено",
+  "settings.browser.otherBrowser.notInstalled":
+    "Расширение не обнаружено. Установите расширение ZCode Browser Bridge в {browser}.",
+  "settings.browser.otherBrowser.steps.chrome":
+    "Как установить: откройте в браузере {url}, включите «Режим разработчика» в правом верхнем углу, затем нажмите «Загрузить распакованное расширение» в левом верхнем углу и выберите папку ниже.",
+  "settings.browser.otherBrowser.steps.edge":
+    "Как установить: откройте в браузере {url}, включите «Режим разработчика» внизу левой боковой панели, затем в разделе «Параметры разработчика» вверху страницы нажмите «Загрузить распакованное» и выберите папку ниже.",
+  "settings.browser.otherBrowser.extensionsPageCopied":
+    "Скопировано. Вставьте адрес в браузер, чтобы открыть страницу.",
+  "settings.browser.otherBrowser.extensionsPageFailed":
+    "Не удалось открыть страницу расширений. Введите {url} в адресной строке браузера.",
+  "settings.browser.otherBrowser.openFolder": "Открыть папку расширения",
+  "settings.browser.otherBrowser.openFailed": "Не удалось открыть папку расширения.",
+  "settings.browser.otherBrowser.unavailable":
+    "Порт подключения занят. Закройте лишние экземпляры ZCode и перезапустите ZCode.",
   "settings.browser.import.title": "Импорт состояния входа Chrome",
   "settings.browser.import.description":
     "Однократно перенести состояние входа Chrome во встроенный браузер, чтобы AI мог открывать сайты, где вы уже вошли, и работать без лишних шагов.",
@@ -4137,6 +4232,11 @@ const ruRU: Record<string, string> = {
   "settings.mcp.form.editDescription":
     "Измените текущую конфигурацию MCP и сохраните, чтобы вернуться к списку.",
   "settings.mcp.form.jsonParseError": "Ошибка разбора JSON",
+  "settings.mcp.form.jsonMultipleServers":
+    "В режиме JSON можно редактировать только один MCP-сервер за раз",
+  "settings.mcp.form.jsonInvalidServerConfig":
+    "Содержимое JSON не является допустимым объектом конфигурации MCP-сервера",
+  "settings.mcp.form.jsonMissingServerName": "В режиме JSON нужно указать имя сервера",
   "settings.mcp.form.envOptional": "Переменные окружения (необязательно)",
   "settings.mcp.form.headersOptional": "Заголовки (необязательно)",
   "settings.mcp.form.mode.form": "Форма",
@@ -4151,6 +4251,9 @@ const ruRU: Record<string, string> = {
   "settings.mcp.form.protocolVersion.auto": "Авто (рекомендуется)",
   "settings.mcp.form.protocolVersion.legacy": "Совместимость с Legacy",
   "settings.mcp.form.protocolVersion.modern": "v2",
+  "settings.mcp.form.shareProcess": "Общий процесс для сеансов этого проекта",
+  "settings.mcp.form.shareProcessHint":
+    "Серверы с состоянием могут разделять состояние между сеансами",
   "settings.mcp.form.type.stdio": "stdio (локальная команда)",
   "settings.mcp.form.type.sse": "SSE (Server-Sent Events)",
   "settings.mcp.form.command": "Команда",
@@ -4263,6 +4366,8 @@ const ruRU: Record<string, string> = {
   "settings.modelProvider.apiFormat.short.anthropicMessages": "Anthropic",
   "settings.modelProvider.apiFormat.title.chatCompletions": "Chat completions",
   "settings.modelProvider.apiFormat.title.responses": "Responses",
+  "settings.modelProvider.apiFormat.title.googleInteractions": "Google Interactions",
+  "settings.modelProvider.apiFormat.title.googleGenerateContent": "Google generateContent",
   "settings.modelProvider.apiFormat.title.anthropicMessages": "Anthropic messages",
   "settings.modelProvider.anthropicEndpoint": "Endpoint Anthropic",
   "settings.modelProvider.anthropicEndpointPlaceholder": "например, https://api.anthropic.com",
@@ -5435,7 +5540,8 @@ const ruRU: Record<string, string> = {
   "settings.subagents.form.systemPrompt.label": "Системный промпт",
   "settings.subagents.form.systemPrompt.placeholder": "Опишите роль и правила этого субагента...",
   "settings.subagents.form.validation.nameLength": "Длина должна быть от {min} до {max}",
-  "settings.subagents.form.validation.nameCharacters": "Допускаются только буквы, цифры и дефисы",
+  "settings.subagents.form.validation.nameCharacters":
+    "Допускаются только латинские буквы, цифры и дефисы (-); пробелы, подчёркивания и другие символы не поддерживаются",
   "settings.subagents.form.validation.descriptionRequired": "Описание обязательно",
   "settings.subagents.form.validation.promptRequired": "Системный промпт обязателен",
   "settings.subagents.form.validation.modelUnavailable":
@@ -5444,6 +5550,10 @@ const ruRU: Record<string, string> = {
     "Выберите уровень рассуждения, поддерживаемый этой моделью",
   "settings.subagents.reasoningUnavailable": "Уровень рассуждения недоступен",
   "settings.subagents.model.inherit": "Наследовать",
+  "settings.subagents.model.defaultBuiltIn": "По умолчанию",
+  "settings.subagents.model.defaultBuiltIn.tooltip":
+    "GLM-5.3-Flash, если в сессии GLM-5.4 / GLM-5.3 по Coding Plan; иначе — как основная модель",
+  "settings.subagents.model.followMain": "Как основная модель",
   "settings.subagents.model.defaultMain": "Наследовать по умолчанию",
   "settings.subagents.model.select": "Выбрать модель",
   "settings.subagents.model.main": "Основная",
@@ -5850,6 +5960,8 @@ const ruRU: Record<string, string> = {
     "Доверие применяется к исходному репозиторию {path} и его worktree",
   "settings.hooks.review.unavailable": "Это подключение не может доверять этому хуку.",
   "settings.hooks.review.scriptUnavailable": "Скрипт отсутствует или не читается",
+  "settings.hooks.review.scriptUnbound":
+    "Доверие распространяется только на эту команду, а не на вызываемые ею скрипты. При изменении скрипта повторное подтверждение не потребуется. Чтобы привязать содержимое, вызывайте скрипт рабочей области напрямую по относительному пути (в Windows — через тип process).",
   "settings.hooks.review.reason.review_superseded": "Проверка обновлена — подтвердите ещё раз",
   "settings.hooks.review.reason.snapshot_mismatch":
     "Конфигурация хука изменилась — требуется проверка",
@@ -6371,6 +6483,9 @@ const ruRU: Record<string, string> = {
   "chat.summaryPanel.stopSubagentFailed": "Не удалось остановить субагента. Повторите попытку.",
   "chat.summaryPanel.openRunningSubagentSession": "Открыть сеанс субагента",
   "chat.summaryPanel.goalIterationValue": "Итерация {count}",
+  "chat.changeSummary.latest": "Последние изменения файлов",
+  "chat.changeSummary.retry": "Не удалось загрузить. Повторить",
+  "chat.changeSummary.separateEdits": "Отдельные изменения",
   "chat.statusPanel.viewAllChanges": "Просмотреть все изменения",
   "chat.statusPanel.runningStop": "Остановить",
   "chat.toolbar.connection.switchFailed":
@@ -6402,6 +6517,9 @@ const ruRU: Record<string, string> = {
     "Выполняется задача. Завершите её, прежде чем переключать провайдера моделей.",
   "chat.toolbar.modelSwitch.lockedByRunningTask.short": "занято",
   "chat.goal.runningBlocked": "Задайте цель после завершения текущей задачи.",
+  "chat.goal.emptyObjective": "Введите цель после /goal.",
+  "chat.goal.unsupportedCommand":
+    "Эта команда Goal здесь не поддерживается. Используйте /goal <цель> или /goal resume.",
   "chat.goal.planModeBlocked":
     "Цель недоступна в режиме планирования. Смените режим, чтобы продолжить.",
   "chat.slash.app.plan.label": "Режим планирования",
@@ -7345,6 +7463,14 @@ const ruRU: Record<string, string> = {
   "chat.attachments.maxFiles": "Максимум вложений: {count}",
   "chat.attachments.maxFileSize": "Размер вложения — не более {sizeMb} МБ",
   "chat.attachments.readFailed": "Не удалось прочитать вложение: {message}",
+  "chat.attachments.unreadable.missingContent":
+    "Во вложении {filename} нет читаемого содержимого. Добавьте его снова.",
+  "chat.attachments.unreadable.malformedData":
+    "Данные вложения {filename} имеют неверный формат. Добавьте его снова.",
+  "chat.attachments.unreadable.readFailed":
+    "Не удалось прочитать вложение {filename}. Добавьте его снова.",
+  "chat.attachments.clipboardText.unsupported":
+    "На этой платформе нельзя превратить вставленный текст во вложение",
   "chat.attachments.missingInlineImageContent":
     "У вложенного изображения {filename} отсутствует содержимое. Добавьте его снова.",
   "chat.attachments.missingInlinePdfContent":
@@ -7364,6 +7490,8 @@ const ruRU: Record<string, string> = {
   "chat.attachments.preview.openText": "Открыть текстовое вложение",
   "chat.attachments.topicHistory": "История темы · сообщений: {count}",
   "chat.attachments.preview.openPdf": "Открыть превью PDF",
+  "chat.attachments.preview.openFile": "Открыть превью файла",
+  "chat.attachments.preview.attachmentUnavailable": "Это вложение больше недоступно для просмотра.",
   "chat.attachments.preview.title": "Превью изображения",
   "chat.attachments.preview.pdfLoading": "Загрузка превью PDF…",
   "chat.attachments.preview.pdfUnavailable": "Этот PDF больше недоступен для просмотра.",
@@ -7459,6 +7587,8 @@ const ruRU: Record<string, string> = {
   "chat.slash.emptyResults": "Нет подходящих слеш-команд",
   // Errors
   "chat.error.connectionLost": "Соединение с агентом потеряно",
+  "chat.error.runtimeRecycledReconnectFailed":
+    "Среда выполнения агента ZCode была освобождена, переподключиться не удалось",
   "chat.error.processExited": "Процесс агента неожиданно завершился",
   "chat.error.dismiss": "Скрыть ошибку",
   "chat.error.retry": "Повторить",
@@ -7842,7 +7972,6 @@ const ruRU: Record<string, string> = {
   "feedback.time.daysAgo": "{count} дн. назад",
   "feedback.time.submittedAt": "Отправлено {time}",
   "feedback.title.fallback": "Отзыв пользователя",
-  "feedback.submit.notReported": "Не указано",
   "feedback.tickets.newFeedback": "Новый отзыв",
   "feedback.tickets.backToList": "Назад к списку",
   "feedback.tickets.empty.title": "Отзывов пока нет",
@@ -8075,6 +8204,8 @@ const ruRU: Record<string, string> = {
   "feedback.submit.submitting": "Отправка",
   "feedback.submit.submit": "Отправить отзыв",
   "feedback.submit.screenshotLimit": "Максимум скриншотов: {count}",
+  "feedback.submit.screenshotReadFailed":
+    "Не удалось прочитать снимок экрана {filename}. Добавьте его снова.",
   "feedback.featureRequest.title": "Предложить функцию",
   "feedback.featureRequest.descriptionLabel": "Описание запроса",
   "feedback.featureRequest.descriptionPlaceholder":
@@ -8129,7 +8260,7 @@ const ruRU: Record<string, string> = {
   "forms.validation.namePattern": "Имя может содержать только буквы, цифры и дефисы",
   "forms.validation.descriptionRequired": "Описание обязательно",
   "forms.validation.systemPromptRequired": "Системный промпт обязателен",
-  "forms.validation.agentNameHint": "Только буквы, цифры и дефисы, 3–50 символов",
+  "forms.validation.agentNameHint": "Только латинские буквы, цифры и дефисы (-), 3–50 символов",
   "forms.validation.agentDescriptionHint": "Кратко опишите назначение субагента",
   "forms.validation.agentSystemPromptHint": "Определите поведение и возможности субагента",
   "forms.validation.fileExists": "Файл {fileName} уже существует",
@@ -8751,6 +8882,8 @@ const ruRU: Record<string, string> = {
   "remoteSync.dependency.missingSkills": "На удалённом устройстве нет навыков: {names}",
   "remoteSync.dependency.nameSeparator": ", ",
   "remoteSync.dependency.groupSeparator": "; ",
+  "remoteSync.subagents.builtInModelFollowMain": "Встроенный · Как основная модель",
+  "remoteSync.subagents.targetModelFollowMain": "Удалённо: как основная модель",
   "remoteSync.subagents.builtInModel": "Встроенный · Модель {model}",
   "remoteSync.subagents.builtInModelWithReasoning":
     "Встроенный · Модель {model} · Уровень рассуждения {level}",

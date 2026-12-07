@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "caseName": "conversation-session-composer-empty-reasoning-level",
+  "spec": "./test/e2e/conversation-session/composer/conversation-session-composer-empty-reasoning-level.test.ts",
+  "providerFixtures": [
+    "./test/e2e/fixtures/upstream/common.json",
+    "./test/e2e/fixtures/upstream/conversation-session/conversation-session-composer-empty-reasoning-level.json"
+  ],
+  "fileFixtures": [],
+  "providerRequestPolicy": "none",
+  "noProviderRequests": true,
+  "providerRequestReason": "纯 UI：新建任务档位初始化与空档位展示，只检查发送按钮状态，不发送 prompt；Provider 写入隔离 HOME 的正式 Personal Config。",
+  "requests": []
+}

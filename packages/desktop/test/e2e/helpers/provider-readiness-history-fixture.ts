@@ -27,6 +27,7 @@ export interface SeedProviderReadinessHistoryFixtureOptions {
 }
 
 export interface ProviderReadinessHistoryFixture {
+  additionalTurns?: readonly { userText: string; assistantText: string }[];
   assistantInputTokens: number;
   assistantOutputTokens: number;
   assistantText: string;
@@ -99,13 +100,10 @@ function writeHistorySession(
   workspacePath: string,
   history: ProviderReadinessHistoryFixture,
 ): ProviderReadinessHistoryTimestamps {
-  const createdAt = Date.now() - 60_000;
-  const assistantCreatedAt = createdAt + 1_000;
-  const completedAt = assistantCreatedAt + 500;
+  const createdAt = Date.now() - 60_000 - (history.additionalTurns?.length ?? 0) * 2_000;
+  const turns = [history, ...(history.additionalTurns ?? [])];
+  const completedAt = createdAt + (turns.length - 1) * 2_000 + 1_500;
   const workspaceHash = createHash("sha256").update(workspacePath).digest("hex").slice(0, 12);
-  const userMessageId = `msg_user_${history.sessionId}`;
-  const assistantMessageId = `msg_assistant_${history.sessionId}`;
-
   database.exec("begin immediate");
   try {
     // 修复原因：本地 sessions-index 以 directory 查询并显式要求 workspace_id IS NULL；
@@ -134,70 +132,78 @@ function writeHistorySession(
         createdAt,
       );
 
-    insertMessage(database, {
-      data: {
-        agent: "zcode-agent",
-        content: history.userText,
-        model: {
-          modelID: history.modelId,
-          providerID: history.runtimeProviderId,
+    for (const [index, turn] of turns.entries()) {
+      const key = index === 0 ? history.sessionId : `${history.sessionId}_${index}`;
+      const userMessageId = `msg_user_${key}`;
+      const assistantMessageId = `msg_assistant_${key}`;
+      const userTime = createdAt + index * 2_000;
+      const assistantCreatedAt = userTime + 1_000;
+      const endTime = assistantCreatedAt + 500;
+      insertMessage(database, {
+        data: {
+          agent: "zcode-agent",
+          content: turn.userText,
+          model: {
+            modelID: history.modelId,
+            providerID: history.runtimeProviderId,
+          },
+          role: "user",
+          time: { created: userTime },
         },
-        role: "user",
-        time: { created: createdAt },
-      },
-      id: userMessageId,
-      sessionId: history.sessionId,
-      timeCreated: createdAt,
-      timeUpdated: createdAt,
-    });
-    insertPart(database, {
-      data: {
-        text: history.userText,
-        time: { end: createdAt, start: createdAt },
-        type: "text",
-      },
-      id: `part_user_${history.sessionId}`,
-      messageId: userMessageId,
-      sessionId: history.sessionId,
-      timestamp: createdAt,
-    });
+        id: userMessageId,
+        sessionId: history.sessionId,
+        timeCreated: userTime,
+        timeUpdated: userTime,
+      });
+      insertPart(database, {
+        data: {
+          text: turn.userText,
+          time: { end: userTime, start: userTime },
+          type: "text",
+        },
+        id: `part_user_${key}`,
+        messageId: userMessageId,
+        sessionId: history.sessionId,
+        timestamp: userTime,
+      });
 
-    insertMessage(database, {
-      data: {
-        agent: "zcode-agent",
-        content: history.assistantText,
-        cost: 0,
-        finish: "stop",
-        mode: "build",
-        modelID: history.modelId,
-        parentID: userMessageId,
-        path: { cwd: workspacePath, root: workspacePath },
-        providerID: history.runtimeProviderId,
-        role: "assistant",
-        time: { completed: completedAt, created: assistantCreatedAt },
-        tokens: {
-          cache: { read: 0, write: 0 },
-          input: history.assistantInputTokens,
-          output: history.assistantOutputTokens,
-          reasoning: 0,
+      insertMessage(database, {
+        data: {
+          agent: "zcode-agent",
+          content: turn.assistantText,
+          cost: 0,
+          finish: "stop",
+          mode: "build",
+          modelID: history.modelId,
+          parentID: userMessageId,
+          path: { cwd: workspacePath, root: workspacePath },
+          providerID: history.runtimeProviderId,
+          role: "assistant",
+          time: { completed: endTime, created: assistantCreatedAt },
+          tokens: {
+            cache: { read: 0, write: 0 },
+            input: history.assistantInputTokens,
+            output: history.assistantOutputTokens,
+            reasoning: 0,
+          },
         },
-      },
-      id: assistantMessageId,
-      sessionId: history.sessionId,
-      timeCreated: assistantCreatedAt,
-      timeUpdated: completedAt,
-    });
-    insertPart(database, {
-      data: {
-        text: history.assistantText,
-        time: { end: completedAt, start: assistantCreatedAt },
-        type: "text",
-      },
-      id: `part_assistant_${history.sessionId}`,
-      messageId: assistantMessageId,
-      sessionId: history.sessionId,
-      timestamp: assistantCreatedAt,
-    });
+        id: assistantMessageId,
+        sessionId: history.sessionId,
+        timeCreated: assistantCreatedAt,
+        timeUpdated: endTime,
+      });
+      insertPart(database, {
+        data: {
+          text: turn.assistantText,
+          time: { end: endTime, start: assistantCreatedAt },
+          type: "text",
+        },
+        id: `part_assistant_${key}`,
+        messageId: assistantMessageId,
+        sessionId: history.sessionId,
+        timestamp: assistantCreatedAt,
+      });
+    }
     database.exec("commit");
     return { createdAt, completedAt };
   } catch (error) {

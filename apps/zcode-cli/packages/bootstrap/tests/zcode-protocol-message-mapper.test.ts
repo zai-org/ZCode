@@ -274,3 +274,60 @@ it.each([undefined, []])(
     expect(message.parts[0]).toMatchObject({ text });
   },
 );
+
+describe("zcode protocol message mapper: Gemini signature replay", () => {
+  // providerReplay 是只给模型回放的签名（google-gemini-protocols.md §4.3），不能投影到公共协议。
+  it("drops providerReplay from text and tool part metadata but keeps other keys", () => {
+    const sessionID = createSessionId("gemini-replay-mapper-session");
+    const messageID = createMessageId("gemini-replay-mapper-message");
+    const providerReplay = { google: { thoughtSignature: "sig-opaque" } };
+    const mapped = mapMessageWithParts({
+      info: {
+        id: messageID,
+        sessionID,
+        role: "assistant",
+        time: { created: 1_700_000_000_000, completed: 1_700_000_000_010 },
+        parentID: createMessageId("gemini-replay-mapper-parent"),
+        modelId: "gemini-4-argon" as ModelId,
+        providerId: "custom:gemini" as ModelProviderId,
+        mode: "build",
+        agent: "zcode-agent",
+        path: { cwd: "/tmp/zcode", root: "/tmp/zcode" },
+        cost: 0,
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      },
+      parts: [
+        {
+          id: createPartId("gemini-replay-text"),
+          sessionID,
+          messageID,
+          type: "text",
+          text: "Checking.",
+          metadata: { providerReplay },
+        },
+        {
+          id: createPartId("gemini-replay-tool"),
+          sessionID,
+          messageID,
+          type: "tool",
+          callID: "call_a",
+          tool: "Read",
+          metadata: { providerReplay, keep: "visible" },
+          state: {
+            status: "completed",
+            input: {},
+            output: "ok",
+            title: "Read",
+            metadata: {},
+            time: { start: 1_700_000_000_000, end: 1_700_000_000_010 },
+          },
+        },
+      ],
+    } satisfies MessageWithParts);
+
+    expect(JSON.stringify(mapped)).not.toContain("sig-opaque");
+    expect(mapped.parts[0]).toMatchObject({ type: "text", text: "Checking." });
+    expect(mapped.parts[0]).not.toHaveProperty("metadata.providerReplay");
+    expect(mapped.parts[1]).toMatchObject({ type: "tool", metadata: { keep: "visible" } });
+  });
+});

@@ -1,13 +1,8 @@
+import { PanelLeftExpanded, PanelLeftCollapsed } from "@/components/icons/windowIcons.js";
 import { SidebarTooltipProvider } from "@/ControlHintTooltip.js";
 import type { IPlatformService, UpdateStatePayload } from "@zcode/shared";
 import { cn } from "@/components/lib/utils.js";
-import {
-  ArrowLeftIcon,
-  ArrowRightIcon,
-  MessageCirclePlus,
-  PanelLeftClose,
-  PanelLeftOpen,
-} from "lucide-react";
+import { ArrowLeftIcon, ArrowRightIcon, MessageCirclePlus } from "lucide-react";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { UpdateStatusButton } from "@/UpdateStatusButton.js";
 import { DesktopTopOverlayActionButton } from "@/DesktopTopOverlayActionButton.js";
@@ -77,7 +72,7 @@ export function DesktopTopOverlay({
   newTaskDisabledReason,
 }: DesktopTopOverlayProps) {
   const { intl } = useZCodeIntl();
-  const SidebarToggleIcon = isSidebarVisible ? PanelLeftClose : PanelLeftOpen;
+  const SidebarToggleIcon = isSidebarVisible ? PanelLeftExpanded : PanelLeftCollapsed;
   const isLinuxDesktop = Boolean(isDesktop && !isMacDesktop && !isWindowsDesktop);
   const usesCustomCaptionArea = isWindowsDesktop || isLinuxDesktop;
   const toggleSidebarTitle = intl.formatMessage({

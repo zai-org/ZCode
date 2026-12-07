@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   createSessionId,
+  EventReducer,
   SessionEventType,
   STREAM_RECOVERY_DISCARDED_ERROR_NAME,
   STREAM_RECOVERY_DISCARDED_FINISH,
@@ -288,6 +289,36 @@ describe("subagent session query", () => {
     ]);
   });
 
+  it("reports a live parked background child as running in the strict legacy query", () => {
+    // 旧版子代理查询的 schema 是 strict：不认识的 status 值和字段都会让旧桌面拒收，所以 parked 只报 running。
+    const parentProjection = projection("running");
+    parentProjection.backgroundTasks = [
+      {
+        taskId: "agent-1",
+        taskKind: "subagent",
+        childSessionId: "child-1",
+        parked: true,
+        status: "running",
+        startedAt: new Date(10),
+      },
+    ];
+    const result = projectSessionSubagents({
+      revision: 4,
+      parentSession: session("parent", "interactive"),
+      messages: [toolMessage({ childSessionId: "child-1", id: "m1" })],
+      childSessionsById: new Map([["child-1", session("child-1")]]),
+      childMessagesById: new Map(),
+      childProjectionsById: new Map(),
+      parentProjection,
+    });
+
+    expect(result.ended).toEqual([]);
+    expect(result.running).toEqual([
+      expect.objectContaining({ childSessionId: "child-1", status: "running" }),
+    ]);
+    expect(result.running[0]).not.toHaveProperty("parked");
+  });
+
   it("uses live spawn events for foreground children before the Agent result is persisted", () => {
     const parentProjection = projection("running");
     parentProjection.backgroundTasks = [
@@ -369,6 +400,71 @@ describe("subagent session query", () => {
       childSessionsById: new Map([[childSessionId, session(childSessionId)]]),
       childMessagesById: new Map([[childSessionId, []]]),
       childProjectionsById: new Map(),
+    });
+
+    expect(result.ended).toEqual([]);
+    expect(result.running).toEqual([
+      expect.objectContaining({ childSessionId, status: "running" }),
+    ]);
+  });
+
+  // 修复回归（2026-11-19，07-subagent.md「SendMessage 当前范围」）：SendMessage 恢复的运行没有追踪器的
+  // BackgroundTaskStarted。冷恢复后父 projection 只有这次运行的事件；后台任务表原来不认 SubagentSpawned(resumed)，
+  // parked 的 BackgroundTaskUpdated 又只改已有项，child 上一次运行的最后回复让运行中的恢复运行被判为已结束。
+  it("reports a SendMessage-resumed background child as running after a cold resume", () => {
+    const childSessionId = "sess_subagent_agent-resumed";
+    const firstRunReply = toolMessage({ id: "child-first-reply" });
+    firstRunReply.parts = [
+      {
+        id: "part-child-first-reply" as never,
+        sessionID: childSessionId as never,
+        messageID: "child-first-reply" as never,
+        type: "text",
+        text: "First run findings.",
+      },
+    ];
+    const parentProjection = new EventReducer().reduce([
+      subagentEvent(SessionEventType.SubagentSpawned, {
+        agentId: "agent-resumed",
+        taskId: "agent-resumed",
+        background: true,
+        childSessionId,
+        description: "Resumed Agent",
+        parentToolCallId: "call-send",
+        resumed: true,
+        status: "running",
+      }),
+      {
+        ...subagentEvent(SessionEventType.SubagentSpawned, {}),
+        type: SessionEventType.BackgroundTaskUpdated,
+        payload: {
+          taskId: "agent-resumed",
+          taskKind: "subagent",
+          childSessionId,
+          status: "running",
+          parked: true,
+        },
+      },
+    ]);
+
+    const result = projectSessionSubagents({
+      revision: 8,
+      parentSession: session("parent", "interactive"),
+      messages: [
+        toolMessage({
+          facts: {
+            agentId: "agent-resumed",
+            background: true,
+            outputFile: "/workspace/.zcode/agents/agent-resumed/output.txt",
+          },
+          id: "m1",
+          output: { status: "async_launched", agentId: "agent-resumed" },
+        }),
+      ],
+      childSessionsById: new Map([[childSessionId, session(childSessionId)]]),
+      childMessagesById: new Map([[childSessionId, [firstRunReply]]]),
+      childProjectionsById: new Map(),
+      parentProjection,
     });
 
     expect(result.ended).toEqual([]);
@@ -821,6 +917,21 @@ describe("previous runtime terminal facts from metadata.json", () => {
     }
   });
 
+  it("ends an Agent that was parked at exit as lost even though its child's last reply looks finished", () => {
+    // parked（07-subagent.md「子代理自己的后台工作」）时进程退出：child 最后一条是 parked 前那一轮的完成回复。
+    const { childSessionId, input } = coldInput("agent-parked", { status: "parked" });
+    const reply = toolMessage({ id: "child-reply", tool: "Bash" });
+    reply.parts = [];
+    reply.info.time.completed = 40;
+    reply.info.finish = "stop";
+    const result = projectSessionSubagents({
+      ...input,
+      childMessagesById: new Map([[childSessionId, [reply]]]),
+    });
+    expect(result.running).toEqual([]);
+    expect(result.ended).toEqual([expect.objectContaining({ childSessionId, status: "lost" })]);
+  });
+
   it("ends a cold background Agent whose child failed as failed, not success", () => {
     // 修复前按 launch ACK 的 completed 判 success（与是否上一代无关的原有问题）。
     const { childSessionId, input } = coldInput("agent-child-failed");
@@ -1016,6 +1127,441 @@ describe("previous runtime terminal facts from metadata.json", () => {
     expect(result.ended.items).toEqual([
       expect.objectContaining({ childSessionId, status: "cancelled", endedAt: 50 }),
     ]);
+  });
+});
+
+// 父会话 runtime 在同一个进程里被常驻池回收后重建（ZCT-2124781830852980736）：登记表是空的，进程没有重启。
+// 修复前只按「启动早于本进程」判断遗留，已停止的后台 Agent 被启动回执判回 running。
+// 样本时间：进程在 t=1 启动，Agent 在 t=10 后台启动，child 最后一步 t=30。
+describe("leftovers of a parent runtime rebuilt in this process", () => {
+  const PROCESS_STARTED_AT = 1;
+  const PREVIOUS_PROCESS_STARTED_AT = 1_000;
+  const PARENT_ID = "parent";
+  let outputRoot = "";
+  beforeEach(async () => {
+    outputRoot = await mkdtemp(join(tmpdir(), "zcode-subagent-rebuilt-"));
+  });
+  afterEach(async () => {
+    await rm(outputRoot, { recursive: true, force: true });
+  });
+
+  function childStuckInTool(): MessageWithParts {
+    const step = toolMessage({ id: "child-step", state: "running", tool: "Bash" });
+    const info = step.info as { time: { completed?: number }; finish?: string };
+    info.time.completed = 30;
+    info.finish = "tool-calls";
+    return step;
+  }
+
+  async function writeMetadata(outputDir: string, agentId: string, status: string) {
+    await mkdir(outputDir, { recursive: true });
+    await writeFile(
+      join(outputDir, "metadata.json"),
+      JSON.stringify({ agentId, status, completedAt: new Date(50).toISOString() }),
+    );
+  }
+
+  /** 新 part：结算时写进了 agentId / childSessionId / outputFile / background。 */
+  function launch(agentId: string) {
+    const childSessionId = createSessionId(`subagent_${agentId}`);
+    const outputDir = join(outputRoot, PARENT_ID, agentId);
+    const message = toolMessage({
+      facts: {
+        agentId,
+        background: true,
+        outputFile: join(outputDir, "output.txt"),
+      },
+      id: "m1",
+      output: "Launched in the background.",
+      runInBackground: true,
+    });
+    return { childSessionId, message, outputDir };
+  }
+
+  function queryInput(
+    agentId: string,
+    options: {
+      hasRuntimeTask?: boolean;
+      launchedAt?: number;
+      runtimeStartedAt?: number;
+    } = {},
+  ) {
+    const { childSessionId, message } = launch(agentId);
+    const part = message.parts[0] as ToolPart;
+    if ("time" in part.state && options.launchedAt !== undefined) {
+      part.state.time.start = options.launchedAt;
+    }
+    return {
+      childSessionId,
+      input: {
+        revision: 30,
+        parentSession: session(PARENT_ID, "interactive"),
+        messages: [message],
+        childSessionsById: new Map([[childSessionId, session(childSessionId)]]),
+        childMessagesById: new Map([[childSessionId, [childStuckInTool()]]]),
+        childProjectionsById: new Map(),
+        ...(options.hasRuntimeTask === undefined
+          ? {}
+          : { hasRuntimeTask: () => options.hasRuntimeTask === true }),
+        ...(options.runtimeStartedAt === undefined
+          ? {}
+          : { runtimeStartedAt: options.runtimeStartedAt }),
+      },
+    };
+  }
+
+  it.each([
+    ["stopped", "cancelled"],
+    ["failed", "failed"],
+    ["completed", "success"],
+  ] as const)(
+    "ends a background Agent by metadata.json %s once the rebuilt runtime has no task, in the same process",
+    async (metadataStatus, status) => {
+      const { childSessionId, input } = queryInput("agent-stopped", {
+        hasRuntimeTask: false,
+        runtimeStartedAt: PROCESS_STARTED_AT,
+      });
+      await writeMetadata(
+        join(outputRoot, PARENT_ID, "agent-stopped"),
+        "agent-stopped",
+        metadataStatus,
+      );
+
+      // 修复前：进程没重启就不算遗留，子会话停在工具调用、没有错误，启动回执把它判回 running。
+      expect(projectSessionSubagents({ ...input, hasRuntimeTask: undefined }).running).toEqual([
+        expect.objectContaining({ childSessionId, status: "running" }),
+      ]);
+
+      const result = projectSessionSubagents({
+        ...input,
+        previousRuntimeRunMetadata: new Map([
+          [childSessionId, { status: metadataStatus, completedAt: 50 }],
+        ]),
+      });
+      expect(result.running).toEqual([]);
+      expect(result.ended).toEqual([
+        expect.objectContaining({ childSessionId, status, endedAt: 50 }),
+      ]);
+    },
+  );
+
+  it("marks such an Agent lost when metadata.json is unreadable", () => {
+    // 找不到文件、或还停在 running：没有可用的终态，但登记表说明它已经不在跑。
+    for (const runMetadata of [{ status: "running" } as const, undefined]) {
+      const { childSessionId, input } = queryInput("agent-no-meta", {
+        hasRuntimeTask: false,
+        runtimeStartedAt: PROCESS_STARTED_AT,
+      });
+      const result = projectSessionSubagents({
+        ...input,
+        ...(runMetadata
+          ? { previousRuntimeRunMetadata: new Map([[childSessionId, runMetadata]]) }
+          : {}),
+      });
+      expect(result.running).toEqual([]);
+      expect(result.ended).toEqual([
+        expect.objectContaining({ childSessionId, status: "lost", endedAt: 30 }),
+      ]);
+    }
+  });
+
+  it("keeps a background Agent running while the current runtime still has its task", () => {
+    const { childSessionId, input } = queryInput("agent-live", { hasRuntimeTask: true });
+    const result = projectSessionSubagents(input);
+    expect(result.ended).toEqual([]);
+    expect(result.running).toEqual([
+      expect.objectContaining({ childSessionId, status: "running" }),
+    ]);
+  });
+
+  it("lets the registry keep running a child the process start time alone would call leftover", () => {
+    // 进程重启后在本进程里用 SendMessage 恢复：Agent part 启动于本进程之前，登记表里有这次执行。
+    const { childSessionId, input } = queryInput("agent-resumed", {
+      hasRuntimeTask: true,
+      runtimeStartedAt: PREVIOUS_PROCESS_STARTED_AT,
+    });
+    const result = projectSessionSubagents(input);
+    expect(result.ended).toEqual([]);
+    expect(result.running).toEqual([
+      expect.objectContaining({ childSessionId, status: "running" }),
+    ]);
+  });
+
+  it("leaves a settled foreground Agent to its tool part when the registry has no task", () => {
+    // 登记表这条规则只用于后台启动：前台 part 自己带着终态，child 停在工具调用不能把它改成 lost。
+    const result = projectSessionSubagents({
+      revision: 30,
+      parentSession: session(PARENT_ID, "interactive"),
+      messages: [toolMessage({ childSessionId: "child-fg", id: "m1" })],
+      childSessionsById: new Map([["child-fg", session("child-fg")]]),
+      childMessagesById: new Map([["child-fg", [childStuckInTool()]]]),
+      childProjectionsById: new Map(),
+      hasRuntimeTask: () => false,
+    });
+    expect(result.running).toEqual([]);
+    expect(result.ended).toEqual([
+      expect.objectContaining({ childSessionId: "child-fg", status: "success" }),
+    ]);
+  });
+
+  it("preloads metadata.json of a background Agent launched in this process when no start time is given", async () => {
+    const { childSessionId, input } = queryInput("agent-now", { launchedAt: 40 });
+    await writeMetadata(join(outputRoot, PARENT_ID, "agent-now"), "agent-now", "stopped");
+    const loaderInput = {
+      parentSession: input.parentSession,
+      messages: input.messages,
+      resolveOutputRootDir: () => outputRoot,
+    };
+
+    const metadata = await loadPreviousRuntimeRunMetadata(loaderInput);
+    expect(metadata.get(childSessionId)).toMatchObject({ status: "stopped" });
+
+    // 传了启动时间的调用照旧只读启动早于它的候选。
+    const byStartTime = await loadPreviousRuntimeRunMetadata({
+      ...loaderInput,
+      runtimeStartedAt: 30,
+    });
+    expect(byStartTime.has(childSessionId)).toBe(false);
+  });
+
+  function liveParent(hasRuntimeTask: boolean) {
+    return {
+      stateRevision: 1,
+      eventStore: { getEvents: async () => [] },
+      app: {
+        runtime: {
+          getProjection: async () => undefined,
+          hasRuntimeTask: () => hasRuntimeTask,
+        },
+      },
+    };
+  }
+
+  it.each([
+    ["cancelled", "no longer has", false],
+    ["running", "still has", true],
+  ] as const)(
+    "listSessionSubagents and the TUI observation report an Agent launched in this process as %s when the parent runtime %s its task",
+    async (expected, _relation, hasRuntimeTask) => {
+      // 真实查询：父会话 runtime 是重建出来的，Agent part 的启动时间晚于真实的 performance.timeOrigin。
+      const agentId = "agent-rebuilt-query";
+      const { childSessionId, message } = launch(agentId);
+      const part = message.parts[0] as ToolPart;
+      if ("time" in part.state) part.state.time.start = performance.timeOrigin + 1;
+      await writeMetadata(join(outputRoot, PARENT_ID, agentId), agentId, "stopped");
+      const child = { ...session(childSessionId), parentID: PARENT_ID as SessionInfo["id"] };
+      const sessions = new Map<string, SessionInfo>([
+        [PARENT_ID, session(PARENT_ID, "interactive")],
+        [childSessionId, child],
+      ]);
+      const messages = new Map<string, MessageWithParts[]>([
+        [PARENT_ID, [message]],
+        [childSessionId, [childStuckInTool()]],
+      ]);
+      const store = {
+        async getSession(id: string) {
+          return sessions.get(id);
+        },
+        async messages(input: { sessionID: string }) {
+          return messages.get(input.sessionID) ?? [];
+        },
+      };
+      const context = {
+        deps: { sessionStore: store },
+        sessions: new Map([[PARENT_ID, liveParent(hasRuntimeTask)]]),
+      } as never;
+
+      const result = await listSessionSubagents(context, { sessionId: PARENT_ID });
+      const observation = await createSubagentObservation({
+        sessionId: PARENT_ID as never,
+        sessionStore: store as never,
+        runtime: {
+          getSessionEventStore: () => ({
+            getEvents: async () => [],
+            getLatestSequenceNumber: async () => 0,
+          }),
+          getProjection: async () => undefined,
+          hasRuntimeTask: () => hasRuntimeTask,
+        } as never,
+      }).readSubagents();
+
+      for (const projection of [result, observation]) {
+        if (expected === "running") {
+          expect(projection.ended.items).toEqual([]);
+          expect(projection.running).toEqual([
+            expect.objectContaining({ childSessionId, status: "running" }),
+          ]);
+        } else {
+          expect(projection.running).toEqual([]);
+          expect(projection.ended.items).toEqual([
+            expect.objectContaining({ childSessionId, status: expected, endedAt: 50 }),
+          ]);
+        }
+      }
+    },
+  );
+
+  it("no longer keeps a background Agent running just because its child session changed after this process started", async () => {
+    // 父会话在本进程里没有 runtime，登记表必然为空。修复前：只要 child 的更新时间晚于本进程启动就不算遗留，
+    // 启动回执把它判回 running。那个时间条件是为「另一个进程还在跑这个 child」留的，单进程下不会出现。
+    const agentId = "agent-no-runtime";
+    const { childSessionId, message } = launch(agentId);
+    const child = { ...session(childSessionId), parentID: PARENT_ID as SessionInfo["id"] };
+    child.time.updated = performance.timeOrigin + 1;
+    await writeMetadata(join(outputRoot, PARENT_ID, agentId), agentId, "stopped");
+    const sessions = new Map<string, SessionInfo>([
+      [PARENT_ID, session(PARENT_ID, "interactive")],
+      [childSessionId, child],
+    ]);
+    const messages = new Map<string, MessageWithParts[]>([
+      [PARENT_ID, [message]],
+      [childSessionId, [childStuckInTool()]],
+    ]);
+
+    // 按时间的旧判据（读不到登记表的调用方）照旧保留 running。
+    expect(
+      projectSessionSubagents({
+        revision: 30,
+        parentSession: session(PARENT_ID, "interactive"),
+        messages: [message],
+        childSessionsById: new Map([[childSessionId, child]]),
+        childMessagesById: new Map([[childSessionId, [childStuckInTool()]]]),
+        childProjectionsById: new Map(),
+        runtimeStartedAt: performance.timeOrigin,
+        previousRuntimeRunMetadata: new Map([
+          [childSessionId, { status: "stopped", completedAt: 50 }],
+        ]),
+      }).running,
+    ).toEqual([expect.objectContaining({ childSessionId, status: "running" })]);
+
+    const result = await listSessionSubagents(
+      {
+        deps: {
+          sessionStore: {
+            async getSession(id: string) {
+              return sessions.get(id);
+            },
+            async messages(input: { sessionID: string }) {
+              return messages.get(input.sessionID) ?? [];
+            },
+          },
+        },
+        sessions: new Map(),
+      } as never,
+      { sessionId: PARENT_ID },
+    );
+    expect(result.running).toEqual([]);
+    expect(result.ended.items).toEqual([
+      expect.objectContaining({ childSessionId, status: "cancelled", endedAt: 50 }),
+    ]);
+  });
+
+  /**
+   * 前台 Agent part 走两个生产入口：`session/subagents` RPC（父会话有 record，是进程重启后的新实例，登记表里
+   * 没有它）和 TUI 观察。样本时间都远早于真实的 `performance.timeOrigin`，不依赖运行时刻。
+   */
+  async function queryForegroundEntryPoints(
+    agentId: string,
+    state: "completed" | "running",
+    childMessages: MessageWithParts[],
+  ) {
+    const childSessionId = createSessionId(`subagent_${agentId}`);
+    const message = toolMessage({ childSessionId, id: "m1", state });
+    const child = { ...session(childSessionId), parentID: PARENT_ID as SessionInfo["id"] };
+    const sessions = new Map<string, SessionInfo>([
+      [PARENT_ID, session(PARENT_ID, "interactive")],
+      [childSessionId, child],
+    ]);
+    const messages = new Map<string, MessageWithParts[]>([
+      [PARENT_ID, [message]],
+      [childSessionId, childMessages],
+    ]);
+    const store = {
+      async getSession(id: string) {
+        return sessions.get(id);
+      },
+      async messages(input: { sessionID: string }) {
+        return messages.get(input.sessionID) ?? [];
+      },
+    };
+    // 活着的会话一定有父 projection：缺了它，运行中的 part 会碰巧落到 lost，盖住这个回归。
+    const runtime = () => ({
+      getProjection: async () => projection("idle"),
+      hasRuntimeTask: () => false,
+    });
+    const rpc = await listSessionSubagents(
+      {
+        deps: { sessionStore: store },
+        sessions: new Map([
+          [
+            PARENT_ID,
+            {
+              stateRevision: 1,
+              eventStore: { getEvents: async () => [] },
+              app: { runtime: runtime() },
+            },
+          ],
+        ]),
+      } as never,
+      { sessionId: PARENT_ID },
+    );
+    const tui = await createSubagentObservation({
+      sessionId: PARENT_ID as never,
+      sessionStore: store as never,
+      runtime: {
+        getSessionEventStore: () => ({
+          getEvents: async () => [],
+          getLatestSequenceNumber: async () => 0,
+        }),
+        ...runtime(),
+      } as never,
+    }).readSubagents();
+    const project = (result: unknown) =>
+      result as { running: { status: string }[]; ended: { items: Record<string, unknown>[] } };
+    return { childSessionId, projections: [project(rpc), project(tui)] };
+  }
+
+  it("still ends a foreground Agent left running by the previous process at the production entry points", async () => {
+    // 终审 P1（2026-11-24）：调用点只给了登记表判据、丢了进程启动时间。前台 Agent 不看登记表，时间判据于是
+    // 整个失效，进程崩溃时还在运行的前台 Agent 又一直显示 running（!3562 的回退）。
+    const { childSessionId, projections } = await queryForegroundEntryPoints(
+      "fg-left-running",
+      "running",
+      [],
+    );
+    for (const projection of projections) {
+      expect(projection.running).toEqual([]);
+      expect(projection.ended.items).toEqual([
+        expect.objectContaining({ childSessionId, status: "lost" }),
+      ]);
+    }
+  });
+
+  it("still takes a resumed foreground Agent's newer child outcome at the production entry points", async () => {
+    const child = toolMessage({ id: "resumed" });
+    child.parts = [];
+    const info = child.info as {
+      time: { completed?: number };
+      error?: { name: string; data?: { message?: string } };
+    };
+    info.time.completed = 300;
+    info.error = { name: "APIError", data: { message: "new failure" } };
+    const { childSessionId, projections } = await queryForegroundEntryPoints(
+      "fg-resumed",
+      "completed",
+      [child],
+    );
+    for (const projection of projections) {
+      expect(projection.running).toEqual([]);
+      expect(projection.ended.items).toEqual([
+        expect.objectContaining({
+          childSessionId,
+          status: "failed",
+          summary: "new failure",
+          endedAt: 300,
+        }),
+      ]);
+    }
   });
 });
 

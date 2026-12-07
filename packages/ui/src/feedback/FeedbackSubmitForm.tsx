@@ -1,7 +1,6 @@
 import {
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type ClipboardEvent as ReactClipboardEvent,
@@ -17,6 +16,7 @@ import { readFeedbackContactPreference } from "@/feedback/feedbackContactPrefere
 import {
   FeedbackScreenshotPicker,
   readScreenshotDraft,
+  ScreenshotReadError,
   type ScreenshotAttachmentDraft,
 } from "@/feedback/FeedbackScreenshotPicker.js";
 import {
@@ -27,10 +27,6 @@ import {
   SubmitFooter,
 } from "@/feedback/FeedbackSubmitSections.js";
 import { ScrollFadeViewport } from "@/components/ui/scroll-fade-viewport.js";
-import {
-  readCurrentAgentModelContext,
-  type FeedbackAgentModelContext,
-} from "@/feedback/feedbackSubmitModelContext.js";
 import { getErrorMessage } from "@/lib/errorMessage.js";
 import { logger } from "@/logger.js";
 import type { FeedbackSubmitDraft } from "@/feedback/feedbackStore.js";
@@ -50,11 +46,8 @@ import {
 import type { IFeedbackService } from "@zcode/services";
 import type { IPlatformService } from "@zcode/shared";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
-import { useTabStore } from "@/store/TabStoreProvider.js";
-import { selectWorkspaceZCodeState, useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
 
 export { SubmitProgressView } from "@/feedback/FeedbackSubmitProgressView.js";
-export { readCurrentAgentModelContext } from "@/feedback/feedbackSubmitModelContext.js";
 
 const DESCRIPTION_MAX = 4000;
 const CONTACT_MAX = 200;
@@ -97,7 +90,8 @@ export function FeedbackSubmitForm({
   const appliedDraftRef = useRef<FeedbackSubmitDraft | null>(null);
   const mountedRef = useRef(true);
   const activeSubmissionJobRef = useRef<FeedbackSubmissionJob | null>(null);
-  const modelContext = useActiveFeedbackModelContext();
+  // 反馈所指的会话随入口草稿带入；重试和后台任务恢复时沿用，避免换成别的会话的模型。
+  const targetSessionIdRef = useRef<string | undefined>(undefined);
   const [description, setDescription] = useState("");
   const [contact, setContact] = useState(() => readFeedbackContactPreference());
   const [screenshots, setScreenshots] = useState<ScreenshotAttachmentDraft[]>([]);
@@ -115,6 +109,7 @@ export function FeedbackSubmitForm({
 
   const applySubmitDraft = useCallback((draft: FeedbackSubmitDraft) => {
     appliedDraftRef.current = draft;
+    targetSessionIdRef.current = draft.sessionId;
     setDescription(draft.description ?? draft.title ?? "");
     if (draft.contact !== undefined) {
       setContact(draft.contact);
@@ -205,7 +200,13 @@ export function FeedbackSubmitForm({
           );
         }
       } catch (readError) {
-        setError(getErrorMessage(readError));
+        setError(
+          readError instanceof ScreenshotReadError
+            ? formatMessage("feedback.submit.screenshotReadFailed", {
+                filename: readError.filename,
+              })
+            : getErrorMessage(readError),
+        );
       }
     },
     [formatMessage, screenshots.length],
@@ -265,7 +266,7 @@ export function FeedbackSubmitForm({
         ticketType,
         ticketSeverity,
         ticketModule,
-        modelContext,
+        targetSessionId: targetSessionIdRef.current,
         locale,
         copy: submissionCopy,
         formatMessage: intl.formatMessage,
@@ -311,7 +312,6 @@ export function FeedbackSubmitForm({
     formatMessage,
     includeLogs,
     locale,
-    modelContext,
     onCancel,
     onSubmitted,
     screenshots,
@@ -389,21 +389,5 @@ function isTextInputFocused(ownerDocument: Document) {
   return (
     activeElement instanceof view.HTMLInputElement ||
     activeElement instanceof view.HTMLTextAreaElement
-  );
-}
-
-function useActiveFeedbackModelContext(): FeedbackAgentModelContext {
-  const activeWorkspacePath = useTabStore((state) => state.activeWorkspacePath);
-  const activeWorkspaceIdentity = useTabStore(
-    (state) => state.activeWorkspaceIdentity ?? undefined,
-  );
-  const workspaceZCodeState = useZCodeSessionStore((state) =>
-    activeWorkspacePath
-      ? selectWorkspaceZCodeState(state, activeWorkspacePath, activeWorkspaceIdentity)
-      : null,
-  );
-  return useMemo(
-    () => readCurrentAgentModelContext(workspaceZCodeState?.configOptions),
-    [workspaceZCodeState?.configOptions],
   );
 }

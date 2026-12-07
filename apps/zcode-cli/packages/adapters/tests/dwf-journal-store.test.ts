@@ -270,9 +270,9 @@ describe("SQLite dwf journal store", () => {
     journal.createRun(RUN);
     journal.updateRunStatus(RUN.runId, "completed", { result: "artifact text" });
 
-    const row = db
-      .prepare("select status, result_json from dwf_run where id = ?")
-      .get(RUN.runId) as { result_json: string | null; status: string } | undefined;
+    const row = db.prepare("select status, result_json from dwf_run where id = ?").get(RUN.runId) as
+      | { result_json: string | null; status: string }
+      | undefined;
     expect(row?.status).toBe("completed");
     expect(row?.result_json).toBe(JSON.stringify("artifact text"));
   });
@@ -2016,11 +2016,19 @@ it("reads complete lightweight workflow activity history beyond preview limits",
   };
   const result = history.getActivityHistory(RUN.parentSessionId!);
   expect(result.runs).toHaveLength(11);
+  expect(result.runs.every((run) => run.settledAt === null)).toBe(true);
   expect(result.runs.filter((run) => run.status === "completed")).toHaveLength(9);
   expect(
-    result.runs.every((run) => Object.keys(run).sort().join() === "runId,sequence,status"),
+    result.runs.every(
+      (run) => Object.keys(run).sort().join() === "runId,sequence,settledAt,status",
+    ),
   ).toBe(true);
   expect(result.childSessionIds).toEqual([ACTOR.sessionId]);
+  const settled = journal.appendEvent("history-0", { type: "run-settled", status: "completed" });
+  expect(
+    history.getActivityHistory(RUN.parentSessionId!).runs.find((run) => run.runId === "history-0")
+      ?.settledAt,
+  ).toBe(settled.timeCreated);
 });
 
 it.each(["baseline", "upgrade"] as const)(

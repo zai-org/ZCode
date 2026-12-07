@@ -59,7 +59,10 @@ import {
   useManagedWorktreeSettlements,
   useWorktreeSupport,
 } from "@/managed-worktrees/index.js";
-import type { ManagedWorktreeCreationSettlement } from "@zcode/shared";
+import {
+  remoteHostIdFromWorkspaceIdentity,
+  type ManagedWorktreeCreationSettlement,
+} from "@zcode/shared";
 import { ScopedErrorBoundary } from "@/ErrorBoundary.js";
 
 import { AUTOMATIONS_TOAST_ANCHOR_ID, AutomationsSection } from "@/settings/AutomationsSection.js";
@@ -450,6 +453,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
   handleOpenWorkflowActorSession,
   handleOpenWorkflowWorkspace,
   handleOpenWorkflowArtifact,
+  handleOpenAttachmentPreview,
   handleCloseCodeViewer,
   handleCloseGit,
   handleActivateSidePaneTab,
@@ -582,202 +586,6 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
     onSessionMissing: () => handleStartDraftInWorkspace(workspaceAbsPath, workspaceIdentity),
   });
   const workspaceShellRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    const shell = workspaceShellRef.current;
-    if (!shell) return;
-    const scope =
-      "[data-project-sidebar-panel], [data-workspace-conversation-frame], [data-workspace-side-frame]";
-    const timers = new Map<HTMLElement, number>();
-    let hovered: HTMLElement | null = null;
-    let dragging = false;
-    const animations = new Map<HTMLElement, Animation>();
-    const setVisible = (element: HTMLElement, visible: boolean) => {
-      if (element.hasAttribute("data-scrollbar-active") === visible) return;
-      const current = getComputedStyle(element).getPropertyValue("--zcode-scrollbar-thumb");
-      animations.get(element)?.cancel();
-      element.toggleAttribute("data-scrollbar-active", visible);
-      const target = visible
-        ? getComputedStyle(element).getPropertyValue("--color-border")
-        : "transparent";
-      if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        const animation = element.animate(
-          [{ "--zcode-scrollbar-thumb": current }, { "--zcode-scrollbar-thumb": target }],
-          { duration: 200, easing: "ease" },
-        );
-        animations.set(element, animation);
-        animation.onfinish = () => {
-          animations.delete(element);
-        };
-      }
-    };
-    const hideLater = (element: HTMLElement) => {
-      window.clearTimeout(timers.get(element));
-      timers.set(
-        element,
-        window.setTimeout(() => {
-          timers.delete(element);
-          if (element === hovered || dragging) return;
-          setVisible(element, false);
-        }, 1000),
-      );
-    };
-    const reveal = (element: HTMLElement) => {
-      setVisible(element, true);
-      hideLater(element);
-    };
-    const onScroll = (event: Event) => {
-      const element = event.target;
-      if (element instanceof HTMLElement && element.closest(scope)) {
-        element.setAttribute("data-scrollbar-container", "");
-        reveal(element);
-      }
-    };
-    let thumbHovered: HTMLElement | null = null;
-    const setThumbHovered = (element: HTMLElement | null) => {
-      if (thumbHovered === element) return;
-      thumbHovered?.removeAttribute("data-scrollbar-hover");
-      thumbHovered = element;
-      element?.setAttribute("data-scrollbar-hover", "");
-    };
-    let pointerFrame = 0;
-    let pendingPointer: MouseEvent | null = null;
-    const updatePointer = (event: MouseEvent) => {
-      let element = event.target instanceof HTMLElement ? event.target : null;
-      let next: HTMLElement | null = null;
-      if (!element || !element.closest(scope)) {
-        setThumbHovered(null);
-        if (hovered) hideLater(hovered);
-        hovered = null;
-        return;
-      }
-      while (element && shell.contains(element)) {
-        if (
-          element.scrollHeight <= element.clientHeight &&
-          element.scrollWidth <= element.clientWidth
-        ) {
-          element = element.parentElement;
-          continue;
-        }
-        const rect = element.getBoundingClientRect();
-        const vertical =
-          element.scrollHeight > element.clientHeight &&
-          element.offsetWidth > element.clientWidth &&
-          event.clientX >= rect.right - 10 &&
-          event.clientX <= rect.right;
-        const horizontal =
-          element.scrollWidth > element.clientWidth &&
-          element.offsetHeight > element.clientHeight &&
-          event.clientY >= rect.bottom - 10 &&
-          event.clientY <= rect.bottom;
-        if (vertical || horizontal) {
-          next = element;
-          break;
-        }
-        element = element.parentElement;
-      }
-      if (!next) {
-        // Query mounted nodes instead of retaining removed session/panel DOM in a Set.
-        for (const candidate of shell.querySelectorAll<HTMLElement>("[data-scrollbar-container]")) {
-          const rect = candidate.getBoundingClientRect();
-          if (
-            event.clientX >= rect.right - 14 &&
-            event.clientX <= rect.right &&
-            event.clientY >= rect.top &&
-            event.clientY <= rect.bottom &&
-            candidate.scrollHeight > candidate.clientHeight
-          ) {
-            next = candidate;
-            break;
-          }
-        }
-      }
-      const previous = hovered;
-      hovered = next;
-      if (previous && previous !== next) hideLater(previous);
-      let hitThumb = false;
-      if (next) {
-        reveal(next);
-        const rect = next.getBoundingClientRect();
-        const vertical = event.clientX >= rect.right - 14 && next.scrollHeight > next.clientHeight;
-        const track = vertical ? next.clientHeight : next.clientWidth;
-        const extent = vertical ? next.scrollHeight : next.scrollWidth;
-        const offset = vertical ? next.scrollTop : next.scrollLeft;
-        const length = Math.min(track, Math.max(32, (track * track) / extent));
-        const start = extent > track ? (offset / (extent - track)) * (track - length) : 0;
-        const position = vertical
-          ? event.clientY - rect.top - next.clientTop
-          : event.clientX - rect.left - next.clientLeft;
-        hitThumb = position >= start && position <= start + length;
-      }
-      setThumbHovered(hitThumb ? next : null);
-    };
-    const onPointerMove = (event: MouseEvent) => {
-      pendingPointer = event;
-      if (pointerFrame) return;
-      pointerFrame = requestAnimationFrame(() => {
-        pointerFrame = 0;
-        if (pendingPointer) updatePointer(pendingPointer);
-        pendingPointer = null;
-      });
-    };
-    const onPointerDown = () => {
-      dragging = thumbHovered !== null;
-      if (dragging) thumbHovered?.setAttribute("data-scrollbar-dragging", "");
-    };
-    const onPointerUp = () => {
-      dragging = false;
-      shell
-        .querySelectorAll("[data-scrollbar-dragging]")
-        .forEach((element) => element.removeAttribute("data-scrollbar-dragging"));
-      shell.querySelectorAll<HTMLElement>("[data-scrollbar-active]").forEach(hideLater);
-    };
-    const onPointerLeave = () => {
-      cancelAnimationFrame(pointerFrame);
-      pointerFrame = 0;
-      pendingPointer = null;
-      setThumbHovered(null);
-      const previous = hovered;
-      hovered = null;
-      if (previous) hideLater(previous);
-    };
-    const onBlur = () => {
-      setThumbHovered(null);
-      hovered = null;
-      onPointerUp();
-    };
-    // 捕获真实滚动，不切换 overflow/宽度；每个滚动容器独立计时，避免内容抖动。
-    shell.addEventListener("scroll", onScroll, true);
-    shell.addEventListener("mousemove", onPointerMove, true);
-    shell.addEventListener("mousedown", onPointerDown, true);
-    shell.addEventListener("pointerleave", onPointerLeave);
-    window.addEventListener("mouseup", onPointerUp);
-    window.addEventListener("pointercancel", onPointerUp);
-    window.addEventListener("blur", onBlur);
-    return () => {
-      shell.removeEventListener("scroll", onScroll, true);
-      shell.removeEventListener("mousemove", onPointerMove, true);
-      shell.removeEventListener("mousedown", onPointerDown, true);
-      shell.removeEventListener("pointerleave", onPointerLeave);
-      window.removeEventListener("mouseup", onPointerUp);
-      window.removeEventListener("pointercancel", onPointerUp);
-      window.removeEventListener("blur", onBlur);
-      setThumbHovered(null);
-      shell
-        .querySelectorAll("[data-scrollbar-dragging]")
-        .forEach((element) => element.removeAttribute("data-scrollbar-dragging"));
-      cancelAnimationFrame(pointerFrame);
-      timers.forEach(window.clearTimeout);
-      timers.clear();
-      shell
-        .querySelectorAll("[data-scrollbar-container]")
-        .forEach((element) => element.removeAttribute("data-scrollbar-container"));
-      animations.forEach((animation) => animation.cancel());
-      animations.clear();
-      shell
-        .querySelectorAll("[data-scrollbar-active]")
-        .forEach((element) => element.removeAttribute("data-scrollbar-active"));
-    };
-  }, []);
 
   const workspaceSidebarPanelElementRef = useRef<HTMLDivElement | null>(null);
   const conversationPanelElementRef = useRef<HTMLDivElement | null>(null);
@@ -1836,13 +1644,12 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
   const draftProjectId = useZCodeSessionStore(
     (state) => state.getWorkspaceState(workspaceAbsPath, workspaceIdentity).draftProjectId ?? null,
   );
-  // worktree 复选框只对本地桌面的 Git 项目草稿开放（docs/git/worktree.md §3.1）。
+  // worktree 复选框对桌面的 Git 项目草稿开放，本地与远程项目相同（docs/git/worktree.md §3.1、§3.13）；
+  // 手机与 Web 不提供创建入口。
   const worktreeEligible =
     activeWorkspacePurpose === "project" &&
     !isOfficeMode &&
     !isWebRemoteControlShell &&
-    !workspaceIdentity &&
-    !workspaceRemoteSessionId &&
     gitState.summary.isRepository &&
     Boolean(draftProjectId);
   const worktreeSupport = useWorktreeSupport(workspaceAbsPath, workspaceIdentity, worktreeEligible);
@@ -1877,9 +1684,12 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
   // 创建结束：会话已启动则打开它；放弃则把首条消息放回新草稿（§3.5）。只处理当前展示的记录。
   const handleWorktreeSettlement = useCallback(
     (settlement: ManagedWorktreeCreationSettlement) => {
+      // 修复原因：曾用当前 Shell 的 workspaceIdentity 读取记录所属 workspace 的状态；当前 tab 与记录
+      // 不属于同一个设备时读到另一个 workspace，创建视图不会结束。记录自带 identity（远程项目，§3.13）。
+      const identity = settlement.workspaceIdentity;
       const state = useZCodeSessionStore
         .getState()
-        .getWorkspaceState(settlement.workspacePath, workspaceIdentity);
+        .getWorkspaceState(settlement.workspacePath, identity);
       if (state.draftWorktreeCreationId !== settlement.creationId) return;
       const creation = worktreeCreationsRef.current.find(
         (entry) => entry.id === settlement.creationId,
@@ -1890,25 +1700,22 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
         beginWorktreeHandoff(
           settlement.workspacePath,
           { sessionId: settlement.sessionId, creation },
-          workspaceIdentity,
+          identity,
         );
-      viewWorktreeCreation(settlement.workspacePath, null, workspaceIdentity);
+      viewWorktreeCreation(settlement.workspacePath, null, identity);
       if (settlement.outcome === "session-started") {
-        handleSelectTaskInChat(settlement.workspacePath, settlement.sessionId);
+        handleSelectTaskInChat(settlement.workspacePath, settlement.sessionId, identity);
         return;
       }
+      // 远程项目的草稿按项目所在设备准备（与项目菜单"新建任务"相同）。
+      const hostId = identity ? remoteHostIdFromWorkspaceIdentity(identity) : null;
       handleCreateTaskInChat({
         ...(state.draftProjectId !== undefined ? { projectId: state.draftProjectId } : {}),
+        ...(hostId ? { hostId } : {}),
         ...(settlement.promptText ? { initialPrompt: settlement.promptText } : {}),
       });
     },
-    [
-      beginWorktreeHandoff,
-      handleCreateTaskInChat,
-      handleSelectTaskInChat,
-      viewWorktreeCreation,
-      workspaceIdentity,
-    ],
+    [beginWorktreeHandoff, handleCreateTaskInChat, handleSelectTaskInChat, viewWorktreeCreation],
   );
   useManagedWorktreeSettlements(handleWorktreeSettlement);
   const draftComposerHeader = useMemo(
@@ -1941,6 +1748,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
             // worktree 模式：分支只决定新 worktree 的起点，不切换主目录（§3.2）。
             <WorktreeBranchPicker
               projectId={draftProjectId}
+              workspaceIdentity={workspaceIdentity}
               selectedRef={draftWorktree.ref}
               // Bug 原因：这里曾用 branchName ?? "HEAD"，GitBranchSwitcher 用 resolveGitBranchTriggerLabel；
               // 游离 HEAD 时一个显示"HEAD"、一个显示"游离 HEAD"，勾选 worktree 时胶囊文字和宽度跳变（WT-34）。
@@ -2195,6 +2003,13 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
     updateState?.kind === "update-available" ||
     updateState?.kind === "download-progress" ||
     updateState?.kind === "update-downloaded";
+  // 侧栏收起时左上角浮层盖在内容区顶栏上；完整视图 tab 栏和自动化/插件市场顶栏共用同一份留白。
+  const topOverlayLeadingInsetClassName = resolveTopOverlayLeadingPaddingClass({
+    isSidebarVisible,
+    isMacDesktop,
+    isMacFullscreen,
+    hasUpdateReady: hasUpdateStatusButton,
+  });
   const renderSidePanePanel = (options: { mobileOverlay?: boolean } = {}) => (
     <AnimatedSidePanePanel
       services={services}
@@ -2233,12 +2048,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
           ? {
               surface: activeFullView.surface,
               conversationTitle: fullViewConversationTitle,
-              leadingInsetClassName: resolveTopOverlayLeadingPaddingClass({
-                isSidebarVisible,
-                isMacDesktop,
-                isMacFullscreen,
-                hasUpdateReady: hasUpdateStatusButton,
-              }),
+              leadingInsetClassName: topOverlayLeadingInsetClassName,
               onSelectSurface: fullViewController.setSurface,
             }
           : null
@@ -2438,6 +2248,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
               className="border-b"
             >
               <WorkspaceHeader
+                onOpenCodeViewer={handleOpenCodeViewer}
                 variant={activeTaskId === null ? "draft" : "task"}
                 draftDropTargetController={
                   activeTaskId === null ? draftHeaderDropTargetController : undefined
@@ -2503,6 +2314,8 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
             >
               <AutomationsMainBreadcrumbFrame
                 isDesktop={Boolean(isDesktop)}
+                leadingInsetClassName={topOverlayLeadingInsetClassName}
+                showWindowControls={usesInlineWindowControls}
                 sectionLabel={intl.formatMessage({
                   id: "settings.automations.title",
                 })}
@@ -2547,6 +2360,8 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
             <main className="flex h-full min-h-0 flex-1 flex-col bg-background">
               <AutomationsMainBreadcrumbFrame
                 isDesktop={Boolean(isDesktop)}
+                leadingInsetClassName={topOverlayLeadingInsetClassName}
+                showWindowControls={usesInlineWindowControls}
                 sectionLabel={intl.formatMessage({
                   id: "workspace.openPluginsSettings",
                 })}
@@ -2845,6 +2660,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                           className="border-b"
                         >
                           <WorkspaceHeader
+                            onOpenCodeViewer={handleOpenCodeViewer}
                             reserveWindowControls={!isSidePaneVisible}
                             variant={activeTaskId === null ? "draft" : "task"}
                             draftDropTargetController={
@@ -2943,6 +2759,8 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                           >
                             <AutomationsMainBreadcrumbFrame
                               isDesktop={Boolean(isDesktop)}
+                              leadingInsetClassName={topOverlayLeadingInsetClassName}
+                              showWindowControls={usesInlineWindowControls}
                               sectionLabel={intl.formatMessage({
                                 id: "settings.automations.title",
                               })}
@@ -2995,6 +2813,8 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                           <main className="flex h-full min-h-0 flex-1 flex-col bg-background">
                             <AutomationsMainBreadcrumbFrame
                               isDesktop={Boolean(isDesktop)}
+                              leadingInsetClassName={topOverlayLeadingInsetClassName}
+                              showWindowControls={usesInlineWindowControls}
                               sectionLabel={intl.formatMessage({
                                 id: "workspace.openPluginsSettings",
                               })}
@@ -3091,6 +2911,9 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                                   onOpenPlanDetail={handleOpenPlanDetail}
                                   onOpenWorkflowRun={handleOpenWorkflowRun}
                                   onOpenWorkflowArtifact={handleOpenWorkflowArtifact}
+                                  // 附件预览只在有右侧面板的布局下发；手机远控移动壳（V4ChatPane）
+                                  // 不传，附件继续走弹窗（docs/ui/chat-file-attachments.md）。
+                                  onOpenAttachmentPreview={handleOpenAttachmentPreview}
                                   onOpenWorkflowRunDirectory={handleOpenWorkflowRunDirectory}
                                   onOpenWorkflowActorSession={handleOpenWorkflowActorSession}
                                   onOpenWorkflowWorkspace={handleOpenWorkflowWorkspace}

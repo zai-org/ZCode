@@ -687,6 +687,19 @@ export async function classifyLocalSessionDirectory(input: {
   return (await realpathOrNull(mapped)) === realWorkspace ? "worktree" : "other";
 }
 
+/**
+ * 受管 worktree 根目录的两种写法（原路径与 realpath）：会话 cwd 落盘时是 realpath，受管根目录本身
+ * 可能经过软链（例如 macOS 的 /var → /private/var）。只给"是否位于受管布局内"的路径判断使用，
+ * 归属仍由 classifyLocalSessionDirectory 的严格校验决定（docs/git/worktree.md §9.3）。
+ */
+export async function resolveManagedWorktreeRoots(
+  env?: Record<string, string | undefined>,
+): Promise<string[]> {
+  const root = resolveManagedWorktreeRoot(resolveZCodeDataBaseDir(env));
+  const real = (await realpathOrNull(root)) ?? root;
+  return real === root ? [root] : [root, real];
+}
+
 async function realpathOrNull(path: string): Promise<string | null> {
   try {
     return await realpath(path);

@@ -25,6 +25,7 @@ import {
 
 import type { RemoteTarget } from "@zcode/shared";
 import type { RemoteConnectionAction } from "@/lib/remoteConnectionPresentationTypes.js";
+import { getErrorMessage } from "@/lib/errorMessage.js";
 
 export interface RemoteConnectionErrorPresentation {
   category: string;
@@ -44,6 +45,7 @@ const messageIdByCode: Record<PublicZCodeErrorCode, string> = {
   "remote-host-not-found": "remote.error.hostNotFound",
   "remote-host-key-changed": "remote.error.hostKeyChanged",
   "remote-download-failed": "remote.error.downloadFailed",
+  "source-server-release-dns-failed": "remote.error.sourceServerReleaseDnsFailed",
   "remote-upload-failed": "remote.error.uploadFailed",
   "remote-preflight-failed": "remote.error.preflightFailed",
   "remote-install-failed": "remote.error.installFailed",
@@ -200,6 +202,34 @@ export function formatRemoteConnectionError(params: {
   return params.retryable === true
     ? `${message} ${params.formatMessage({ id: "remote.error.retryableHint" })}`
     : message;
+}
+
+/**
+ * 远程项目操作（打开项目、选目录、新建任务）失败时给用户看的文字。
+ *
+ * 带公开错误码的按码翻译成当前语言；没有码的（远端文件系统、OS 报错原文等）保持原文。
+ * Bug 原因：这些出口原来直接显示 `error.message`，而 useRemoteWorkspaceHistory 里的报错
+ * 是写死的中文，英文等界面也显示中文。手机 bridge 回来的是普通对象，所以按 `code` 字段读，
+ * 不用 instanceof。
+ */
+export function formatRemoteWorkspaceActionError(
+  error: unknown,
+  formatMessage: (descriptor: { id: string }, values?: Record<string, number | string>) => string,
+): string {
+  const fallback = getErrorMessage(
+    error && typeof error === "object" && "message" in error ? error.message : error,
+  );
+  const code =
+    error && typeof error === "object" && "code" in error && typeof error.code === "string"
+      ? error.code
+      : undefined;
+  // remote-connection-unknown 是兜底码：翻成「连接失败」会丢掉 message 里唯一有用的原因
+  // （如 spawn wsl.exe ENOENT），这些出口又没有「详情」可看，所以保留原文。
+  if (!code || !isPublicZCodeErrorCode(code) || code === "remote-connection-unknown") {
+    return fallback;
+  }
+  // 不拼 retryableHint：这些码的文案本身已经说明怎么处理（如「请重新连接后再试」），再拼一句会重复。
+  return formatRemoteConnectionError({ fallback, reasonCode: code, formatMessage });
 }
 
 export function shouldShowStandaloneRemoteErrorToast(reasonCode: string | undefined): boolean {

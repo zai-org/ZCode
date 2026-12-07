@@ -126,6 +126,12 @@ class AccountProviderRequestAuthService implements AccountRequestAuthResolver {
     const login = await this.#options.loadOAuthTokenSet(resolveOAuthProviderId(access.family));
     if (!login?.accessToken?.trim())
       throw new AccountRequestCredentialUnavailableError(access.family);
+    // Bug 原因（ZCT-2124505410504851456 等）：作用域曾包含关联 BigModel access token 和
+    // session_revision。手机配对、桌面启动等会调用 refreshAccountProfile 补关联，同一账号的
+    // token 轮换后 commitSession 会同时改写这两项，运行中的闲时任务被误判为换了账号，报
+    // project_token_scope_invalidated 且不可重试。作用域只取稳定身份：登录生命周期由 ZCode JWT
+    // 表示（重新登录必定换新 JWT），账号由 accountIdentity / zcodeUserId 表示；PAT 每次按当前
+    // access token 重新签发，不需要把它放进作用域。
     return createHash("sha256")
       .update(
         JSON.stringify([
@@ -134,9 +140,7 @@ class AccountProviderRequestAuthService implements AccountRequestAuthResolver {
           access.planKind === "team-coding-plan"
             ? [access.organizationId, access.projectId, access.productId]
             : null,
-          login.accessToken.trim(),
           login.zcodeJwtToken?.trim() ?? null,
-          login.sessionRevision ?? null,
           login.accountIdentity ?? null,
           login.zcodeUserId ?? null,
         ]),

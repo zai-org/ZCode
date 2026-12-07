@@ -49,8 +49,10 @@ export interface DataSyncItemDependencies {
 
 /** 子智能体分类：内置智能体模型覆盖的展示信息。对齐与比较仍按 key 与 contentHash。 */
 export interface DataSyncModelOverrideSummary {
+  /** 「跟随主模型」时为空串，由 inheritParentModel 表达。 */
   modelId: string;
   reasoningLevel?: string;
+  inheritParentModel?: boolean;
 }
 
 export interface DataSyncListItem {
@@ -158,7 +160,10 @@ export interface SubagentDataSyncPayload {
   builtInModelOverrides: Array<{
     key: string;
     name: BuiltInSubagentName;
-    modelSelection: ModelSelection;
+    /** 具体模型覆盖；与 inheritParentModel 二选一。 */
+    modelSelection?: ModelSelection;
+    /** 「跟随主模型」。 */
+    inheritParentModel?: true;
   }>;
 }
 

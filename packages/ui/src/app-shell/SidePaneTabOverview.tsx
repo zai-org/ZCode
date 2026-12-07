@@ -146,7 +146,8 @@ export function SidePaneTabOverview({
           type="button"
           variant="ghost"
           size="icon-md"
-          className="shrink-0"
+          // 默认 padding-box 会扣掉上下透明边框，导致背景比标签矮 2px。
+          className="shrink-0 bg-clip-border"
           aria-label={labels.title}
         >
           <ChevronsDownIcon className="size-4" />

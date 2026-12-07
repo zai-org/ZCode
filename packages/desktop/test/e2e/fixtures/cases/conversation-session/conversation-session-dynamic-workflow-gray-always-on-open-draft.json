@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "caseName": "conversation-session-dynamic-workflow-gray-always-on-open-draft",
+  "spec": "./test/e2e/conversation-session/workflows/conversation-session-dynamic-workflow-gray-always-on-open-draft.test.ts",
+  "providerFixtures": [
+    "./test/e2e/fixtures/upstream/common.json",
+    "./test/e2e/fixtures/upstream/conversation-session/conversation-session-dynamic-workflow-gray-always-on-open-draft.json"
+  ],
+  "fileFixtures": [],
+  "requests": [
+    {
+      "id": "dwg25-title",
+      "kind": "common",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "固定首轮模型回答；alwaysOn 的灰度下发、草稿预热、改设置后的作废重建、CLI 策略重发与工具面注册都走产品链路，断言读的是真实发出的模型请求。"
+    },
+    {
+      "id": "dwg25-first-turn",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "固定首轮模型回答；alwaysOn 的灰度下发、草稿预热、改设置后的作废重建、CLI 策略重发与工具面注册都走产品链路，断言读的是真实发出的模型请求。"
+    }
+  ]
+}

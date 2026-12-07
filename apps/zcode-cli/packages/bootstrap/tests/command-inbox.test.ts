@@ -135,6 +135,56 @@ describe("CommandInbox ACK 裁决", () => {
     }
   });
 
+  it("Host 编排的 fork 到新 worktree（targetCwd）不按 revision CAS，仍校验 log epoch 与行目标", async () => {
+    // worktree 建好后才发出，比用户点击晚数秒；期间标题等投影变化会推进 revision（docs/git/worktree.md §8.2）。
+    const validateRowTarget = vi.fn(
+      (): ReturnType<NonNullable<CommandInboxHost["validateRowTarget"]>> => ({ verdict: "allow" }),
+    );
+    const inbox = new CommandInbox(makeHost({ validateRowTarget }));
+    const targetCwd = {
+      cwd: "/Users/dev/.zcode/worktrees/3f2a/project",
+      childSessionId: "sess_child",
+      worktreeCreation: {
+        path: "/Users/dev/.zcode/worktrees/3f2a/project",
+        sha: "9e6d2f7",
+        ref: null,
+        output: "",
+      },
+    };
+    const fork = (commandId: string, partial: Partial<CommandEnvelope>): CommandEnvelope =>
+      envelope({
+        commandId,
+        type: "forkAssistant",
+        payload: { target: { rowId: 4, entityId: "entity-4" }, targetCwd },
+        baseRevision: 3,
+        baseLogEpoch: "epoch-current",
+        ...partial,
+      });
+
+    const deferred = await inbox.handle(fork("cmd-worktree-fork", {}));
+    expect(deferred.kind).toBe("execute");
+    expect(validateRowTarget).toHaveBeenCalledTimes(1);
+    // 同一会话的 admission 串行：结算这条命令后才判下一条。
+    if (deferred.kind === "execute") deferred.settle({ status: "accepted" });
+
+    const staleEpoch = await inbox.handle(
+      fork("cmd-worktree-fork-epoch", { baseLogEpoch: "epoch-old" }),
+    );
+    expect(staleEpoch.kind === "ack" && staleEpoch.ack.reasonCode).toBe("proto.staleLogEpoch");
+
+    // 渲染进程的原地分叉没有 targetCwd，仍按 revision CAS。
+    const inPlace = await inbox.handle(
+      envelope({
+        commandId: "cmd-in-place-fork",
+        type: "forkAssistant",
+        payload: { target: { rowId: 4, entityId: "entity-4" } },
+        baseRevision: 3,
+        baseLogEpoch: "epoch-current",
+      }),
+    );
+    expect(inPlace.kind === "ack" && inPlace.ack.reasonCode).toBe("proto.staleRevision");
+  });
+
   it("row target entity mismatch stale；当前 entity 但 action 不可用 rejected", async () => {
     const inbox = new CommandInbox(
       makeHost({

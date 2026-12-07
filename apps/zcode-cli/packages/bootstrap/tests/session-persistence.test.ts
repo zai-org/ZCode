@@ -1,4 +1,3 @@
-import { readLogEntries } from "./session-persistence-fixture.js";
 import {
   chmod,
   mkdir,
@@ -126,6 +125,12 @@ describe("session persistence", () => {
         expect(await store.getSession(sessionId)).toBeFalsy();
 
         await app.submitPrompt("hello");
+        const messages = await store.messages({ sessionID: sessionId });
+        expect(
+          messages
+            .flatMap((message) => message.parts)
+            .filter((part) => part.type === "timeline" && part.timelineType === "model_change"),
+        ).toHaveLength(0);
         expect(await readSelections()).toEqual([
           { providerId: "zai", modelId: "glm-4.7", options: { reasoningLevel: "low" } },
         ]);
@@ -1916,6 +1921,152 @@ describe("session persistence", () => {
     }
   });
 
+  it("persists 10 multi-turn tool cases and keeps logs aligned with the database", async () => {
+    const tempRoot = await mkdtemp(join(tmpdir(), "zcode-session-persistence-"));
+    const configPath = join(tempRoot, "config.json");
+    const dbPath = join(tempRoot, "session.sqlite");
+    const logDir = join(tempRoot, "log");
+    const fixturePath = join(tempRoot, "fixture.txt");
+    const prompts = Array.from({ length: 10 }, (_, index) => `case ${index + 1}: read fixture`);
+    const responses = prompts.flatMap((prompt, index) => [
+      {
+        text: `checking ${prompt}`,
+        finishReason: "tool-calls",
+        usage: {
+          inputTokens: 10 + index,
+          outputTokens: 5,
+          totalTokens: 15 + index,
+        },
+        toolCalls: [
+          {
+            id: `case-${index + 1}-read`,
+            name: "Read",
+            input: {
+              file_path: fixturePath,
+              limit: 1,
+            },
+          },
+        ],
+      },
+      {
+        text: `answer ${index + 1}`,
+        finishReason: "stop",
+        usage: {
+          inputTokens: 12 + index,
+          outputTokens: 6,
+          totalTokens: 18 + index,
+        },
+      },
+    ]);
+
+    const modelExecutor = {
+      async generateText() {
+        const next = responses.shift();
+        if (!next) throw new Error("unexpected model call");
+        return next;
+      },
+    };
+
+    const store = await createSqliteSessionStore({ dbPath });
+
+    try {
+      await writeFile(fixturePath, "fixture-line\nsecond-line\n", "utf8");
+      // Bugfix：这个用例断言精确消息数，必须关闭默认 skill 扫描。
+      // 否则真实用户目录里的 SKILL.md 会注入额外上下文消息，让持久化计数依赖本机状态。
+      await writeFile(configPath, JSON.stringify({ skills: { enabled: false } }), "utf8");
+
+      const app = await createZCodeApp({
+        env: {},
+        loggerFactory: createNodeLoggerFactory({ logDir, minLevel: LogLevel.Debug }),
+        modelExecutor: modelExecutor as never,
+        projectConfigPath: configPath,
+        runtimeConfig: {
+          // 这个用例固定 20 次 Main 模型响应与 transcript 计数；后台 Memory Extraction
+          // 是独立请求链，需显式关闭，避免消费 Main fixture。
+          memory: { enabled: false },
+          mode: "plan",
+          // 这个计数用例只覆盖 Read 工具持久化；收窄工具集，避免 TodoWrite reminder 插入合成消息。
+          toolAllowlist: ["Read"],
+          workingDirectory: tempRoot,
+        },
+        sessionId: createSessionId("persistence-10-cases"),
+        sessionStore: store,
+        skipUserConfig: true,
+      });
+
+      for (const prompt of prompts) {
+        const result = await app.submitPrompt(prompt);
+        expect(result.response).toMatch(/^answer \d+$/);
+      }
+
+      expect(responses).toHaveLength(0);
+
+      const counts = store.debugCounts(app.sessionId);
+      const messages = await store.messages({ sessionID: app.sessionId });
+      const parts = messages.flatMap((message) => message.parts);
+      // 公告按隐藏提醒落盘：没有顶层 source，semantics 标为 system_reminder。
+      const announcements = messages.filter(
+        (message) =>
+          message.info.semantics?.kind === "system_reminder" && message.info.source === undefined,
+      );
+      const userMessages = messages.filter(
+        (message) => message.info.role === "user" && !announcements.includes(message),
+      );
+      const assistantMessages = messages.filter((message) => message.info.role === "assistant");
+      const toolParts = parts.filter((part) => part.type === "tool");
+
+      // 公告是 model-only 的 user 消息，各占一条消息和一个 part：首轮输入之前内置 design 插件
+      // SessionStart hook 的上下文，首轮输入附件 environment、model 与 Plan 完整提醒，随后请求前公告 date；
+      // 第 6 轮的 Plan 精简提醒。
+      expect(
+        announcements.map((message) => {
+          const part = message.parts[0];
+          return part?.type === "text" ? part.metadata?.runtimeMessage?.source : undefined;
+        }),
+      ).toEqual(["hook_context", "environment", "model", "runtime_mode", "date", "runtime_mode"]);
+      expect(counts.sessions).toBe(1);
+      expect(counts.messages).toBe(36);
+      expect(counts.parts).toBe(86);
+      expect(userMessages).toHaveLength(10);
+      expect(assistantMessages).toHaveLength(20);
+      expect(toolParts).toHaveLength(10);
+      expect(
+        toolParts.every((part) => part.type === "tool" && part.state.status === "completed"),
+      ).toBe(true);
+      const completedToolOutputs = toolParts.flatMap((part) =>
+        part.type === "tool" && part.state.status === "completed" ? [part.state.output] : [],
+      );
+      // 回归原因：同一未变化范围只在首次 Read 返回正文；后续调用持久化固定的
+      // file_unchanged stub，避免重复把相同文件内容注入模型上下文。
+      expect(completedToolOutputs[0]).toContain("fixture-line");
+      expect(completedToolOutputs.slice(1)).toEqual(
+        Array.from(
+          { length: 9 },
+          () =>
+            "Wasted call — file unchanged since your last Read. Refer to that earlier tool_result instead.",
+        ),
+      );
+
+      const logEntries = await readLogEntries(logDir);
+      const persistedSessionEntries = logEntries.filter(
+        (entry) => entry.event === "session.persisted",
+      );
+      const persistedMessageEntries = logEntries.filter(
+        (entry) => entry.event === "session.message.persisted",
+      );
+      const persistedPartEntries = logEntries.filter(
+        (entry) => entry.event === "session.part.persisted",
+      );
+
+      expect(persistedSessionEntries).toHaveLength(1);
+      expect(uniqueContextValues(persistedMessageEntries, "messageId").size).toBe(counts.messages);
+      expect(uniqueContextValues(persistedPartEntries, "partId").size).toBe(counts.parts);
+    } finally {
+      store.close();
+      await rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+
   it("registers submitPrompt live event handlers only for the active turn", async () => {
     const tempRoot = await mkdtemp(join(tmpdir(), "zcode-submit-live-events-"));
     const dbPath = join(tempRoot, "session.sqlite");
@@ -2325,6 +2476,235 @@ describe("session persistence", () => {
     }
   });
 
+  it("hydrates persisted history when resuming a session in a fresh app", async () => {
+    const tempRoot = await mkdtemp(join(tmpdir(), "zcode-resume-history-"));
+    const dbPath = join(tempRoot, "session.sqlite");
+    const store = await createSqliteSessionStore({ dbPath });
+    const sessionId = createSessionId("resume-history");
+    let capturedMessages: Array<{ role: string; content: string }> = [];
+
+    try {
+      const firstApp = await createZCodeApp({
+        // skipUserConfig 不隔离安装目录；显式隔离插件，避免本机 MCP 混入恢复测试。
+        skipUserConfig: true,
+        pluginStorageRoot: join(tempRoot, "plugins"),
+        env: {},
+        modelExecutor: {
+          async generateText() {
+            return {
+              text: "first answer",
+              finishReason: "stop",
+              usage: {
+                inputTokens: 1,
+                outputTokens: 2,
+                totalTokens: 3,
+              },
+            };
+          },
+        } as never,
+        runtimeConfig: {
+          workingDirectory: tempRoot,
+        },
+        sessionId,
+        sessionStore: store,
+      });
+
+      await firstApp.submitPrompt("first prompt");
+
+      const secondApp = await createZCodeApp({
+        // skipUserConfig 不隔离安装目录；显式隔离插件，避免本机 MCP 混入恢复测试。
+        skipUserConfig: true,
+        pluginStorageRoot: join(tempRoot, "plugins"),
+        env: {},
+        modelExecutor: {
+          async generateText(request: { messages: Array<{ role: string; content: string }> }) {
+            capturedMessages = request.messages;
+            return {
+              text: "second answer",
+              finishReason: "stop",
+              usage: {
+                inputTokens: 2,
+                outputTokens: 3,
+                totalTokens: 5,
+              },
+            };
+          },
+        } as never,
+        resume: true,
+        runtimeConfig: {
+          workingDirectory: join(tempRoot, "different-cwd"),
+        },
+        sessionId,
+        sessionStore: store,
+      });
+
+      const result = await secondApp.submitPrompt("second prompt");
+      const storedMessages = await store.messages({ sessionID: sessionId });
+
+      expect(result.response).toBe("second answer");
+      // 首轮的公告与 agent 列表增量都是持久化的模型可见提醒；恢复后沿用、不重复写入，
+      // 也不展示为用户正文。内置插件的 SessionStart 上下文写在首个 prompt 之前；
+      // 恢复时 hook 输出不变，不再写入第二份。
+      expect(
+        storedMessages.map((message) => {
+          const part = message.parts[0];
+          const source = part?.type === "text" ? part.metadata?.runtimeMessage?.source : undefined;
+          return source ?? message.info.role;
+        }),
+      ).toEqual([
+        "hook_context",
+        "user",
+        "environment",
+        "model",
+        "agent_listing_delta",
+        "skills_listing",
+        "date",
+        "assistant",
+        "user",
+        "assistant",
+      ]);
+      expect(storedMessages[4]?.info.semantics).toMatchObject({
+        source: "agent_listing_delta",
+        transcriptVisibility: "hidden",
+        providerVisibility: "visible",
+      });
+      expect(capturedMessages.map((message) => message.role)).toEqual([
+        "system",
+        "system",
+        "system",
+        "user",
+        "user",
+        "user",
+        "user",
+        "user",
+        "user",
+        "user",
+        "assistant",
+        "user",
+      ]);
+      expect(capturedMessages.map((message) => message.content)).toEqual([
+        expect.stringContaining("You are ZCode"),
+        expect.stringContaining("# Harness"),
+        // 环境、模型与日期是历史中的动态公告，按宣告顺序排在首个 prompt 之前。
+        expect.stringContaining("# Context management"),
+        expect.stringContaining("SessionStart hook additional context: "),
+        expect.stringContaining("# Environment"),
+        expect.stringContaining("You are powered by the model named"),
+        expect.stringContaining("Available agent types for the Agent tool:"),
+        expect.stringContaining("The following skills are available"),
+        expect.stringContaining("Today's date is"),
+        "first prompt",
+        "first answer",
+        "second prompt",
+      ]);
+      expect(capturedMessages[2]?.content).not.toContain("# Environment");
+    } finally {
+      store.close();
+      await rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("can explicitly hydrate a resumed app before the next prompt", async () => {
+    const tempRoot = await mkdtemp(join(tmpdir(), "zcode-explicit-resume-"));
+    const dbPath = join(tempRoot, "session.sqlite");
+    const store = await createSqliteSessionStore({ dbPath });
+    const sessionId = createSessionId("explicit-resume");
+    const liveEventTypes: string[] = [];
+    let capturedMessages: Array<{ role: string; content: string }> = [];
+
+    try {
+      const firstApp = await createZCodeApp({
+        // skipUserConfig 不隔离安装目录；显式隔离插件，避免本机 MCP 混入恢复测试。
+        skipUserConfig: true,
+        pluginStorageRoot: join(tempRoot, "plugins"),
+        env: {},
+        modelExecutor: {
+          async generateText() {
+            return {
+              text: "first answer",
+              finishReason: "stop",
+              usage: {
+                inputTokens: 1,
+                outputTokens: 2,
+                totalTokens: 3,
+              },
+            };
+          },
+        } as never,
+        runtimeConfig: {
+          workingDirectory: tempRoot,
+        },
+        sessionId,
+        sessionStore: store,
+      });
+
+      await firstApp.submitPrompt("first prompt");
+
+      const secondApp = await createZCodeApp({
+        // skipUserConfig 不隔离安装目录；显式隔离插件，避免本机 MCP 混入恢复测试。
+        skipUserConfig: true,
+        pluginStorageRoot: join(tempRoot, "plugins"),
+        env: {},
+        modelExecutor: {
+          async generateText(request: { messages: Array<{ role: string; content: string }> }) {
+            capturedMessages = request.messages;
+            return {
+              text: "second answer",
+              finishReason: "stop",
+              usage: {
+                inputTokens: 2,
+                outputTokens: 3,
+                totalTokens: 5,
+              },
+            };
+          },
+        } as never,
+        resume: true,
+        runtimeConfig: {
+          workingDirectory: join(tempRoot, "different-cwd"),
+        },
+        sessionId,
+        sessionStore: store,
+      });
+
+      const resume = await secondApp.resume({
+        onEvent: (event) => {
+          liveEventTypes.push(event.type);
+        },
+      });
+      const result = await secondApp.submitPrompt("second prompt");
+
+      // 除两条对话正文外，还恢复首轮持久化的 SessionStart 上下文与 environment、model、
+      // agent 列表、skills、date 公告。
+      expect(resume.messageCount).toBe(8);
+      expect(resume.appliedMessageCount).toBe(8);
+      expect(result.response).toBe("second answer");
+      expect(capturedMessages.map((message) => message.content)).toEqual([
+        expect.stringContaining("You are ZCode"),
+        expect.stringContaining("# Harness"),
+        expect.stringContaining("# Context management"),
+        expect.stringContaining("SessionStart hook additional context: "),
+        expect.stringContaining("# Environment"),
+        expect.stringContaining("You are powered by the model named"),
+        expect.stringContaining("Available agent types for the Agent tool:"),
+        expect.stringContaining("The following skills are available"),
+        expect.stringContaining("Today's date is"),
+        "first prompt",
+        "first answer",
+        "second prompt",
+      ]);
+      expect(capturedMessages[2]?.content).not.toContain("# Environment");
+      // 冷恢复会先补齐持久标题事件，再发布 SessionResumed。
+      expect(liveEventTypes).toEqual([
+        SessionEventType.SessionTitleUpdated,
+        SessionEventType.SessionResumed,
+      ]);
+    } finally {
+      store.close();
+      await rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+
   it("initializes the Bash shell before direct app prompt submission", async () => {
     const tempRoot = await mkdtemp(join(tmpdir(), "zcode-direct-shell-snapshot-"));
     const shellDir = join(tempRoot, "bin");
@@ -2671,6 +3051,11 @@ describe("session persistence", () => {
   });
 });
 
+interface LogEntry {
+  event?: string;
+  context?: Record<string, unknown>;
+}
+
 interface AiSdkWarningGlobal {
   AI_SDK_LOG_WARNINGS?: false | ((options: Record<string, unknown>) => void);
 }
@@ -2710,6 +3095,26 @@ function readStorageStartupStates(output: string) {
       expect(message.method).toBe("startup/storageState");
       return zcodeStorageStartupStateSchema.parse(message.params);
     });
+}
+
+async function readLogEntries(logDir: string): Promise<LogEntry[]> {
+  const files = await readdir(logDir);
+  const entries: LogEntry[] = [];
+
+  for (const file of files) {
+    const content = await readFile(join(logDir, file), "utf8");
+    for (const line of content.trim().split("\n")) {
+      if (line) entries.push(JSON.parse(line) as LogEntry);
+    }
+  }
+
+  return entries;
+}
+
+function uniqueContextValues(entries: LogEntry[], key: string): Set<unknown> {
+  return new Set(
+    entries.map((entry) => entry.context?.[key]).filter((value) => value !== undefined),
+  );
 }
 
 function deferred(): { promise: Promise<void>; resolve(): void } {

@@ -137,73 +137,117 @@ export interface GitWorkspaceRepositoryInfo {
 }
 
 // ── 受管 worktree（docs/git/worktree.md）──
-// 唯一事实源是 `git worktree list` + 受管目录布局；这里只描述读出的结果，不保存副本。
+// 唯一事实源是受管根目录扫描 + `git worktree list` + 受管目录布局；这里只描述读出的结果，不保存副本。
 
-export type ManagedWorktreeState = "ok" | "missing";
+/**
+ * ok = 受管 worktree；missing = git 仍登记但目录已不存在（prunable）；
+ * source-missing = 受管根目录中的 `<bucket>/<name>`，`.git` 是文件但指向的源仓库登记已不存在（§6.3）；
+ * removal-leftover = 受管根目录中的 `<bucket>/<name>`，连 `.git` 都没有：git 删到一半留下的目录（§3.11、§6.3）。
+ */
+export type ManagedWorktreeState = "ok" | "missing" | "source-missing" | "removal-leftover";
 
+/** 设备扫描读出的一个受管 worktree（docs/git/worktree.md §3.10、§6.3）。 */
 export interface ManagedWorktreeInfo {
   /** worktree 根目录。 */
   path: string;
   /** 受管根目录下的 4 位 hex bucket。 */
   bucket: string;
-  /** 源仓库 toplevel。 */
-  sourceRoot: string;
-  /** HEAD SHA；目录缺失时为 null。 */
+  /** worktree 目录名（= 源仓库 basename）。 */
+  name: string;
+  /** 源仓库 toplevel；源仓库不存在时为 null。 */
+  sourceRoot: string | null;
+  state: ManagedWorktreeState;
+  /** HEAD SHA；不是 ok 时为 null。 */
   head: string | null;
   /** detached 时为 null。 */
   branchName: string | null;
-  /** missing = git 仍登记但目录已不存在（prunable）。 */
-  state: ManagedWorktreeState;
-  /** 有未提交改动或未跟踪文件；目录缺失时为 null。 */
+  /** HEAD 提交说明的首行；不是 ok 或读取失败时为 null。 */
+  commitSubject: string | null;
+  /** 有未提交改动或未跟踪文件；不是 ok 或读取失败时为 null。 */
   dirty: boolean | null;
+  /** `<worktree 根>/.git` 文件的 mtime（毫秒）；不可读时为 null。 */
+  createdAt: number | null;
 }
 
-/** 管理弹窗中一行 worktree：git 事实 + 使用它的任务（docs/git/worktree.md §3.10）。 */
-export interface ManagedWorktreeEntry extends ManagedWorktreeInfo {
-  /** 正在被一条创建记录占用；此时不显示删除按钮。 */
-  creating: boolean;
-  tasks: ManagedWorktreeTaskRef[];
-}
+/** 一个 worktree 的后台删除状态（docs/git/worktree.md §3.11）；只存在于所在设备 Host 内存。 */
+export type ManagedWorktreeRemoval =
+  | { status: "removing" }
+  | { status: "failed"; error: ManagedWorktreeError };
 
-export interface ManagedWorktreeTaskRef {
+export interface ManagedWorktreeInventoryTask {
   taskId: string;
-  /** 任务所属 workspace（项目主目录），打开任务时使用。 */
+  /**
+   * 任务所属 workspace 的路径（项目主目录）。不带 identity：远端设备返回的是 canonical key，
+   * 打开任务时由 renderer 按设备构造（docs/git/worktree.md §3.10）。
+   */
   workspacePath: string;
-  workspaceIdentity?: string;
   title: string;
   archived: boolean;
+  createdAt: number;
+}
+
+/** 设置页 Worktrees 的一行（docs/git/worktree.md §3.10、§9.1）。 */
+export interface ManagedWorktreeInventoryEntry extends ManagedWorktreeInfo {
+  /** The serving Host checks confirmed task IDs before discarding changes. Absent on legacy Hosts. */
+  supportsConfirmedTaskRemoval?: boolean;
+  /** 归属项目；null = 未关联项目。 */
+  project: { id: string; name: string } | null;
+  /** 正在被一条创建记录占用；此时不显示删除按钮。 */
+  creating: boolean;
+  removal: ManagedWorktreeRemoval | null;
+  /** 使用它的任务，按创建时间升序；第一个的标题作为主标题。 */
+  tasks: ManagedWorktreeInventoryTask[];
+}
+
+/** 一个 worktree 的占用空间（估算值，按 lstat 大小求和，不跟随符号链接）。 */
+export interface ManagedWorktreeUsage {
+  bytes: number;
+  /** 文件的最大 mtime（毫秒）；没有文件时为 null。 */
+  lastModifiedAt: number | null;
+}
+
+/**
+ * 正在进行、会被关闭窗口或停止服务中断的 worktree 操作（docs/git/worktree.md §6.4）。
+ * path：删除为 worktree 根目录；创建为 worktree 根目录，目录分配前为任务所属的项目目录。
+ */
+export interface ManagedWorktreeActivity {
+  kind: "worktree-creating" | "worktree-removing";
+  path: string;
 }
 
 export type ManagedWorktreeErrorCode =
+  | "git-unavailable"
   | "not-repository"
   | "invalid-start-ref"
+  | "unborn-head"
   | "start-ref-missing-subdir"
   | "bucket-exhausted"
   | "worktree-dirty"
   | "worktree-in-use"
   | "not-managed"
-  | "local-only"
   | "git-failed"
   | "copy-failed"
   | "unsupported-agent"
   | "session-failed"
   | "carry-failed"
-  | "session-close-failed";
+  | "session-close-failed"
+  | "remove-failed"
+  | "source-offline";
+
+/**
+ * 远端设备没有声明 managedWorktrees 能力（旧版本 Core）时，source-settings attachment 上的
+ * inventory 频道抛出的错误；设置页据此显示"该设备的版本不支持"（docs/git/worktree.md §3.13）。
+ */
+export const MANAGED_WORKTREE_UNSUPPORTED_DEVICE_ERROR = "worktree.unsupported-device";
+/** Stable across old Host / new renderer combinations. */
+export const GIT_BINARY_UNAVAILABLE_ERROR = "Git binary is not available";
 
 export interface ManagedWorktreeError {
   code: ManagedWorktreeErrorCode;
+  /** Branch observed when reporting an unborn HEAD; needed for explicit initialization. */
+  unbornBranch?: string;
   /** git stderr 摘要等诊断信息，只用于展示，不参与流程判断。 */
   detail?: string;
-}
-
-export interface ListManagedWorktreesRequest {
-  /** 任意位于源仓库内的目录；服务会解析到 toplevel。 */
-  sourcePath: string;
-}
-
-export interface ListManagedWorktreesResult {
-  sourceRoot: string | null;
-  worktrees: ManagedWorktreeInfo[];
 }
 
 export interface CreateManagedWorktreeRequest {
@@ -216,12 +260,25 @@ export interface CreateManagedWorktreeRequest {
    * 只用于 fork（docs/git/worktree.md §3.6）；与 startRef 互斥，起点固定为当前 HEAD。
    */
   carryChanges?: boolean;
+  /** Only after the user confirms initialization of this exact unborn branch. */
+  initializeBranch?: string;
+}
+
+/** 新建的受管 worktree。 */
+export interface CreatedManagedWorktree {
+  /** worktree 根目录。 */
+  path: string;
+  bucket: string;
+  /** 源仓库 toplevel。 */
+  sourceRoot: string;
+  /** 检出的 commit SHA。 */
+  head: string;
 }
 
 export type CreateManagedWorktreeResult =
   | {
       ok: true;
-      worktree: ManagedWorktreeInfo;
+      worktree: CreatedManagedWorktree;
       /** 任务 cwd = worktree 根 + sourcePath 相对 toplevel 的路径。 */
       cwd: string;
     }
@@ -229,7 +286,9 @@ export type CreateManagedWorktreeResult =
 
 export interface RemoveManagedWorktreeRequest {
   path: string;
-  /** 丢弃未提交改动（`git worktree remove --force`）；只用于没有任务使用的残留 worktree（§3.11）。 */
+  /** 设置页预检时是否按目录删除（源仓库不存在或删除未完成）。后台执行时状态已变则保留目录，不切换到另一种删除方式。 */
+  expectedSourceMissing?: boolean;
+  /** 显式丢弃未提交改动（`git worktree remove --force`）；由调用方执行占用检查（§3.11）。 */
   force?: boolean;
 }
 
@@ -252,6 +311,8 @@ export interface ManagedWorktreeCreation {
   projectId: string;
   /** 所属 workspace（项目主目录）；任务创建在这个 workspace 下。 */
   workspacePath: string;
+  /** 远程项目的 workspace identity（对外为 stable identity，经 Source Server 的 identity seam 映射）。 */
+  workspaceIdentity?: string;
   phase: ManagedWorktreeCreationPhase;
   /** 起点；null = 源目录当前 HEAD。fork 时为父任务 cwd 的 HEAD。 */
   ref: string | null;
@@ -269,8 +330,20 @@ export interface ManagedWorktreeCreation {
 
 /** 创建结束时发布一次；renderer 据此切换到真实会话或恢复草稿。 */
 export type ManagedWorktreeCreationSettlement =
-  | { creationId: string; outcome: "session-started"; workspacePath: string; sessionId: string }
-  | { creationId: string; outcome: "dismissed"; workspacePath: string; promptText: string | null };
+  | {
+      creationId: string;
+      outcome: "session-started";
+      workspacePath: string;
+      workspaceIdentity?: string;
+      sessionId: string;
+    }
+  | {
+      creationId: string;
+      outcome: "dismissed";
+      workspacePath: string;
+      workspaceIdentity?: string;
+      promptText: string | null;
+    };
 
 export const MANAGED_WORKTREE_OUTPUT_LIMIT = 32 * 1024;
 
@@ -307,7 +380,26 @@ export interface GitBranchComparison {
   headRef: string | null;
   comparisonLabel: string | null;
   changes: GitFileChange[];
+  /** numstat 输出超过上限时存在：changes 只含已读到的部分文件。旧版本服务端不返回该字段。 */
+  truncation?: GitBranchComparisonTruncation | null;
 }
+
+export interface GitBranchComparisonTruncation {
+  /** 触发截断的 Git 输出上限（字节）。 */
+  limitBytes: number;
+  /** 真实总数（git diff --shortstat 加未跟踪文件统计）；读取失败时为 null。 */
+  total: { files: number; added: number; removed: number } | null;
+}
+
+/** 分支对比失败的原因。由服务按 Git 退出码区分，界面不解析错误字符串。 */
+export type GitBranchComparisonFailure =
+  | {
+      /** `git merge-base` 退出码 1 且无输出：上游与当前分支没有共同提交。 */
+      code: "no-common-history";
+      branchName: string | null;
+      trackingBranchName: string;
+    }
+  | { code: "failed"; message: string };
 
 export interface GitLocalBranch {
   name: string;
@@ -400,6 +492,8 @@ export interface GitRefreshResult {
   unstagedChanges: GitFileChange[];
   stagedChanges: GitFileChange[];
   branchComparison: GitBranchComparison | null;
+  /** 分支对比单独失败时的错误；不影响 status 派生的其他来源。 */
+  branchComparisonError?: GitBranchComparisonFailure | null;
 }
 
 export type GitCheckpointScope = "workspace";

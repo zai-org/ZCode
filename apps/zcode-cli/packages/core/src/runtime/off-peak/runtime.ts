@@ -168,11 +168,7 @@ export class OffPeakRuntimeExecution {
         return {
           mainRunning: runtime.hasActiveOrQueuedTurnWork(),
           backgroundRunning: tasks.some((task) => !isTerminalRuntimeTask(task)),
-          pendingNotifications: tasks.some(
-            (task) =>
-              (task.isBackgrounded && task.notified !== true) ||
-              (task.pendingMessages?.length ?? 0) > 0,
-          ),
+          pendingNotifications: tasks.some((task) => task.isBackgrounded && task.notified !== true),
           pendingInputs:
             this.pendingInputs || this.reading || runtime.pendingInputReservations.size > 0,
         };

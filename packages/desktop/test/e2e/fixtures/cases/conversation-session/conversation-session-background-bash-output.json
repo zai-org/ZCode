@@ -146,6 +146,13 @@
       "source": "synthetic",
       "timingPolicy": "delayed-text",
       "syntheticReason": "child Bash 在真实后台运行时保持 child 模型请求在途，以验证现有子会话条目及 Stop。"
+    },
+    {
+      "id": "CHILD-new-turn",
+      "kind": "subagent",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "writer 退出后，它的 Bash 通知让 parked 的 child 开始新的一轮（07-subagent.md「子代理自己的后台工作」）；立即回复，让终态通知在用例结束前送达父会话。"
     }
   ]
 }

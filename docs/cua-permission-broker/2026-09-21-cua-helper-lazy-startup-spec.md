@@ -97,6 +97,15 @@ Host                                Agent(SDK)                     Helper(standa
  │                                     │ ─── broker 调用 ───────────────►│
 ```
 
+- 首调 ensure 中安装器验签抛 `verification_failed`（bundle id / 版本 / arch / 签名 / Team
+  不符）属确定性失败：SDK 不再吞掉，本次调用直接以该错误失败并结束 warmup 重试，同时清掉
+  5s 拉起冷却（没有拉起在途）。其余 ensure 失败（open 失败等）仍 best-effort 吞掉，由重试环
+  用真实传输错误收口。反例（ZCT-2128133616560082944，Intel Mac 4.1.2）：验签 arch 比较拿
+  lipo 叫法 `x86_64` 对 Node 叫法 `x64`，恒失败又被吞掉，对话里只看到超时、日志零报错。
+- 验签的 arch 比较统一在 producer `verifyCuaHelperBundle` 内归一（`canonicalizeCuaHelperArch`：
+  x86_64/x86_64h/amd64→x64，aarch64→arm64，arm64e 等原样），设置页与对话路径共用同一安装器，
+  不再在调用方包装映射。
+
 图 2：Windows 冷启动 → spawn（零 IO）→ 首调自 fork
 
 ```text
@@ -190,7 +199,7 @@ Agent(SDK)                                    Helper
   一键 bundle（2026-09-10 修复意图保留）。候选缺失 → 按拉起失败路径走安装引导。
 - darwin 拉起前必须先经安装器，与 SDK 首调路径同一语义：包内 Helper
   （`resolveBundledCuaHelperAppPath`，打包态为 `Contents/Resources/cua-helper/…`）存在时，
-  先 `createCanonicalCuaHelperInstaller(...).ensureInstalled()`（签名 / Team / buildId 校验，
+  先 `createCuaHelperInstaller(...).ensureInstalled()`（签名 / Team / buildId 校验，
   不匹配则同路径原子替换，保住 TCC 授权），再拉起**安装器返回的路径**；安装失败按拉起失败
   降级（`idle:true` + warn 日志），**不得回退去拉已安装的旧副本**。只有包内 Helper 不存在
   （dev 运行时）才按上一条枚举已安装候选。

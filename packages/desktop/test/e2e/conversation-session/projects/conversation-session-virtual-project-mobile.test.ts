@@ -130,6 +130,8 @@ describe("虚拟项目手机 shared-host 导航", () => {
     await mkdir(cwd, { recursive: true });
     await mkdir(additionalRoot, { recursive: true });
     await promisify(execFile)("git", ["init", "--initial-branch=main", cwd]);
+    // 隔离 HOME 位于仓库内；未初始化的附加目录会继承外层仓库，不能用作非 Git 夹具。
+    await promisify(execFile)("git", ["init", "--initial-branch=extra", additionalRoot]);
     await writeFile(join(cwd, "E2E_VP13_FILES.txt"), "file-only target");
     // 在项目登记目录前准备已迁移数据，避免直写绕过事件后 Controller 仍持有旧列表。
     const db = new DatabaseSync(join(testHome, ".zcode/v2/tasks-index.sqlite"));
@@ -678,7 +680,9 @@ describe("虚拟项目手机 shared-host 导航", () => {
         });
         expect(placement.editLeft).toBeGreaterThanOrEqual(placement.branchRight);
         const beforeEdit = await readDraft();
-        const draftText = await page.getByTestId(TID_V4_COMPOSER_INPUT).textContent();
+        // 主题往返后草稿下一帧才恢复；不能把此刻的空正文当作编辑前基线。
+        const draftText = "E2E_COMPOSER_CREATE_DRAFT";
+        await page.getByTestId(TID_V4_COMPOSER_INPUT).filter({ hasText: draftText }).waitFor();
         await page.screenshot({
           path: join(process.env.ZCODE_E2E_ARTIFACT_DIR!, `VP13-composer-edit-${theme}.png`),
           animations: "disabled",
@@ -797,12 +801,74 @@ describe("虚拟项目手机 shared-host 导航", () => {
       const projectTaskState = await readDraft();
       const createdTaskId = projectTaskState.activeTaskId;
       expect(createdTaskId).toBeTruthy();
+      enterStage("header Git directories on mobile");
+      const headerDirectory = page.getByTestId("workspace-path");
+      await headerDirectory.locator(".lucide-folders").waitFor();
+      await headerDirectory.tap();
+      const gitContext = page.getByTestId("workspace-git-context");
+      await gitContext.waitFor();
+      const directoryGroups = gitContext.getByTestId("workspace-git-directory");
+      await directoryGroups.nth(1).waitFor();
+      expect(await directoryGroups.count()).toBe(2);
+      await directoryGroups.nth(0).getByTestId("workspace-git-branch").waitFor();
+      expect(
+        await directoryGroups
+          .nth(0)
+          .getByTestId("workspace-git-changes")
+          .getAttribute("data-has-upstream"),
+      ).toBe("false");
+      const additionalBranch = directoryGroups.nth(1).getByTestId("workspace-git-branch");
+      await additionalBranch.waitFor();
+      expect(await additionalBranch.textContent()).toContain("extra");
+      expect(
+        await directoryGroups.nth(0).getByTestId("workspace-git-branch").textContent(),
+      ).toContain("main");
+      expect(
+        await directoryGroups
+          .nth(1)
+          .getByTestId("workspace-git-changes")
+          .getAttribute("data-has-upstream"),
+      ).toBe("false");
+      await page.screenshot({
+        path: join(process.env.ZCODE_E2E_ARTIFACT_DIR!, "HG01-mobile-context.png"),
+      });
+      await directoryGroups.nth(0).getByTestId("git-action-trigger").tap();
+      await page.getByTestId("git-commit-dialog").waitFor();
+      await gitContext.waitFor({ state: "hidden" });
+      await page.keyboard.press("Escape");
+      await page.getByTestId("git-commit-dialog").waitFor({ state: "hidden" });
+      expect(await gitContext.count()).toBe(0);
       enterStage("D3 mobile inherits persisted session project");
       await page.getByRole("button", { name: /返回任务首页|Back to task home/ }).click();
       await page.getByTestId("task-new-button").click();
       await page.locator('[data-mobile-page="chat"]').waitFor();
       await browser.waitUntil(async () => (await readDraft()).activeTaskId === null);
       expect(await readDraft()).toEqual({ path: cwd, projectId, activeTaskId: null });
+      // 输入框挂载早于下一帧草稿回填；固定这一合法顺序，避免只在慢 CI 偶发复现。
+      // 保留取消语义，只延后 Composer 的恢复帧，不阻塞其他 UI 动画。
+      await page.evaluate(`(() => {
+        const raf = window.requestAnimationFrame.bind(window);
+        const cancel = window.cancelAnimationFrame.bind(window);
+        const frames = new Map();
+        let nextFrame = -1;
+        window.requestAnimationFrame = (callback) => {
+          if (callback.name !== "applyDraft") return raf(callback);
+          const id = nextFrame--;
+          frames.set(id, callback);
+          return id;
+        };
+        window.cancelAnimationFrame = (id) => {
+          if (!frames.delete(id)) cancel(id);
+        };
+        window.__vp13ReleaseDraft = () => {
+          window.requestAnimationFrame = raf;
+          window.cancelAnimationFrame = cancel;
+          const pending = frames.size;
+          for (const callback of frames.values()) callback(performance.now());
+          delete window.__vp13ReleaseDraft;
+          return pending;
+        };
+      })()`);
       enterStage("global draft");
       await page.getByRole("button", { name: /返回任务首页|Back to task home/ }).click();
       await page.getByTestId("virtual-project-new-task").click();
@@ -815,17 +881,38 @@ describe("虚拟项目手机 shared-host 导航", () => {
       enterStage("PD01/02/10 mobile pending task directory and draft recovery");
       const taskInput = page.getByTestId(TID_V4_COMPOSER_INPUT);
       await taskInput.fill("E2E_PD_MOBILE_DRAFT");
+      expect(await page.evaluate("window.__vp13ReleaseDraft()")).toBeGreaterThan(0);
       await page.getByRole("button", { name: /返回任务首页|Back to task home/ }).click();
       await page.reload({ waitUntil: "domcontentloaded" });
       await page.locator('[data-mobile-page="home"]').waitFor({ timeout: 30_000 });
       await page.getByTestId("virtual-project-new-task").click();
       await taskInput.waitFor();
       expect(await readDraft()).toEqual(globalDraft);
+      // 输入框先挂载，Lexical 下一帧才恢复正文；等完整文本，不能把空首帧误判为草稿丢失。
+      process.stderr.write(
+        `VP13 draft before restoration: ${JSON.stringify(await taskInput.textContent())}\n`,
+      );
+      await page.waitForFunction(
+        (testId) =>
+          document.querySelector(`[data-testid="${testId}"]`)?.textContent ===
+          "E2E_PD_MOBILE_DRAFT",
+        TID_V4_COMPOSER_INPUT,
+      );
       expect(await taskInput.textContent()).toBe("E2E_PD_MOBILE_DRAFT");
       // 刷新会换 terminal owner 并回收旧 bridge；仍须恢复同一未归类草稿，不能选首个项目。
       await page.reload({ waitUntil: "domcontentloaded" });
       await taskInput.waitFor({ timeout: 30_000 });
       expect(await readDraft()).toEqual(globalDraft);
+      // 输入框先挂载，Lexical 下一帧才恢复正文；等完整文本，不能把空首帧误判为草稿丢失。
+      process.stderr.write(
+        `VP13 draft before restoration: ${JSON.stringify(await taskInput.textContent())}\n`,
+      );
+      await page.waitForFunction(
+        (testId) =>
+          document.querySelector(`[data-testid="${testId}"]`)?.textContent ===
+          "E2E_PD_MOBILE_DRAFT",
+        TID_V4_COMPOSER_INPUT,
+      );
       expect(await taskInput.textContent()).toBe("E2E_PD_MOBILE_DRAFT");
       await taskInput.fill("E2E_VP13_HISTORY: Reply with E2E_VP13_HISTORY_READY.");
       await page.getByTestId(TID_V4_COMPOSER_SEND).click();
@@ -898,7 +985,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
           theme,
         );
         expect(await page.getByTestId("project-session-drop-target").count()).toBe(0);
-        await toggle.locator(".lucide-folders-open").waitFor();
+        await toggle.locator(".lucide-folders").waitFor();
         await toggle.tap();
         await toggle.locator(".lucide-folders").waitFor();
         await page.screenshot({
@@ -906,7 +993,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
           animations: "disabled",
         });
         await toggle.tap();
-        await toggle.locator(".lucide-folders-open").waitFor();
+        await toggle.locator(".lucide-folders").waitFor();
         await taskRow.waitFor();
         const bounds = await mobileProject.boundingBox();
         expect(bounds!.x).toBeGreaterThanOrEqual(0);
@@ -1046,7 +1133,13 @@ describe("虚拟项目手机 shared-host 导航", () => {
           ),
         ],
         { env: { ...process.env, ZCODE_E2E_CDP_URL: desktopConnection.wsEndpoint() } },
-      );
+      ).catch(async (error: Error & { stdout?: string; stderr?: string }) => {
+        // 子进程失败时 execFile 不返回结果，必须保留原始断言，不能只剩 Command failed。
+        const output = `${error.stdout ?? ""}\n${error.stderr ?? ""}`;
+        await writeFile(join(process.env.ZCODE_E2E_ARTIFACT_DIR!, "PCD-desktop.log"), output);
+        process.stderr.write(output);
+        throw error;
+      });
       await writeFile(
         join(process.env.ZCODE_E2E_ARTIFACT_DIR!, "PCD-desktop.log"),
         desktopResult.stdout,

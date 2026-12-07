@@ -1,3 +1,4 @@
+import { executeToolBatch } from "../src/tool/executor/batch-runner.js";
 import { describe, expect, it } from "vitest";
 import { CoreErrorType, createCoreError } from "@zcode/contracts";
 import { stringifyToolResultOutput } from "../src/runtime/helpers/tool-result.js";
@@ -10,6 +11,44 @@ const USER_DENIAL_CONTENT =
   "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.";
 
 describe("tool executor error projection", () => {
+  it("waits for sibling IO after a tool event rejects", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let settled = false;
+    let written = false;
+    const error = new Error("EVENT_SAVE_FAILED");
+    const running = executeToolBatch(
+      { maxConcurrency: 2 } as never,
+      async (call) => {
+        if (call.id === "first") throw error;
+        await gate;
+        written = true;
+        return createErrorResult(call, new Error("finished"));
+      },
+      [
+        { ...agentToolCall(), id: "first" },
+        { ...agentToolCall(), id: "second" },
+      ],
+    ).then(
+      () => {
+        settled = true;
+        return undefined;
+      },
+      (failure) => {
+        settled = true;
+        return failure;
+      },
+    );
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const settledBeforeIO = settled;
+    release();
+    expect(await running).toBe(error);
+    expect(settledBeforeIO).toBe(false);
+    expect(written).toBe(true);
+  });
+
   it("keeps user-denial content provider-visible", () => {
     const result = createPermissionErrorResult(agentToolCall(), USER_DENIAL_CONTENT, {});
 

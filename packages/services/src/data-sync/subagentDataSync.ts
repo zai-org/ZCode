@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import { lstat, mkdir, readFile, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import {
+  BUILT_IN_MODEL_DEFAULTS_REVISION,
   createAgentStateId,
   modelSelectionSchema,
+  parseBuiltInModelInheritParent,
   type BuiltInSubagentModelSelectionOverrides,
   type BuiltInSubagentName,
   type DataSyncImportItem,
@@ -95,32 +97,52 @@ const BUILT_IN_OVERRIDE_KEYS = new Set(BUILT_IN_AGENT_NAMES.map(toBuiltInOverrid
 interface ResolvedBuiltInOverride {
   key: string;
   name: BuiltInSubagentName;
-  modelSelection: ModelSelection;
+  /** 具体模型覆盖与「跟随主模型」二选一。 */
+  modelSelection?: ModelSelection;
+  inheritParentModel?: true;
   hash: string;
 }
 
-/** 只有设了覆盖的内置智能体才是条目；继承默认的不列出，也就不会被推送或清除。 */
+/**
+ * 只有设了覆盖或「跟随主模型」的内置智能体才是条目；状态为「默认」的不列出，也就不会被推送或清除。
+ * 具体覆盖优先：两者同时出现（手改文件）时按覆盖算，与设置页、运行时的读取规则一致。
+ */
 function resolveBuiltInOverrides(
   overrides: BuiltInSubagentModelSelectionOverrides,
+  inheritParent: readonly BuiltInSubagentName[] = [],
 ): Map<string, ResolvedBuiltInOverride> {
   const resolved = new Map<string, ResolvedBuiltInOverride>();
   for (const name of BUILT_IN_AGENT_NAMES) {
     const modelSelection = normalizeSubagentModelSelection(overrides[name]);
-    if (!modelSelection) continue;
     const key = toBuiltInOverrideKey(name);
-    resolved.set(key, {
-      key,
-      name,
-      modelSelection,
-      hash: createHash("sha256").update(stableStringify(modelSelection)).digest("hex"),
-    });
+    if (modelSelection) {
+      resolved.set(key, {
+        key,
+        name,
+        modelSelection,
+        hash: createHash("sha256").update(stableStringify(modelSelection)).digest("hex"),
+      });
+    } else if (inheritParent.includes(name)) {
+      resolved.set(key, {
+        key,
+        name,
+        inheritParentModel: true,
+        hash: createHash("sha256")
+          .update(stableStringify({ inheritParentModel: true }))
+          .digest("hex"),
+      });
+    }
   }
   return resolved;
 }
 
-function toModelOverrideSummary(selection: ModelSelection): DataSyncModelOverrideSummary {
-  const reasoningLevel = selection.options?.reasoningLevel;
-  return { modelId: selection.modelId, ...(reasoningLevel ? { reasoningLevel } : {}) };
+function toModelOverrideSummary(override: ResolvedBuiltInOverride): DataSyncModelOverrideSummary {
+  if (!override.modelSelection) return { modelId: "", inheritParentModel: true };
+  const reasoningLevel = override.modelSelection.options?.reasoningLevel;
+  return {
+    modelId: override.modelSelection.modelId,
+    ...(reasoningLevel ? { reasoningLevel } : {}),
+  };
 }
 
 /**
@@ -173,6 +195,7 @@ async function readSubagentState(): Promise<{
     const parsed = JSON.parse(await readFile(stateFile, "utf-8")) as {
       disabledAgentIds?: unknown;
       builtInModelSelectionOverrides?: unknown;
+      builtInModelInheritParent?: unknown;
     };
     return {
       disabled: new Set(
@@ -182,6 +205,7 @@ async function readSubagentState(): Promise<{
       ),
       builtInOverrides: resolveBuiltInOverrides(
         normalizeBuiltInSelectionOverrides(parsed.builtInModelSelectionOverrides),
+        parseBuiltInModelInheritParent(parsed.builtInModelInheritParent),
       ),
     };
   } catch {
@@ -257,7 +281,7 @@ export function createSubagentDataSyncMethods(): IDataSyncCategoryService<Subage
         name: override.name,
         contentHash: override.hash,
         enabled: true,
-        builtInModelOverride: toModelOverrideSummary(override.modelSelection),
+        builtInModelOverride: toModelOverrideSummary(override),
       }));
       return { items: [...userItems, ...overrideItems], homeDir: resolveUserHomeDir() };
     },
@@ -295,7 +319,13 @@ export function createSubagentDataSyncMethods(): IDataSyncCategoryService<Subage
           .map((key) => {
             const override = builtInOverrides.get(key);
             if (!override) throw new Error(`subagent sync item not found: ${key}`);
-            return { key, name: override.name, modelSelection: override.modelSelection };
+            return {
+              key,
+              name: override.name,
+              ...(override.modelSelection
+                ? { modelSelection: override.modelSelection }
+                : { inheritParentModel: true as const }),
+            };
           }),
         items: params.keys
           .filter((key) => !BUILT_IN_OVERRIDE_KEYS.has(key))
@@ -387,7 +417,8 @@ async function applyCreatedEnabledState(
 interface BuiltInOverrideCandidate {
   item: DataSyncImportItem;
   name: BuiltInSubagentName;
-  selection: ModelSelection;
+  /** 为空表示「跟随主模型」。 */
+  selection?: ModelSelection;
 }
 
 /** 在状态文件内容上逐项核对目标端当前值；没有项通过核对时 changed 为 false。 */
@@ -397,10 +428,12 @@ function planBuiltInOverrideImport(
 ): { results: DataSyncImportResultItem[]; next: Record<string, unknown>; changed: boolean } {
   const current = resolveBuiltInOverrides(
     normalizeBuiltInSelectionOverrides(state.builtInModelSelectionOverrides),
+    parseBuiltInModelInheritParent(state.builtInModelInheritParent),
   );
   const raw = state.builtInModelSelectionOverrides;
   const overrides: Record<string, unknown> =
     raw && typeof raw === "object" && !Array.isArray(raw) ? { ...raw } : {};
+  const inherit = new Set(parseBuiltInModelInheritParent(state.builtInModelInheritParent));
   const results = candidates.map(({ item, name, selection }): DataSyncImportResultItem => {
     const existing = current.get(item.key);
     const conflict =
@@ -408,12 +441,25 @@ function planBuiltInOverrideImport(
         ? Boolean(existing)
         : !existing || !item.expectedTargetHash || existing.hash !== item.expectedTargetHash;
     if (conflict) return { key: item.key, status: "conflict" };
-    overrides[name] = selection;
+    // 覆盖与「跟随主模型」互斥：写入一种状态时同步清掉另一种。
+    if (selection) {
+      overrides[name] = selection;
+      inherit.delete(name);
+    } else {
+      delete overrides[name];
+      inherit.add(name);
+    }
     return { key: item.key, status: item.mode === "createOnly" ? "created" : "updated" };
   });
   return {
     results,
-    next: { ...state, builtInModelSelectionOverrides: overrides },
+    next: {
+      ...state,
+      // 目标端文件可能是刚新建的；带上修订标记，避免下次迁移把刚推送的选择当旧覆盖清掉。
+      builtInModelDefaultsRevision: BUILT_IN_MODEL_DEFAULTS_REVISION,
+      builtInModelSelectionOverrides: overrides,
+      builtInModelInheritParent: parseBuiltInModelInheritParent([...inherit]),
+    },
     changed: results.some((result) => result.status !== "conflict"),
   };
 }
@@ -438,7 +484,7 @@ async function importBuiltInModelOverrides(
     const selection = modelSelectionSchema.safeParse(payloadItem?.modelSelection).data;
     if (
       !payloadItem ||
-      !selection ||
+      (!selection && payloadItem.inheritParentModel !== true) ||
       !BUILT_IN_AGENT_NAMES.includes(payloadItem.name) ||
       toBuiltInOverrideKey(payloadItem.name) !== item.key
     ) {
@@ -452,7 +498,7 @@ async function importBuiltInModelOverrides(
     candidates.push({
       item,
       name: payloadItem.name,
-      selection: normalizeSubagentModelSelection(selection)!,
+      ...(selection ? { selection: normalizeSubagentModelSelection(selection)! } : {}),
     });
   }
   if (candidates.length > 0) {

@@ -1,5 +1,6 @@
 import type {
   Logger,
+  ModelAnomalyGuardMarker,
   ModelRequestObservationStatusEvent,
   ModelNetworkStatusEvent,
   ModelReasoningCallHint,
@@ -51,6 +52,8 @@ export interface ModelStatusContext {
   transport: ModelTransportKind;
   maxAttempts: number;
   streamRecovery?: ModelNetworkStatusEvent["streamRecovery"];
+  /** 模型异常兜底标记；只写入 `x-zcode-anomaly-guard` header，不进状态事件。 */
+  anomalyGuardMarkers?: readonly ModelAnomalyGuardMarker[];
   modelCall: ResolvedModelApiCallObservation;
 }
 
@@ -92,6 +95,9 @@ export function createStatusContext(input: {
       createTraceId()) as TraceId,
     providerKind: input.resolved.providerKind,
     streamRecovery: input.request.streamRecovery,
+    ...(input.request.anomalyGuardMarkers === undefined
+      ? {}
+      : { anomalyGuardMarkers: input.request.anomalyGuardMarkers }),
     transport: input.transport,
     turnId: (input.request.traceContext?.turnId ??
       stringMetadata(metadata.turnId)) as ModelStatusContext["turnId"],

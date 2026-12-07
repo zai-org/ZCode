@@ -1,4 +1,4 @@
-import { Maximize2Icon, Minimize2Icon } from "lucide-react";
+import { PanelFullViewEnter, PanelFullViewExit } from "@/components/icons/windowIcons.js";
 import { TID_SIDE_PANE_FULL_VIEW_TOGGLE } from "@zcode/shared/test-ids";
 import { cn } from "@/components/lib/utils.js";
 import { Button } from "@/components/ui/button.js";
@@ -19,21 +19,25 @@ export function SidePaneFullViewToggleButton({
   const label = intl.formatMessage({
     id: active ? "sidePane.fullView.exit" : "sidePane.fullView.enter",
   });
-  const Icon = active ? Minimize2Icon : Maximize2Icon;
+  const Icon = active ? PanelFullViewExit : PanelFullViewEnter;
   return (
     <ControlHintTooltip title={label} side="bottom" align="end" shortcut={shortcutLabel}>
       <Button
         type="button"
         variant="ghost"
-        size="icon-md"
+        size={active ? "default" : "icon-md"}
         data-testid={TID_SIDE_PANE_FULL_VIEW_TOGGLE}
         data-active={active ? "true" : "false"}
         aria-label={label}
         aria-pressed={active}
-        className={cn("text-foreground hover:bg-hover hover:text-foreground [app-region:no-drag]")}
+        className={cn(
+          "rounded-lg text-foreground hover:bg-hover hover:text-foreground [app-region:no-drag]",
+          active && "!bg-selected",
+        )}
         onClick={onToggle}
       >
         <Icon className="size-4" />
+        {active ? <span>{label}</span> : null}
       </Button>
     </ControlHintTooltip>
   );

@@ -53,6 +53,12 @@ import type {
 import type { AgentRuntimeInternal } from "../internal.js";
 import { executeToolCallsForModelStep } from "./turn-tools.js";
 import {
+  completeRepetitionGuardStep,
+  createModelStepRepetitionGuard,
+  recordRepetitionLoopFailure,
+  takePendingAnomalyGuardMarkers,
+} from "./turn-repetition-guard.js";
+import {
   captureAssistantPersistenceAnchor,
   finishModelStepWithoutToolCalls,
   persistCompletedAssistantStep,
@@ -248,6 +254,9 @@ async function runModelBackedTurnStepImpl(
     }
   };
 
+  // model-anomaly-fallbacks.md §5：按请求创建；重发预算用完时为空实现。
+  const repetitionGuard = createModelStepRepetitionGuard(this, state);
+  const anomalyGuardMarkers = takePendingAnomalyGuardMarkers(state);
   let result: RuntimeModelTextResult;
   try {
     const baselineMaxOutputTokens = resolveNormalRequestMaxOutputTokens({
@@ -275,17 +284,34 @@ async function runModelBackedTurnStepImpl(
         latestStreamSnapshot = snapshot;
       },
       onModelNetworkStatus: recordModelNetworkStatus,
-      onStreamReasoningDelta: (text) => streamingToolCoordinator.recordReasoningDelta(text),
-      onStreamTextDelta: (text) => streamingToolCoordinator.recordTextDelta(text),
-      onStreamToolCall: (toolCall) => streamingToolCoordinator.accept(toolCall),
+      onStreamReasoningDelta: (text) => {
+        streamingToolCoordinator.recordReasoningDelta(text);
+        repetitionGuard.onReasoningDelta(text);
+      },
+      onStreamTextDelta: (text) => {
+        streamingToolCoordinator.recordTextDelta(text);
+        repetitionGuard.onTextDelta(text);
+      },
+      onStreamToolInputDelta: (toolCallId, delta) => {
+        streamingToolCoordinator.recordToolInputDelta(delta);
+        repetitionGuard.onToolInputDelta(toolCallId, delta);
+      },
+      // 先检测再交给 coordinator：同一回复里第 5 个相同调用不应再被提前执行。
+      onStreamToolCall: (toolCall) => {
+        repetitionGuard.onToolCall(toolCall);
+        streamingToolCoordinator.accept(toolCall);
+      },
       streamRecovery: streamRecoveryRequest,
+      ...(anomalyGuardMarkers ? { anomalyGuardMarkers } : {}),
       tools: options.tools,
       toolSearchEnabled: options.toolSearch?.mode === "native",
       traceContext: modelTraceContext,
     });
     throwIfTurnAborted(state.turnAbortSignal);
+    completeRepetitionGuardStep(state);
   } catch (error) {
     let finalError = error;
+    const repetitionLoop = await recordRepetitionLoopFailure(this, state, error, modelTraceContext);
     await recordMainTurnModelUsage(this, state, {
       assistantMessageId,
       error: finalError,
@@ -299,12 +325,15 @@ async function runModelBackedTurnStepImpl(
     // 执行 Selection 的声明式退回必须先于同模型 stream recovery：明确归因到加速 provider/network
     // 边界的请求失败都要退回会话模型（spec §2.2）。若 recovery 在前，流中断后会先在加速模型上
     // 重试到预算耗尽，降级形同虚设。
-    const selectionFallbackMatch = matchExecutionSelectionFallback({
-      error: finalError,
-      executionProviderId: String(executionModelSelection.providerId),
-      selectionFallback: state.selectionFallback,
-      turnAborted: state.turnAbortSignal.aborted,
-    });
+    // 重复循环是模型输出问题，不是 provider/network 失败，不能触发执行 Selection 降级。
+    const selectionFallbackMatch = repetitionLoop
+      ? undefined
+      : matchExecutionSelectionFallback({
+          error: finalError,
+          executionProviderId: String(executionModelSelection.providerId),
+          selectionFallback: state.selectionFallback,
+          turnAborted: state.turnAbortSignal.aborted,
+        });
     const toolCallCountBeforeSelectionFallback = state.toolCallCount;
     const selectionFallbackResult = selectionFallbackMatch
       ? await applyExecutionSelectionFallback(this, state, {
@@ -753,7 +782,7 @@ async function runModelBackedTurnStepImpl(
   const supportsTurnFileChanges = querySource === "main_turn" || querySource === "subagent";
   const fileChanges =
     supportsTurnFileChanges && toolCalls.length === 0
-      ? buildTurnFileChangeSummary(this.currentTurnFileChanges)
+      ? buildTurnFileChangeSummary(this.currentTurnFileChanges, String(state.userMessageId))
       : undefined;
   const modelCompleteEvent = this.createEvent(
     SessionEventType.ModelComplete,

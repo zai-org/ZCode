@@ -70,7 +70,7 @@ export interface ResolveConversationTurnNavigatorVisualFocusItemIndexOptions {
   interactionItemIndex: number | undefined;
 }
 
-export const CONVERSATION_TURN_NAVIGATOR_MIN_WIDTH_PX = 864;
+export const CONVERSATION_TURN_NAVIGATOR_MIN_WIDTH_PX = 800;
 
 function collectRealUserQueryRowIds(units: readonly ConversationTurnRenderUnit[]): number[] {
   const rowIds: number[] = [];

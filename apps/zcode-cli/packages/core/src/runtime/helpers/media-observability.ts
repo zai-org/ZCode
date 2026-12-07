@@ -105,6 +105,7 @@ function summarizeResolvedTurnAttachment(attachment: ResolvedTurnAttachment, ind
     index,
     mediaType: contentBlockMediaType(block),
     mime: attachment.mime,
+    pageCount: metadata.pageCount,
     payloadBytes: contentBlockPayloadBytes(block),
     placeholder: blockSource?.placeholder ?? attachment.source?.text.value,
     recoverability: metadata.recoverability,

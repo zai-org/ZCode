@@ -8,27 +8,37 @@
 
 ## 四类入口
 
-desktop formal E2E 只有四类 GitLab 入口。每类的一次运行只产生一份结果：多维表格 1 行、报告平台 1 份报告。结果用 `run_type` 区分类型（见 [运行类型](e2e-failure-artifact-report-upload.md#运行类型)）。
+desktop formal E2E 只有四类 GitLab 入口。每类的一次运行只产生一份结果：多维表格 1 行、报告平台 1 份报告。结果用 `run_type` 区分类型（见 [运行类型](e2e-failure-artifact-report-upload.md#运行类型)）。job 名按 `test:e2e:<范围>:<平台>` 命名，与 `run_type` 一一对应（2026-11-23 起；之前的名称见下文「改名」）。
 
-| `run_type`            | job                                          | 触发                       | 执行                         | 谁上报               |
-| --------------------- | -------------------------------------------- | -------------------------- | ---------------------------- | -------------------- |
-| `full-windows`        | `test:e2e:conversation-session:auto:windows` | 手动（trigger job）        | 子 pipeline 10 个分片        | 子 pipeline 汇总 job |
-| `full-macos`          | `test:e2e:conversation-session:auto:mac`     | 手动                       | 单 job，`mac-e2e` runner     | job 自己             |
-| `incremental-windows` | `test:e2e:mr-changed:windows`                | MR 改动 formal spec 时自动 | 单 job，`windows-e2e` runner | job 自己             |
-| `incremental-macos`   | `test:e2e:mr-changed:mac`                    | MR 改动 formal spec 时自动 | 单 job，`mac-e2e` runner     | job 自己             |
+| `run_type`            | job                        | 触发                             | 执行                         | 谁上报               |
+| --------------------- | -------------------------- | -------------------------------- | ---------------------------- | -------------------- |
+| `full-windows`        | `test:e2e:full:win`        | 手动（trigger job）              | 子 pipeline 10 个分片        | 子 pipeline 汇总 job |
+| `full-macos`          | `test:e2e:full:mac`        | 手动                             | 单 job，`mac-e2e` runner     | job 自己             |
+| `incremental-windows` | `test:e2e:incremental:win` | MR 改动 formal spec 时出现，手动 | 单 job，`windows-e2e` runner | job 自己             |
+| `incremental-macos`   | `test:e2e:incremental:mac` | MR 改动 formal spec 时出现，手动 | 单 job，`mac-e2e` runner     | job 自己             |
 
 ```text
-MR pipeline ──rules:changes 命中 formal spec──┬─▶ mr-changed:windows ─▶ 上报 1 份 ─▶ 明确失败时 Draft + 评论
-                                              └─▶ mr-changed:mac     ─▶ 上报 1 份 ─▶ 明确失败时 Draft + 评论
-MR / Web / API pipeline ──手动──┬─▶ auto:windows ─▶ 子 pipeline 10 分片 ──needs──▶ summary ─▶ 上报 1 份
-                                └─▶ auto:mac ─────────────────────────────────────────────▶ 上报 1 份
+MR pipeline ──rules:changes 命中 formal spec──┬─▶ incremental:win（手动）─▶ 上报 1 份 ─▶ 明确失败时 Draft + 评论
+                                              └─▶ incremental:mac（手动）─▶ 上报 1 份 ─▶ 明确失败时 Draft + 评论
+MR / Web / API pipeline ──手动──┬─▶ full:win ─▶ 子 pipeline 10 分片 ──needs──▶ summary ─▶ 上报 1 份
+                                └─▶ full:mac ──────────────────────────────────────────▶ 上报 1 份
 ```
+
+改名：2026-11-23 之前的 job 名与现名的对应关系如下。按 job 名追溯历史运行（例如多维表格按 `job_id` 回填 `run_type`）时两套名称都要认。
+
+| 旧名                                                 | 现名                        |
+| ---------------------------------------------------- | --------------------------- |
+| `test:e2e:conversation-session:auto:windows`         | `test:e2e:full:win`         |
+| `test:e2e:conversation-session:auto:windows:shard`   | `test:e2e:full:win:shard`   |
+| `test:e2e:conversation-session:auto:windows:summary` | `test:e2e:full:win:summary` |
+| `test:e2e:conversation-session:auto:mac`             | `test:e2e:full:mac`         |
+| `test:e2e:mr-changed:windows`                        | `test:e2e:incremental:win`  |
+| `test:e2e:mr-changed:mac`                            | `test:e2e:incremental:mac`  |
 
 - 类型来源：job 用 `ZCODE_E2E_RUN_SCOPE`（`full` / `incremental`）声明范围，平台来自运行机器。共享模板不声明，由继承方各自声明，避免继承到错误的值。
 - macOS 的 Bash 合同放在隐藏模板 `.test:e2e:mac:runner`（`.gitlab/ci/20-test.yml`）。全量与增量都继承它，只使用 `mac-e2e` tag；不再有带通用 `macos` tag 的 E2E job，避免和构建、发布 job 抢占。
 - Windows 常驻脚本 `scripts/ci/run-e2e-bitable-loop.ps1` 不是 GitLab 入口，跑完整集合，按 `full-windows` 上报。
 - runner 不足时 job 在 GitLab 中排队（pending），不改变结果。同一 MR 推送新提交后，旧 pipeline 中 `interruptible` 的 job 会被取消。
-
 ## 手动正式集合
 
 `ZCODE_E2E_SPEC` 当前使用正式目录 glob：
@@ -38,10 +48,11 @@ MR / Web / API pipeline ──手动──┬─▶ auto:windows ─▶ 子 pipe
 ./test/e2e/plugins/**/*.test.ts,
 ./test/e2e/workspace/files/workspace-file-tree-refresh.test.ts,
 ./test/e2e/feedback/logs/export-logs-jsonl-redaction.test.ts,
-./test/e2e/settings/general/settings-ui-polish.test.ts
+./test/e2e/settings/general/settings-ui-polish.test.ts,
+./test/e2e/settings/agent/settings-subagent-create-edit-persistence.test.ts
 ```
 
-设置 UI 正式入口按精确路径收录 9 条本地用例；UP-00 只在 Windows 执行。设置分区不显示「正在编辑」的本地用例随 conversation-session glob 收录。两份本地 spec 在没有 SSH harness 时仍准入。远端模型配置入口和 RDUX-05 真实 SSH 操作由独立文件进入远端队列，仍要求隔离目标。
+设置 UI 正式入口按精确路径收录 9 条本地用例；UP-00 只在 Windows 执行。设置分区不显示「正在编辑」的本地用例随 conversation-session glob 收录。两份本地 spec 在没有 SSH harness 时仍准入。远端模型配置入口和 RDUX-05 真实 SSH 操作由独立文件进入远端队列，仍要求隔离目标。子智能体设置表单（SE-01～SE-05，含 #441 名称规则提示与保存校验）按精确路径收录 `settings/agent/settings-subagent-create-edit-persistence.test.ts`，不发送模型请求；`settings/agent/` 下其它用例不随之进入 CI。
 
 macOS 入口仍把 glob 交给 WDIO。每个 worker 在 Mocha 初始化前按实际文件补齐外层预算：
 本地 terminal/unread 为 15 分钟，普通用例仍为 120 秒；显式更大配置与人工审核附加时间保留。
@@ -67,15 +78,15 @@ Windows 全量 formal 集合分成 10 个分片。过去每个分片各自写一
 
 ```text
 父 pipeline
-  test:e2e:conversation-session:auto:windows（approve-mr，手动可选 trigger，strategy: depend）
+  test:e2e:full:win（approve-mr，手动可选 trigger，strategy: depend）
     │ 只转发 ZCODE_E2E_WINDOWS_PIPELINE=1 与 Web/API pipeline 变量
     ▼
 子 pipeline（.gitlab/ci/20-test-windows-e2e-child.yml）
-  test:e2e:conversation-session:auto:windows:shard 1/10 … 10/10（自动，windows-e2e + e2e）
+  test:e2e:full:win:shard 1/10 … 10/10（自动，windows-e2e + e2e）
     │ 各自 WDIO → summary.json → ci-report-<jobId>.json（artifact）；不推送、不发卡片
     │ needs 全部 10 个（成功、失败、取消都算结束）
     ▼
-  test:e2e:conversation-session:auto:windows:summary（when: always，linux，allow_failure）
+  test:e2e:full:win:summary（when: always，linux，allow_failure）
     1. GitLab API 列出子 pipeline 的 job；同名分片取 id 最大的一次（重试后的最新尝试）；
        任一最新尝试不在终态（success/failed/canceled/skipped）时报错退出，不发布任何结果
     2. 只下载小文件：ci-report-<jobId>.json → 读出 runId → <runId>/summary.json、manifest.json
@@ -84,7 +95,7 @@ Windows 全量 formal 集合分成 10 个分片。过去每个分片各自写一
     4. 多维表格写 1 行 → 报告平台上传 1 份（含全部失败视频）→ 有失败分片时发 1 张飞书卡片
 ```
 
-- 共享模板：分片与 `test:e2e:mr-changed:windows` 都继承 `.gitlab/ci/20-test-windows-e2e.yml` 中的 `.test:e2e:windows:runner`。分片设置 `ZCODE_E2E_RESULTS_PUBLISHED_BY_SUMMARY=1`，跳过 job 内的多维表格与报告平台上传，也没有 job 级飞书卡片；`mr-changed` 仍是单 job，保持原有的 job 内上传与 `after_script` 卡片。
+- 共享模板：分片与 `test:e2e:incremental:win` 都继承 `.gitlab/ci/20-test-windows-e2e.yml` 中的 `.test:e2e:windows:runner`。分片设置 `ZCODE_E2E_RESULTS_PUBLISHED_BY_SUMMARY=1`，跳过 job 内的多维表格与报告平台上传，也没有 job 级飞书卡片；`mr-changed` 仍是单 job，保持原有的 job 内上传与 `after_script` 卡片。
 
 - 手机浏览器准备：macOS 与 Windows 均按仓库的 `playwright-core` 版本安装 Chromium 与 ffmpeg。Windows 使用 runner 账号本地应用数据中的固定缓存；macOS 默认使用原始 HOME 下的 `Library/Caches/zcode-e2e-playwright`，允许传入其他绝对缓存目录，拒绝相对路径。WDIO 更换测试 HOME 后仍通过 `PLAYWRIGHT_BROWSERS_PATH` 使用同一缓存。启动实际 Chromium、读取页面标题并写出非空录像后，才把验证过的 executable path 交给 WDIO。准备失败保留安装或预检日志，不启动用例，也不把依赖错误记作产品断言失败。
 - macOS 空缓存验证：2026-11-11 在新建的空目录执行同一 CI 安装及预检代码，Playwright 1.59.1 下载 Chromium 147.0.7727.15 与 ffmpeg-1011，预检录像为 1,631 字节。随后以 CI 原样 glob、仅用 exclude 选中 terminal，在隔离 HOME 中两条用例均首次通过、0 跳过，产生两份非空录像；run `macos-recorder-cold-20261111101034484`。该证据是本机 macOS 回放，不代表全量 GitLab CI 已运行。
@@ -102,12 +113,15 @@ Windows 全量 formal 集合分成 10 个分片。过去每个分片各自写一
 
 ## MR 变更 spec 自动入口（Windows / macOS）
 
-全量 formal 集合约 400 个 spec，全量耗时过长，MR 上不会主动点击。`test:e2e:mr-changed:windows` 与 `test:e2e:mr-changed:mac` 只运行本次 MR 新增或修改的 formal spec，自动执行、不阻塞。两个 job 的触发、选例与 Draft 规则相同，下面的规则同时适用于两者。
+全量 formal 集合约 400 个 spec，全量耗时过长，MR 上不会主动点击。`test:e2e:incremental:win` 与 `test:e2e:incremental:mac` 只运行本次 MR 新增或修改的 formal spec，不阻塞。
 
-- 触发：仅 `merge_request_event`，且 MR 相对目标分支改动了 formal 集合内的 spec 文件（GitLab `rules:changes`）；没有这类改动时不创建 job，不占用 runner。macOS job 用 `!reference` 复用 Windows job 的 rules，两者的路径列表只有一份。
+两个 job 的触发、选例与 Draft 规则相同，下面的规则同时适用于两者。
+
+- 触发：仅 `merge_request_event`，且 MR 相对目标分支改动了 formal 集合内的 spec 文件（GitLab `rules:changes`）；没有这类改动时不创建 job，不占用 runner。路径列表只有一份，在隐藏 key `.e2e:formal-spec-changes`（`.gitlab/ci/20-test.yml`），runner 与测试池的增量入口都用 `!reference` 直接引用它（不能引用别的 job 的 rules：那段 rules 里已经有 `!reference`，GitLab 17.1 解析不了二次引用）。
 - 结果：`allow_failure: true`，失败不阻塞 `build-app` / `build`；不依赖 `approve:merge-request`，pipeline 创建后即排队。
 - runner：Windows job 与全量分片共用 `.test:e2e:windows:runner` 模板的 tags、安装、构建、WDIO、summary 校验与报告上传。job 不设 `parallel`，所以 GitLab 不在 job 名后加 `1/1`。模板在 `CI_NODE_INDEX` / `CI_NODE_TOTAL` 为空时按 1/1 处理，单个 job 运行全部选中 spec。macOS job 与 macOS 全量共用 `.test:e2e:mac:runner` 模板，只用 `mac-e2e` tag。两者都保留 job 结束飞书通知，失败卡片带 E2E 结果（见下文「E2E 单 job 失败卡片」）。
 - 选例范围：变更文件与 formal glob（与全量入口同一份 `ZCODE_E2E_SPEC`）的交集，只取新增、修改、重命名后的文件；删除的 spec 不运行。`manual-review/`、`pending/` 以及 formal glob 之外的 spec 即使改动也不运行，只在 job 日志里列出。
+- 增量选择器复用默认回归的专用 fixture 名单。普通 runner 与测试池只接收筛选后的路径。需要专用 SSH 目标的 spec 由配置了目标的环境显式传给 WDIO，缺少目标时会报告配置错误。
 - diff 基线：`CI_MERGE_REQUEST_DIFF_BASE_SHA`（pipeline 创建时 MR 的 merge base）到 `CI_COMMIT_SHA`。job 先按 SHA 浅取基线提交，再比较两棵树；取不到基线时 job 失败，不回退到全量。
 - 选中 0 个 spec（例如只删除了 spec）时 job 直接成功退出，不安装依赖、不启动 Electron。
 - 选中清单按路径排序后，按拼接长度截断：逗号拼接后不超过 8000 字符，超出部分在 job 日志列出、不运行。原因：清单经 `ZCODE_E2E_SPEC` 传给 WDIO，`pnpm exec` 在 Windows 上通过 `cmd.exe` 启动 `wdio.cmd`，而 `cmd.exe` 会丢弃继承来的、超过 8191 字符的环境变量；变量丢失后 `wdio.conf.ts` 会退回 `./test/e2e/**/*.test.ts` 全量。按现有路径长度，约 90 个 spec 会达到上限；按约 70 秒/spec 估算，单个 job 仍在超时内。
@@ -116,9 +130,9 @@ Windows 全量 formal 集合分成 10 个分片。过去每个分片各自写一
 MR pipeline
   └─ rules:changes 命中 formal spec?
        ├─ 否 → 不创建 job
-       └─ 是 → test:e2e:mr-changed:windows / test:e2e:mr-changed:mac（各自自动, allow_failure）
+       └─ 是 → test:e2e:incremental:win / test:e2e:incremental:mac（各自手动, allow_failure）
                 ├─ git fetch --depth=1 <diff base sha>
-                ├─ git diff --diff-filter=AMR base..head ∩ formal glob → 显式 ZCODE_E2E_SPEC
+                ├─ git diff --diff-filter=AMR base..head ∩ formal glob → 排除专用 fixture → 显式 ZCODE_E2E_SPEC
                 ├─ 空 → exit 0
                 └─ 非空 → Windows：复用 Windows formal 流程（无 parallel，weighted shard 按 1/1 = 全部选中 spec）
                           macOS：复用 macOS formal 流程（直接用选中 spec）
@@ -144,7 +158,7 @@ job 本身仍是 `allow_failure`。GitLab 把 allow_failure 的失败视为通�
 - 凭据：使用 CI 变量 `GITLAB_ACCESS_TOKEN`（兼容 `GITLAB_PRIVATE_TOKEN`），需要 Developer 及以上角色和 `api` scope，并且 MR pipeline 中可读取。缺少凭据或 API 失败时只打印 warning，不改变 job 结果。
 
 ```text
-test:e2e:mr-changed:windows / test:e2e:mr-changed:mac
+test:e2e:incremental:win / test:e2e:incremental:mac
   script ── admission audit --json-out $ZCODE_E2E_CI_AUDIT_JSON ──失败──▶ exit（不运行 WDIO）
          └─ 通过 → WDIO → report-e2e-ci-result.mjs --json-out $ZCODE_E2E_CI_REPORT_JSON
   after_script
@@ -160,7 +174,7 @@ test:e2e:mr-changed:windows / test:e2e:mr-changed:mac
 
 ## E2E 单 job 失败卡片
 
-范围：`test:e2e:mr-changed:windows`、`test:e2e:mr-changed:mac`、`test:e2e:conversation-session:auto:mac`。这三个 job 自己跑完 WDIO 并上报，失败时在 `after_script` 发一张飞书卡片。Windows 全量分片不发 job 卡片，由汇总 job 发汇总卡片（见上文）。
+范围：`test:e2e:incremental:win`、`test:e2e:incremental:mac`、`test:e2e:full:mac`。这三个 job 自己跑完 WDIO 并上报，失败时在 `after_script` 发一张飞书卡片。Windows 全量分片不发 job 卡片，由汇总 job 发汇总卡片（见上文）。
 
 - 触发：与通用 job 卡片相同，只在 `CI_JOB_STATUS=failed` 时发送。`allow_failure` 不影响发送。
 - 数据源：只读本 job 的报告 JSON（`$ZCODE_E2E_CI_REPORT_JSON`，即 `report-e2e-ci-result.mjs --json-out` 的输出）与报告上传器写出的 `report-upload.json`。不重新读取 summary，也不再判定成功或失败。

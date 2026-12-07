@@ -562,6 +562,20 @@ describe("后台 Bash 实时输出详情", () => {
     await contains("CHILD_FINAL");
     expect(await details().getAttribute("data-status")).toBe("completed");
     expect((await getV4PaneSnapshot()).sessionId).toBe(rootSessionId);
+    // child 首轮结束时 writer 还在跑，子代理 parked（07-subagent.md「子代理自己的后台工作」），冷恢复发生在
+    // parked 期间；writer 退出后 child 开始新的一轮，再给父会话发终态通知。等通知送达再结束，这次运行不延续到
+    // 下一个用例。
+    await browser.waitUntil(
+      async () =>
+        (await countUpstreamRequests({
+          lastUserMessageIncludes: [
+            "<task-notification>",
+            'Agent "background child output" finished',
+            "<result>CHILD_REPORTED</result>",
+          ],
+        })) > 0,
+      { timeout: 60000, timeoutMsg: "child 新一轮之后的终态通知没有进入父模型请求" },
+    );
   });
 
   it("BGV05: 文件删除明确报错、保留上一份输出，失败与关闭详情不停止进程", async function () {

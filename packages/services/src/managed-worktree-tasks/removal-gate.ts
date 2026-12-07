@@ -1,16 +1,22 @@
 // 受管 worktree 的删除租约与会话操作闸门（docs/git/worktree.md §8.3）。
 // 租约按 worktree 根目录记录，是"删除中"的唯一数据源；Agent 服务的会话命令、冷订阅与终端创建
-// 都经这里检查。会话忙闲不在这里判断，由项目 CLI 判定（session/releaseUnderDirectory）。
+// 都经这里检查。会话忙闲不在这里判断，由 CLI 判定（session/releaseUnderDirectory）。
 import { isPathInside } from "@zcode/shared/managed-worktree";
 
 export const WORKTREE_REMOVING_ERROR = "worktree.removing";
 
 export interface WorktreeRemovalGate {
   /**
-   * 取得删除租约；同一 worktree 已在删除中时返回 false。同步完成，调用方在取得租约之前不能 await，
-   * 取得之后再做任务、终端与忙闲检查。
+   * 取得删除租约（检查阶段）；同一 worktree 已在删除中时返回 false。同步完成，调用方在取得租约之前
+   * 不能 await，取得之后再做任务、终端与忙闲检查。
    */
   acquire(worktreeRoot: string): boolean;
+  /**
+   * 检查完成、进入后台删除阶段：此后拒绝 cwd 位于该 worktree 内的会话操作，以及检查第 7 步由 CLI
+   * 卸载的会话（releasedSessionIds）；其他 cwd 未知的操作放行。检查的最后一步已确认 CLI 中没有该
+   * worktree 内的驻留会话（§8.3）。
+   */
+  relax(worktreeRoot: string, releasedSessionIds: readonly string[]): void;
   release(worktreeRoot: string): void;
   /** 路径位于某个删除中的 worktree 内。 */
   isRemoving(path: string): boolean;
@@ -21,7 +27,7 @@ export interface WorktreeRemovalGate {
    */
   runSessionOperation<T>(
     sessionId: string,
-    /** 会话 cwd；null 表示无法确定（例如 tasks-index 还没有该会话的行），删除期间一律拒绝。 */
+    /** 会话 cwd；null 表示无法确定（例如 tasks-index 还没有该会话的行），检查阶段一律拒绝。 */
     resolveCwd: () => Promise<string | null>,
     operation: () => Promise<T>,
   ): Promise<T>;
@@ -33,16 +39,28 @@ export interface WorktreeRemovalGate {
 }
 
 export function createWorktreeRemovalGate(): WorktreeRemovalGate {
-  const leases = new Set<string>();
+  /** worktree 根 → 是否仍在检查阶段，以及 CLI 在检查中卸载的会话。 */
+  const leases = new Map<string, { checking: boolean; releasedSessionIds: ReadonlySet<string> }>();
   const inflight = new Map<string, Set<Promise<void>>>();
 
-  const isRemoving = (path: string) => [...leases].some((root) => isPathInside(root, path));
+  const isRemoving = (path: string) => [...leases.keys()].some((root) => isPathInside(root, path));
+  const isChecking = () => [...leases.values()].some((lease) => lease.checking);
+  const wasReleased = (sessionId: string) =>
+    [...leases.values()].some((lease) => lease.releasedSessionIds.has(sessionId));
 
   return {
     acquire(worktreeRoot) {
       if (isRemoving(worktreeRoot)) return false;
-      leases.add(worktreeRoot);
+      leases.set(worktreeRoot, { checking: true, releasedSessionIds: new Set() });
       return true;
+    },
+    relax(worktreeRoot, releasedSessionIds) {
+      const lease = leases.get(worktreeRoot);
+      if (lease)
+        leases.set(worktreeRoot, {
+          checking: false,
+          releasedSessionIds: new Set(releasedSessionIds),
+        });
     },
     release(worktreeRoot) {
       leases.delete(worktreeRoot);
@@ -61,8 +79,12 @@ export function createWorktreeRemovalGate(): WorktreeRemovalGate {
         if (leases.size > 0) {
           const cwd = await resolveCwd();
           // 修复原因：cwd 未知时曾回退为项目目录并放行；同目录 fork 刚产生、尚未镜像的子会话
-          // 因此能在删除期间重新激活 worktree 中的会话（§8.3）。删除期间未知 cwd 一律拒绝。
-          if (cwd === null || isRemoving(cwd)) throw new Error(WORKTREE_REMOVING_ERROR);
+          // 因此能在删除期间重新激活 worktree 中的会话（§8.3）。检查阶段未知 cwd 一律拒绝；
+          // 后台删除阶段放行，避免几十秒的删除期间其他任务的子智能体等操作失败。
+          // 修复原因：后台删除阶段曾只按 cwd 判断；CLI 在检查中卸载、tasks-index 还没有行的会话 cwd 未知，
+          // 会被放行并在半删除的目录里冷恢复。按 CLI 给出的会话 id 继续拒绝。
+          if (wasReleased(sessionId) || (cwd === null ? isChecking() : isRemoving(cwd)))
+            throw new Error(WORKTREE_REMOVING_ERROR);
         }
         return await operation();
       } finally {

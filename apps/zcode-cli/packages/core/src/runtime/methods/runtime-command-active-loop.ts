@@ -3,6 +3,7 @@ import type { MessageId } from "../deps.js";
 import type { RuntimeCommandId } from "../command-queue.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import {
+  isBackgroundSubagentNotice,
   persistBackgroundTaskNotificationCommand,
   shouldSuppressTaskNotificationRuntimeCommand,
 } from "./background-notifications.js";
@@ -59,7 +60,7 @@ export async function drainPendingRuntimeCommandsForActiveLoop(
     if (
       removed.mode === "task-notification" &&
       removed.originMeta?.backgroundSource === "subagent" &&
-      removed.originMeta.subagentStall === undefined
+      !isBackgroundSubagentNotice(removed.originMeta)
     ) {
       backgroundSubagentResultConsumed = true;
     }

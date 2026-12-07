@@ -152,6 +152,8 @@ function attachmentRefFromFilePart(part: FilePart): AttachmentRef {
     mimeType: part.mime,
     sizeBytes: part.metadata?.sizeBytes,
     sha256: part.metadata?.sha256,
+    // 页数在附件解析时取得并随 FilePart 持久化；冷恢复只还原，不重新运行 pdfinfo。
+    pageCount: part.metadata?.pageCount,
     placeholder: part.source?.text.value ?? part.filename,
   };
 }

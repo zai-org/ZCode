@@ -182,6 +182,7 @@ describe("RuntimeCommandQueue", () => {
       foregroundPromotionLease: undefined,
       runtimeCommandDrainActive: false,
       runtimeCommandQueue: createRuntimeCommandQueue(),
+      workChanged: new Set(),
     } as unknown as AgentRuntimeInternal;
 
     expect(

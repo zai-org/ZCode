@@ -33,6 +33,10 @@ prepareServerCredentialFile 是 Server 准备命令的入口，返回 Server 应
 共享库（与同机 Desktop 共用）已固定为 OS 来源时，创建 Server 自有目录并在其中准备密钥；
 显式密钥已配置且共享库已有 enc:v2:env: 时保持共享库；其余沿用
 prepareServerCredentialStorage 的共享库规则。判定在共享库的凭据锁 → 密钥锁内完成。
+调用方传入 candidateHostedByPreV2Owner（更新候选 Core 将由不认识 v2 的 Supervisor 托管）时，
+共享库已有任意 enc:v2: 也创建自有目录，且上述显式密钥例外不适用：这些 v2 不是该 owner 写的，
+它托管的候选 Core 会拒绝启动。该事实由调用方判定（Supervisor 正在应答，且已安装制品未声明
+v2）；没有运行中的 Supervisor 时不成立。本模块不从共享数据推断 owner。
 自有目录与其中的 credential-secret 经临时目录 rename 原子发布，目录存在即密钥就绪。
 resolveServerCredentialFile 只读同一事实（自有目录是否存在），供 Core 启动使用，
 不创建目录或密钥；只有 ENOENT 视为不存在，其他错误与非目录向上抛出。readAssignedCredentialsFile 读取进程装配的 ZCODE_CREDENTIALS_FILE：

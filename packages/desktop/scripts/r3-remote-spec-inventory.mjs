@@ -18,8 +18,8 @@ export const DEDICATED_FIXTURE_SPECS = [
   // 同样需要 E-SVC 目标：同容器内以独立 PID 命名空间的第二个 user service 模拟共享 home 的另一台主机。
   // 本机运行：node harness/remote/run-local-docker.mjs --systemd <spec>。
   "conversation-session/remote/execution/conversation-session-remote-shared-root-peer-host-ssh.test.ts",
-  // 需要同时准备二次验证、Windows shell、乱码 shell 和 riscv64 的独立 SSH 目标。
-  "conversation-session/remote/installation/conversation-session-ssh-unsupported-target-errors.test.ts",
+  // 需要配置了 PAM 二次验证和 uname 包装的真实 OpenSSH 目标。
+  "conversation-session/remote/installation/conversation-session-ssh-unsupported-target-errors-openssh.test.ts",
   // 需要真实 v3.16.3 的 Desktop/Server/Agent 构建及旧版 archive，普通干净容器不足以运行。
   "conversation-session/runtime/conversation-session-release-3163-upgrade.test.ts",
 ];

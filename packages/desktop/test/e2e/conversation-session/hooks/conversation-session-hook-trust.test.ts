@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { openMobilePairingPage, seedMobileFixtureLogin } from "#e2e/helpers/mobile-pairing";
 import { obtainUnreadPairingUrl, showMobileTaskHome } from "#e2e/helpers/web-remote-unread";
 /**
- * 正式 E2E —— Workspace Hook Trust 软门禁与逐条持久信任（HK05–HK07、HK18–HK19）。
+ * 正式 E2E —— Workspace Hook Trust 软门禁与逐条持久信任（HK05–HK07、HK18–HK19、HK21）。
  * 已通过人工 review 并由 e2e:promote 从 manual-review/pending 晋级，
  * 随默认 spec 发现进入常规回归门禁；fixture 走 case-local provider replay。
  *
@@ -57,8 +57,9 @@ const HOOKS_SECTION_SELECTOR = '[data-testid="hooks-settings-section"]';
 const HOOK_ROW_SELECTOR = '//div[@data-testid="configured-hook-row"]';
 // 信任按钮通过 ShieldCheck 图标定位（lucide class），不依赖 locale 文案。
 const TRUST_BUTTON_IN_ROW = './/button[.//*[contains(@class, "lucide-shield-check")]]';
+const UNBOUND_NOTICE_IN_ROW = './/*[@data-testid="workspace-hook-unbound-notice"]';
 
-describe("Workspace Hook Trust (HK05–HK07, HK18–HK19)", () => {
+describe("Workspace Hook Trust (HK05–HK07, HK18–HK19, HK21)", () => {
   before(async function () {
     this.timeout(120000);
     await prepareV4ConversationE2E();
@@ -252,6 +253,33 @@ describe("Workspace Hook Trust (HK05–HK07, HK18–HK19)", () => {
     );
   });
 
+  // ZP-20261110-06 复测：识别不到入口脚本的声明（fixture 用绝对路径的 node 直接执行 recorder）信任只覆盖声明文本，
+  // 设置页在该行命令下方提示，信任前后都显示；有入口的声明（HK18 的入口缺失行）不显示。
+  it("HK21: 未绑定脚本内容的 Hook 在信任前后都显示提示，有入口的声明不显示", async function () {
+    this.timeout(180000);
+
+    await $(sel(TID_V4_WORKSPACE_HOOK_PENDING_TRIGGER)).click();
+    await clickTestIdByDom(TID_V4_WORKSPACE_HOOK_PENDING_REVIEW, { timeout: 15000 });
+    await $(sel(TID_SETTINGS_PAGE)).waitForDisplayed({ timeout: 15000 });
+    await clickTestIdByDom(testId(TID_SETTINGS_SECTION_NAV, "hooks"), { timeout: 15000 });
+    await $(HOOKS_SECTION_SELECTOR).waitForDisplayed({ timeout: 15000 });
+
+    // HK06/HK07 已信任 session-start-a 与 prompt-submit，session-start-b 仍待审核。
+    await assertNoTrustButton(E2E_HOOK_TRUST_LABELS.sessionStartA);
+    await (await findTrustButton(E2E_HOOK_TRUST_LABELS.sessionStartB)).waitForDisplayed();
+    for (const label of Object.values(E2E_HOOK_TRUST_LABELS)) {
+      const row = await $(hookRowSelector(label));
+      await (await row.$(UNBOUND_NOTICE_IN_ROW)).waitForDisplayed({ timeout: 15000 });
+    }
+    // 提示是说明文字，不增加行内 button：待审核行仍是“信任”+ Switch。
+    await assertUntrustedHookRow(E2E_HOOK_TRUST_LABELS.sessionStartB);
+    const boundRow = await $(hookRowSelector(E2E_HOOK_TRUST_SCRIPT_MISSING_LABEL));
+    expect(await (await boundRow.$(UNBOUND_NOTICE_IN_ROW)).isExisting()).toBe(false);
+
+    await verifyUnboundNoticeLayouts();
+    await closeHooksSettings();
+  });
+
   // 手机 Web 远控与桌面共用同一 Host 设置数据：入口脚本缺失的行同样只显示原因，开关锁定，无信任按钮。
   it("HK19: 手机 Web 远控设置页对入口脚本缺失的 Hook 显示原因、锁定开关、无信任按钮", async function () {
     this.timeout(180000);
@@ -312,7 +340,16 @@ describe("Workspace Hook Trust (HK05–HK07, HK18–HK19)", () => {
         .filter({ hasText: E2E_HOOK_TRUST_SCRIPT_MISSING_LABEL });
       await row.waitFor({ state: "visible" });
       await row.scrollIntoViewIfNeeded();
-      expect(await row.innerText()).toContain(SCRIPT_UNAVAILABLE_TEXT["zh-CN"]!);
+      // 修复原因：手机页跟随 Host 的语言设置，而不是浏览器 context 的 locale。测试池机器系统语言是英文，
+      // 前序布局矩阵结束时恢复成英文，原来写死的中文文案在那里必然失败（本机系统中文才通过）。
+      // 按页面实际语言（IntlProvider 写入 <html lang>）取期望文案。
+      const mobileLocale = await page.evaluate(() => document.documentElement.lang);
+      const scriptUnavailableText = SCRIPT_UNAVAILABLE_TEXT[mobileLocale];
+      const unboundNoticeText = UNBOUND_NOTICE_TEXT[mobileLocale];
+      if (!scriptUnavailableText || !unboundNoticeText) {
+        throw new Error(`HK19 has no expected text for mobile locale ${mobileLocale}`);
+      }
+      expect(await row.innerText()).toContain(scriptUnavailableText);
       expect(await row.locator("button").count()).toBe(1);
       expect(await row.locator(".lucide-shield-check").count()).toBe(0);
       const switchControl = row.locator('button[role="switch"]');
@@ -322,6 +359,16 @@ describe("Workspace Hook Trust (HK05–HK07, HK18–HK19)", () => {
       expect(box).not.toBeNull();
       expect(box!.x).toBeGreaterThanOrEqual(0);
       expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+      // HK21 手机路径：未绑定脚本内容的行同样显示提示，且不溢出视口。
+      const unboundRow = page
+        .locator('[data-testid="configured-hook-row"]')
+        .filter({ hasText: E2E_HOOK_TRUST_LABELS.sessionStartB });
+      await unboundRow.scrollIntoViewIfNeeded();
+      expect(await unboundRow.innerText()).toContain(unboundNoticeText);
+      const unboundBox = await unboundRow.boundingBox();
+      expect(unboundBox).not.toBeNull();
+      expect(unboundBox!.x + unboundBox!.width).toBeLessThanOrEqual(390);
+      expect(await row.locator('[data-testid="workspace-hook-unbound-notice"]').count()).toBe(0);
       for (const theme of ["zai-light", "zai-dark"]) {
         await page.evaluate((value) => {
           (
@@ -355,25 +402,51 @@ const SCRIPT_UNAVAILABLE_TEXT: Record<string, string> = {
   "en-US": "Script missing or unreadable",
 };
 
+// 断言指引那半句：未绑定的 process Hook（fixture 即是）照“改用 process”改不出效果，指引须按可识别的写法给（MR 评审 SG-01）。
+const UNBOUND_NOTICE_TEXT: Record<string, string> = {
+  "zh-CN": "改成按相对路径直接调用工作区脚本可绑定脚本内容",
+  "en-US": "Call the workspace script directly by its relative path to bind its content",
+};
+
+/** HK21 视觉验收：1200/390 × 深浅主题 × 中英文，已信任与待审核行的提示都可见、不溢出行。 */
+async function verifyUnboundNoticeLayouts(): Promise<void> {
+  await withLayoutMatrix(async ({ width, theme, locale }) => {
+    for (const label of [
+      E2E_HOOK_TRUST_LABELS.sessionStartA,
+      E2E_HOOK_TRUST_LABELS.sessionStartB,
+    ]) {
+      const row = $(hookRowSelector(label));
+      await row.scrollIntoView({ block: "center" });
+      await expect(row).toHaveText(expect.stringContaining(UNBOUND_NOTICE_TEXT[locale]!));
+      expect(await hookRowContentFits(label)).toBe(true);
+    }
+    await browser.saveScreenshot(
+      `.e2e-artifacts/hook-script-unbound-${width}-${theme}-${locale}.png`,
+    );
+  });
+}
+
+/** 行内所有可见子元素都在行的左右边界内。 */
+async function hookRowContentFits(label: string): Promise<boolean> {
+  return browser.execute((label: string) => {
+    const element = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-testid="configured-hook-row"]'),
+    ).find((candidate) => candidate.innerText.includes(label))!;
+    const rowRect = element.getBoundingClientRect();
+    return Array.from(element.querySelectorAll("*")).every((child) => {
+      const rect = child.getBoundingClientRect();
+      return rect.width === 0 || (rect.left >= rowRect.left - 1 && rect.right <= rowRect.right + 1);
+    });
+  }, label);
+}
+
 /** HK18 视觉验收：1200/390 × 深浅主题 × 中英文，原因标签可见、不溢出行。 */
 async function verifyScriptUnavailableRowLayouts(): Promise<void> {
   await withLayoutMatrix(async ({ width, theme, locale }) => {
     const row = $(hookRowSelector(E2E_HOOK_TRUST_SCRIPT_MISSING_LABEL));
     await row.scrollIntoView({ block: "center" });
     await expect(row).toHaveText(expect.stringContaining(SCRIPT_UNAVAILABLE_TEXT[locale]!));
-    const fits = await browser.execute((label: string) => {
-      const element = Array.from(
-        document.querySelectorAll<HTMLElement>('[data-testid="configured-hook-row"]'),
-      ).find((candidate) => candidate.innerText.includes(label))!;
-      const rowRect = element.getBoundingClientRect();
-      return Array.from(element.querySelectorAll("*")).every((child) => {
-        const rect = child.getBoundingClientRect();
-        return (
-          rect.width === 0 || (rect.left >= rowRect.left - 1 && rect.right <= rowRect.right + 1)
-        );
-      });
-    }, E2E_HOOK_TRUST_SCRIPT_MISSING_LABEL);
-    expect(fits).toBe(true);
+    expect(await hookRowContentFits(E2E_HOOK_TRUST_SCRIPT_MISSING_LABEL)).toBe(true);
     await browser.saveScreenshot(
       `.e2e-artifacts/hook-script-unavailable-${width}-${theme}-${locale}.png`,
     );

@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import {
   parseAgentProfileFromMarkdown,
   resolveSubagentRuntimeProfiles,
+  toSubagentRuntimeSnapshot,
   type SubagentRuntimeConfig,
   type SubagentRuntimeState,
 } from "@zcode/shared";
@@ -107,13 +108,15 @@ export function createSubagentRuntimeConfigCache(reader: ConfigReader) {
       if (scopes.some((scope) => scope.failed))
         snapshots.set(workspaceKey, { kind: "built-in-fallback" });
       else if (user.scope.value && state.scope.value && project.value)
-        snapshots.set(workspaceKey, {
-          kind: "ready",
-          ...resolveSubagentRuntimeProfiles(
-            [...profiles(user.scope.value), ...profiles(project.value)],
-            state.scope.value,
+        snapshots.set(
+          workspaceKey,
+          toSubagentRuntimeSnapshot(
+            resolveSubagentRuntimeProfiles(
+              [...profiles(user.scope.value), ...profiles(project.value)],
+              state.scope.value,
+            ),
           ),
-        });
+        );
     }
   }
   function documentScope(path: string, source: "user" | "project") {

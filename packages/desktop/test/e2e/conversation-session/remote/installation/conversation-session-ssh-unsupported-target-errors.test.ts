@@ -1,10 +1,9 @@
 import { generateKeyPairSync } from "node:crypto";
-import { mkdir } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
-import { join, resolve } from "node:path";
 import ssh2 from "ssh2";
+import type { Connection as SSHServerConnection } from "ssh2";
 import { TID_SSH_PASSWORD_INPUT } from "@zcode/shared/test-ids";
-import { clearAppData, setInputValueByTestIdDom } from "#e2e/helpers/desktop-app";
+import { clearAppData, pinE2ELocale, setInputValueByTestIdDom } from "#e2e/helpers/desktop-app";
 import { prepareV4ConversationE2E } from "#e2e/helpers/v4-conversation";
 import {
   clickLastEnabledSSHDialogButton,
@@ -13,104 +12,89 @@ import {
   prepareSSHConnectionPage,
   waitForSSHError,
 } from "#e2e/helpers/ssh-remote-p0";
+import {
+  captureErrorScreen,
+  closeSSHDialog,
+  expectTargetError,
+  type TargetErrorExpectation,
+} from "#e2e/helpers/ssh-target-errors";
 
 const MARKER = "E2E_SSH_UNSUPPORTED_TARGET_ERRORS";
-const artifactDir = resolve(
-  process.env.ZCODE_E2E_ARTIFACT_DIR ?? ".e2e-artifacts/ssh-unsupported-target-errors",
-);
+/**
+ * 模拟的远端默认 shell。Windows OpenSSH 把 exec 命令交给 DefaultShell（cmd `/c`、PowerShell `-c`）执行。
+ * - cmd-zh：中文 cmd。`/bin/sh -c …` 报 GBK“系统找不到指定的路径。”；`echo %OS% $env:OS` 展开 %OS%。
+ * - powershell-zh：中文 PowerShell。报 GBK 的“无法将 /bin/sh 项识别为 cmdlet…”；展开 $env:OS。
+ * - garbled-posix：POSIX 登录 shell 的启动脚本先输出 GBK 报错并非零退出，任何命令都执行不到。
+ */
+type SimulatedShell = "cmd-zh" | "powershell-zh" | "garbled-posix";
 
-interface TargetCase {
-  id: string;
-  env: string;
-  title: string;
-  reason: string;
-  forbidden: string[];
-  /** 折叠的“详细信息”里必须保留的原始诊断片段。 */
-  details?: string;
-  /** 架构在用户确认安装、解析发行包时才被拒绝：先点“安装并继续”再等错误。 */
-  confirmInstall?: boolean;
+interface SimulatedShellCase extends TargetErrorExpectation {
+  shell: SimulatedShell;
 }
 
-// RDUX-11-05、07：3.14/3.15 远程反馈复核中二次验证与 Windows 原生 shell 两类“目标不受支持”的失败，
-// 连接中屏必须给出专用原因，而不是“检查密码”“远端环境检查失败”或乱码。
-// RDUX-11-06（旧 glibc 拒绝）已撤销：旧 glibc / musl 改为只在连接日志警告并继续，
-// 由 conversation-session-r3-install-environment 的 old-glibc 子用例覆盖。
-// RDUX-11-08：只有乱码不是 Windows 证据，必须保持预检失败并保留原始 stderr。
-// RDUX-11-09：提示轮数不是二次验证证据，重复问 Password 的主机输错密码仍是认证失败。
-// RDUX-11-10：架构不受支持（riscv64）时显示系统不受支持，详细信息保留完整的中文原因。
-const CASES: TargetCase[] = [
+const WINDOWS_SHELL_OS_PROBE = "echo %OS% $env:OS";
+
+// Node 不能编码 GBK，这里直接写字节：“系统找不到指定的路径。\r\n”。
+const GBK_CMD_PATH_NOT_FOUND = Buffer.from(
+  "cfb5cdb3d5d2b2bbb5bdd6b8b6a8b5c4c2b7beb6a1a30d0a",
+  "hex",
+);
+// “无法将“/bin/sh”项识别为 cmdlet、函数、脚本文件或可运行程序的名称。”
+const GBK_POWERSHELL_NOT_RECOGNIZED = Buffer.concat([
+  Buffer.from(
+    "cedeb7a8bdaba1b02f62696e2f7368a1b1cfeecab6b1f0ceaa20636d646c6574a1a2baafcafda1a2bdc5b1becec4bcfebbf2bfc9d4cbd0d0b3ccd0f2b5c4c3fbb3c6a1a3",
+    "hex",
+  ),
+  Buffer.from(
+    "\r\n    + CategoryInfo          : ObjectNotFound: (/bin/sh:String) [], CommandNotFoundException\r\n" +
+      "    + FullyQualifiedErrorId : CommandNotFoundException\r\n",
+  ),
+]);
+
+function simulateShell(shell: SimulatedShell, command: string) {
+  if (shell === "garbled-posix") return { stdout: "", stderr: GBK_CMD_PATH_NOT_FOUND, code: 1 };
+  if (command === WINDOWS_SHELL_OS_PROBE) {
+    return {
+      stdout: shell === "cmd-zh" ? "Windows_NT $env:OS\r\n" : "%OS%\r\nWindows_NT\r\n",
+      stderr: Buffer.alloc(0),
+      code: 0,
+    };
+  }
+  return {
+    stdout: "",
+    stderr: shell === "cmd-zh" ? GBK_CMD_PATH_NOT_FOUND : GBK_POWERSHELL_NOT_RECOGNIZED,
+    code: 1,
+  };
+}
+
+const SIMULATED_SHELL_CASES: SimulatedShellCase[] = [
   {
-    id: "RDUX-11-05",
-    env: "ZCODE_E2E_SSH_SECOND_FACTOR_TARGET",
-    title: "服务器要求额外验证",
-    reason: "当前只支持密码、私钥和 SSH agent 登录",
-    forbidden: ["请检查 SSH 用户名、密码或私钥"],
-  },
-  {
-    // 登录 shell 模拟中文 PowerShell：GBK 报错里带英文 CommandNotFoundException 特征。
+    // 中文 PowerShell：专用原因来自远端 shell 报告的 OS，不依赖 stderr 里的英文特征。
     id: "RDUX-11-07",
-    env: "ZCODE_E2E_SSH_WINDOWS_SHELL_TARGET",
+    shell: "powershell-zh",
     title: "不支持该设备的系统",
     reason: "WSL",
     forbidden: ["远端环境检查失败", "�"],
   },
   {
-    // 登录 shell 只输出 GBK 报错（中文 cmd 的“系统找不到指定的路径。”）后非零退出。
+    // POSIX 启动脚本只输出 GBK 报错：诊断命令同样失败，乱码不作为 Windows 证据。
     id: "RDUX-11-08",
-    env: "ZCODE_E2E_SSH_GARBLED_SHELL_TARGET",
+    shell: "garbled-posix",
     title: "远端环境检查失败",
     reason: "设备环境不满足安装要求",
     forbidden: ["不支持该设备的系统"],
     details: "�",
   },
   {
-    // PATH 里的 `uname -m` 被包装成 riscv64；probe 成功。安装确认的预览会吞掉解析失败，
-    // 用户确认安装后 release resolver 才拒绝该架构。
-    // Bug 场景：原因写成“Linux / macOS”，脱敏把空格后的 `/` 当作路径，详细信息只剩“Linux [redacted-path]”。
-    id: "RDUX-11-10",
-    env: "ZCODE_E2E_SSH_RISCV64_TARGET",
+    // Bug 场景（ZCT-2124843327919136768）：中文 cmd 的 GBK 报错解码成乱码，旧逻辑只认英文
+    // “The system cannot find the path specified”，用户看到“远端环境检查失败”和乱码。
+    id: "RDUX-11-13",
+    shell: "cmd-zh",
     title: "不支持该设备的系统",
-    reason: "远程连接只支持 Linux 和 macOS",
-    forbidden: ["下载失败", "远端环境检查失败"],
-    details: "当前不支持 linux-riscv64 设备：远程服务只提供 Linux、macOS 的 x64 与 arm64 版本",
-    confirmInstall: true,
+    reason: "WSL",
+    forbidden: ["远端环境检查失败", "�"],
   },
 ];
-
-function readTarget(item: TargetCase) {
-  // 格式：user:password@host:port；目标是本机隔离 Docker sshd，凭据只用于测试容器。
-  const match = /^([^:@]+):([^@]+)@([^:]+):(\d+)$/u.exec(process.env[item.env]?.trim() ?? "");
-  if (!match) throw new Error(`${MARKER}: ${item.env} 需要 user:password@host:port`);
-  return {
-    username: match[1]!,
-    password: match[2]!,
-    host: match[3]!,
-    port: Number(match[4]),
-  };
-}
-
-async function captureErrorScreen(name: string) {
-  await mkdir(artifactDir, { recursive: true });
-  for (const theme of ["light", "dark"]) {
-    await browser.execute((value) => {
-      const actions = (window as Window & { __testActions?: { setTheme(value: string): void } })
-        .__testActions;
-      if (!actions) throw new Error("Missing theme test actions");
-      actions.setTheme(value);
-    }, theme);
-    for (const width of [1440, 900]) {
-      await browser.electron.execute((electron, size) => {
-        electron.BrowserWindow.getAllWindows()
-          .find((window) => !window.isDestroyed())
-          ?.setSize(size, 900);
-      }, width);
-      await browser.executeAsync((done) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => done())),
-      );
-      await browser.saveScreenshot(join(artifactDir, `${name}-${theme}-${width}.png`));
-    }
-  }
-}
 
 // wdio 以原生 ESM 加载 spec，CJS 的 ssh2 没有具名导出，只能取默认导出。
 const { Server: SSHServer } = ssh2;
@@ -122,11 +106,8 @@ const NOT_INSTALLED_PROBE_OUTPUT =
   "__ZCODE_PROBE_LIBC__\nglibc 2.35\n__ZCODE_PROBE_INSTALLED__\n0\n" +
   "__ZCODE_PROBE_VERSION__\n\n__ZCODE_PROBE_STATUS__\n\n__ZCODE_PROBE_END__\n";
 
-/**
- * 同一次 keyboard-interactive 交换里最多连问 3 次 `Password:` 的模拟服务端。
- * OpenSSH + Linux-PAM 的 pam_get_authtok 会复用已缓存的密码，造不出这种主机，所以在测试进程内启动。
- */
-async function startRepeatedPasswordPromptServer(password: string) {
+/** 在测试进程内启动 ssh2 模拟服务端；setup 为每个连接注册认证和 exec 行为。 */
+async function startSimulatedSSHServer(setup: (client: SSHServerConnection) => void) {
   const { privateKey } = generateKeyPairSync("rsa", {
     modulusLength: 2048,
     privateKeyEncoding: { type: "pkcs1", format: "pem" },
@@ -137,6 +118,49 @@ async function startRepeatedPasswordPromptServer(password: string) {
     clients.add(client);
     client.on("close", () => clients.delete(client));
     client.on("error", () => undefined);
+    setup(client);
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  return {
+    port: (server.address() as AddressInfo).port,
+    // 应用停在安装确认时仍保持 SSH 连接；server.close 会等所有连接结束，先主动断开。
+    close: () =>
+      new Promise<void>((done) => {
+        server.close(() => done());
+        for (const client of clients) client.end();
+      }),
+  };
+}
+
+/** 密码认证后按 shell 模拟回答每条 exec 命令，并记录收到的命令。 */
+async function startSimulatedShellServer(shell: SimulatedShell, password: string) {
+  const commands: string[] = [];
+  const server = await startSimulatedSSHServer((client) => {
+    client.on("authentication", (ctx) => {
+      if (ctx.method === "password" && ctx.password === password) ctx.accept();
+      else ctx.reject(["password"]);
+    });
+    client.on("session", (acceptSession) => {
+      acceptSession().on("exec", (acceptExec, _reject, info) => {
+        commands.push(info.command);
+        const result = simulateShell(shell, info.command);
+        const stream = acceptExec();
+        if (result.stderr.length) stream.stderr.write(result.stderr);
+        stream.write(result.stdout);
+        stream.exit(result.code);
+        stream.end();
+      });
+    });
+  });
+  return { ...server, commands };
+}
+
+/**
+ * 同一次 keyboard-interactive 交换里最多连问 3 次 `Password:` 的模拟服务端。
+ * OpenSSH + Linux-PAM 的 pam_get_authtok 会复用已缓存的密码，造不出这种主机，所以在测试进程内启动。
+ */
+async function startRepeatedPasswordPromptServer(password: string) {
+  return await startSimulatedSSHServer((client) => {
     client.on("authentication", (ctx) => {
       if (ctx.method !== "keyboard-interactive") {
         ctx.reject(["keyboard-interactive"]);
@@ -160,38 +184,6 @@ async function startRepeatedPasswordPromptServer(password: string) {
       });
     });
   });
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  return {
-    port: (server.address() as AddressInfo).port,
-    // 应用停在安装确认时仍保持 SSH 连接；server.close 会等所有连接结束，先主动断开。
-    close: () =>
-      new Promise<void>((done) => {
-        server.close(() => done());
-        for (const client of clients) client.end();
-      }),
-  };
-}
-
-async function confirmInstallInDialog(caseLabel: string) {
-  await browser.waitUntil(
-    () =>
-      browser.execute(() => {
-        const button = Array.from(
-          document.querySelectorAll<HTMLButtonElement>('[data-testid="ssh-dialog"] button'),
-        ).find(
-          (item) =>
-            !item.disabled && /^(安装并继续|Install and continue)$/u.test(item.innerText.trim()),
-        );
-        button?.click();
-        return Boolean(button);
-      }),
-    { timeout: 60_000, interval: 500, timeoutMsg: `${caseLabel}: 没有出现安装确认` },
-  );
-}
-
-async function closeSSHDialog() {
-  await browser.keys("Escape");
-  await $('[data-testid="ssh-dialog"]').waitForExist({ reverse: true, timeout: 15_000 });
 }
 
 describe(`${MARKER}: 不受支持目标的连接错误`, () => {
@@ -200,44 +192,32 @@ describe(`${MARKER}: 不受支持目标的连接错误`, () => {
     await clearAppData();
   });
 
-  it("RDUX-11-05/07/08/10 二次验证、Windows 原生 shell、乱码与不支持架构失败的原因", async function () {
-    this.timeout(15 * 60_000);
+  before(async function () {
+    this.timeout(5 * 60_000);
     await prepareSSHConnectionPage(MARKER);
     await prepareV4ConversationE2E({ skipProvider: true });
+    // CI 的界面初始语言跟随系统。先等 renderer 切到简体中文，再断言中文错误。
+    await pinE2ELocale("zh-CN");
+  });
 
-    for (const item of CASES) {
-      const target = readTarget(item);
-      await openRemoteConnectionSelection();
-      await $('[data-testid="remote-kind-ssh"]').click();
-      await fillSSHPasswordSettings(target);
-      await clickLastEnabledSSHDialogButton(MARKER);
-      if (item.confirmInstall) await confirmInstallInDialog(`${MARKER} ${item.id}`);
-
-      const errorText = await waitForSSHError(`${MARKER} ${item.id}`);
-      expect(errorText).toContain(item.title);
-      expect(errorText).toContain(item.reason);
-      for (const text of item.forbidden) expect(errorText).not.toContain(text);
-      if (item.details) {
-        const details = await browser.execute(
-          () => document.querySelector('[data-testid="ssh-error"] details pre')?.textContent ?? "",
-        );
-        expect(details).toContain(item.details);
+  it("RDUX-11-07/08/13 Windows 原生 shell 按远端 OS 判定，乱码保持预检失败", async function () {
+    this.timeout(10 * 60_000);
+    const password = "e2e-shell-password";
+    for (const item of SIMULATED_SHELL_CASES) {
+      const server = await startSimulatedShellServer(item.shell, password);
+      try {
+        await expectTargetError(MARKER, item, {
+          username: "dev",
+          password,
+          host: "127.0.0.1",
+          port: server.port,
+        });
+        // probe 失败后应用确实绕过 /bin/sh 问过远端默认 shell；专用原因不是靠 stderr 文本得出的。
+        expect(server.commands.some((command) => command.startsWith("/bin/sh -c "))).toBe(true);
+        expect(server.commands).toContain(WINDOWS_SHELL_OS_PROBE);
+      } finally {
+        await server.close();
       }
-      const panel = await browser.execute(() => {
-        const dialog = document.querySelector('[data-testid="ssh-dialog"]');
-        return {
-          // 二次验证不能引导用户重输密码；其余两类也不能落到凭据补充交互。
-          passwordInError: Boolean(
-            document.querySelector('[data-testid="ssh-error"] input[type="password"]'),
-          ),
-          installConfirmation: Array.from(dialog?.querySelectorAll("button") ?? []).some((button) =>
-            /安装并继续|Install and continue/u.test(button.textContent ?? ""),
-          ),
-        };
-      });
-      expect(panel).toEqual({ passwordInError: false, installConfirmation: false });
-      await captureErrorScreen(item.id);
-      await closeSSHDialog();
     }
   });
 

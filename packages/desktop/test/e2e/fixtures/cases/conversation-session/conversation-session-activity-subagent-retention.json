@@ -9,6 +9,22 @@
   "fileFixtures": [],
   "requests": [
     {
+      "id": "activity-avatar-bash-tool",
+      "description": "新一轮启动后台 Bash",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "真实后台 Bash 在新轮触发头像边界，验证旧成功头像清除而历史仍可访问。"
+    },
+    {
+      "id": "activity-avatar-bash-result",
+      "description": "后台 Bash 已启动后的响应",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "真实后台 Bash 在新轮触发头像边界，验证旧成功头像清除而历史仍可访问。"
+    },
+    {
       "id": "activity-rewind-edit-controlled",
       "description": "编辑后新响应受控结算",
       "kind": "main",

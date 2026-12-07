@@ -183,6 +183,34 @@ Hook 应答、规则直接放行 / 拒绝、超时、手机 Web 远控的应答�
 实现：`packages/shared/src/conversation-telemetry/permissionPromptTelemetry.ts`，调用点
 `packages/ui/src/v4/V4InteractionDialogs.tsx` 的权限弹窗 `onRespond`。
 
+### 登录结局：`app_login_result`（2026-12-04）
+
+此前登录只有 `app_login_ck`（点击登录、打开浏览器）和 `app_login_success`（拿到会话），
+新设备里约一成点了登录却没有成功，看不出是授权过期、被拒、回调失败还是用户自己放弃。本事件在本窗口发起的
+一次 OAuth 登录尝试出结局时上报一次（`eventRegion=app`、`eventType=result`）；启动时恢复会话、
+别的窗口发起的登录、API key 登录不报。
+
+| 字段 | 说明 |
+| --- | --- |
+| `result` | `success` / `failed` / `cancelled`（等待浏览器授权时点取消） |
+| `reason` | `failed` 时的固定原因码，其余为空串：`start_failed`（发起 OAuth 失败）、`expired`（flow 过期）、`denied`（服务端返回授权失败）、`invalid_response`（查询响应无效）、`callback_failed`（deep link 回调处理失败）、`setup_failed`（已拿到会话，但之后的初始化失败）、`other`（含服务端原文的错误，原文不上报） |
+| `flow` | `polling` / `deep_link`：成功或失败发生在哪条回调路径；启动失败和取消为空串 |
+| `login_provider` | 成功时同 `app_login_success.login_provider`；取消时为正在等待的 provider；失败为空串 |
+| `wait_ms` | 从本窗口这次点击登录（`startLogin`）到结局的毫秒数 |
+
+同一尝试只报一次：结局报出后清掉起点，成功后迟到的 deep link 失败、重复取消都不会再报；
+UI 判定不展示失败（例如另一路已成功）时也不报。原因码按 services 抛出的固定文案归类
+（`classifyOAuthLoginFailure`），文案改了要同步；服务端业务错误信封（`code≠0`）的报错是服务端原文，记 `other`。
+
+`callback_failed` 和 `setup_failed` 目前是防御分支，线上基本不会出现：内置 OAuth provider（zai / zai_cn / bigmodel）
+都同时开着 polling，等待授权期间 deep link 失败按设计不展示、不报，由 polling 继续出结局；登录成功后的初始化
+（`handleOAuthCallbackSuccess`）内部已吞掉 provider 选择和 Provider Runtime 刷新的错误。只有将来出现不开 polling 的
+provider、或成功后的初始化开始向外抛错时才会报出，届时要补对应用例。
+
+实现：`packages/ui/src/lib/appTelemetry.ts`（`markOAuthLoginAttemptStarted`、`reportOAuthLoginResult`），
+调用点 `packages/ui/src/hooks/useOAuth.ts`（发起、启动失败、取消）、
+`packages/ui/src/root/useRootOAuthEffects.ts`（polling / deep link 的成功与失败）。
+
 ### 工具失败原因码：`agent_step.error_code`（2026-11-17）
 
 工具失败的 `agent_step.error_type` 一直写死为 `TOOL_EXEC_ERROR`（线上失败 step 约 97% 是这个值），
@@ -269,8 +297,9 @@ Hook 应答、规则直接放行 / 拒绝、超时、手机 Web 远控的应答�
 
 ### `message_completion`
 
-Agent 单轮消息完成事件的历史设计由 UI 侧 `finalizePromptTelemetry()` 聚合后，通过
-`reportAppTelemetryEvent()` 上报到 `/event/report`；当前 V4 主链路未调用该收口。
+Agent 单轮消息完成事件。V4 链路里 CLI 发出 live fact（含独立通知 `turn.admission`、`turn.failure` 等），
+App 的共享 telemetry 引擎按轮聚合，终态时由 `finalizePromptTelemetry()` 产出字段，经 `/event/report` 上报。
+时序与兼容见[V4 对话埋点兼容规范](./conversation-telemetry-v4.md)。
 
 | 字段                   | 类型          | 是否新增 | 说明                              | 口径 / 示例                                                         |
 | ---------------------- | ------------- | -------- | --------------------------------- | ------------------------------------------------------------------- |
@@ -290,19 +319,58 @@ Agent 单轮消息完成事件的历史设计由 UI 侧 `finalizePromptTelemetry
 | `retry_cnt`            | string(int)   | 是       | 本轮模型/API 重试次数             | 当前 completion 链路未稳定透出 retry 事件，先默认 `0`               |
 | `tool_call_total`      | string(int)   | 是       | 本轮工具调用总数                  | 当前 message 内实际收口的 `tool_call` step 数                       |
 | `tool_call_failed`     | string(int)   | 是       | 本轮失败工具调用数                | 当前 message 内状态为 fail/timeout 或存在 error 的 `tool_call` step |
-| `error_type`           | string        | 是       | 失败归类                          | 成功为空；有失败工具为 `TOOL_CALL_FAILED`；其它失败为 `UNKNOWN`     |
+| `error_type`           | string        | 是       | 失败归类                          | 成功为空；V4 取 CLI 终态的 `errorCode`（如 `model_request_failed`、`MODEL_ERROR`、`provider_not_configured`、供应商码、用户中断 `USER_INTERRUPT`）；没有 errorCode 时有失败工具为 `TOOL_CALL_FAILED`，否则 `UNKNOWN` |
 | `error_msg`            | string        | 是       | 失败提示                          | 成功为空；失败原文非空时为 `[redacted]`，原文空时为空；归因使用 `error_type`                        |
+| `error_reason`         | string        | 是       | 失败原因（2026-11-30）            | 开放集合：取错误各层 context 里的 `reason`，常见值有 `network_error`、`timeout`、`server_error`、`auth_failed`、`invalid_request`、`provider_not_configured`、`empty_model_response`、`content_filter`；只放行小写下划线形状，成功、中断或没有归因时为空串，不合规写 `other`。按值聚合时保留长尾 |
+| `error_status_code`    | string(int)   | 是       | 上游 HTTP 状态码（2026-11-30）    | 如 `400`、`502`；没有 HTTP 响应（本地错误、断网）为空串                                              |
+| `error_provider_code`  | string        | 是       | 供应商错误码（2026-11-30）        | 如 `1113`、`1302`、自定义网关返回的 `code`（与 `error_type` 里已有的供应商码同源，自定义网关可能带来长尾）；没有为空串，不合规或形似凭据写 `other` |
 | `plan_status`          | string        | 是       | 用户发送本轮消息时的套餐身份      | 复用同轮 `send_btn` 冻结值，不在 completion 发生时重算              |
 | `plan_product_id`      | string        | 是       | 当前套餐的后端稳定商品 ID         | 复用同轮 `send_btn` 冻结值；无法确认时为空字符串                    |
 | `workspace_kind`       | string        | 是       | 本轮 workspace 类型               | `local` / `remote`，由 workspace attachment 冻结                    |
 | `remote_kind`          | string        | 是       | 远程 workspace 类型               | `ssh` / `wsl` / `docker` / `server`；本地或无法解析时为空字符串     |
 | `send_type`            | string        | 是       | 用户发送方式（2026-11-17）        | `normal` / `edit`；非 composer 来源与旧客户端缺失                   |
+| `interrupt_source`     | string        | 是       | 用户打断这一轮的方式（2026-12-04）| `stop_button` / `stop_escape` / `send_now` / `queue_send_now` / `edit_resend` / `unknown`；只在 `status=user_interrupt` 时有值，其余为空串；旧客户端缺失 |
 
-实现位置：
+`message_completion.interrupt_source`（2026-12-04）：此前所有中断都只记 `status=user_interrupt`，
+分不清用户是点了停止，还是在运行中「插入」新消息把当前轮顶掉（CLI 的 `TurnCompletePayload` 里有
+`preserveQueueAutoDrainOnCancel` 能区分抢占，但没有进埋点）。数据分析发现新设备第一条消息的中断里约四成
+是插入，用户多是先入队、再点队列项上的「立即」，因此需要把两者分开统计。App 在发出命令前把意图记到
+正在运行的这一轮（`ConversationTelemetryEngine.noteInterruptIntent`），该轮以 user_interrupt 收口时写出；
+同一轮上多次操作以最后一次为准。命令 ACK 不是 `accepted` / `duplicate`（被拒、noop）时撤销本次意图，
+之前仍有效的意图或 `unknown` 生效——否则被拒的命令会把来源留在原轮上，之后由远控、机器人停止时被记成这个来源；
+派发抛错（transport error）不能证明 CLI 没执行，保留意图。
 
-- 字段聚合：`packages/ui/src/lib/messageTelemetry.ts`
-- 完成态上报：旧入口已删除，V4 待接线
-- UI 上报封装：`packages/ui/src/lib/appTelemetry.ts`
+| 值 | 触发点（`packages/ui/src/v4/SessionPane.tsx`） |
+| --- | --- |
+| `stop_button` / `stop_escape` | `handleStop("button" / "escape")`：输入框停止按钮、Esc |
+| `send_now` | 运行中 `sendText` 带 `requestedDelivery=startNow`（队列模式下 Ctrl/⌘+Enter）：CLI 原子 stop + start |
+| `queue_send_now` | 队列项「立即」：`sendQueuedNow`，停掉当前轮再执行这一项 |
+| `edit_resend` | 运行中编辑之前的消息重发：`editUserQuery` |
+| `unknown` | 没有 App 侧意图：IM 机器人话题被新消息中断、扫码远控、CLI 自己取消等 |
+
+空闲时的立即发送、编辑重发没有正在运行的轮，不记。
+
+`message_completion` 的失败原因拆分（2026-11-30）：`error_reason`、`error_status_code`、`error_provider_code`
+取自 CLI TurnError 的 `error.attribution`，经独立通知 `turn.failure` 带到 App，只在失败终态写入，
+口径见[失败轮归因](./conversation-telemetry-v4.md#失败轮归因turnfailure2026-11-30)。
+`error_type` 对模型失败常是笼统的 `model_request_failed` / `MODEL_ERROR`，拆分请看这三个字段；
+本机断网和建连失败是 `error_reason=network_error` 且没有状态码，服务端 5xx 带状态码。
+按 2026-11-30 的代码阅读（未实测）：用户退出应用时正在生成的那一轮不产生 `message_completion`
+（renderer 内存中的轮次在退出时直接丢弃，下次启动不补报），不会落在任何失败原因里。旧客户端没有这三个键，新客户端没有归因时为空串。
+
+实现位置（2026-11-30 核对）：
+
+- CLI 事实与独立通知：`apps/zcode-cli/packages/bootstrap/src/zcode-protocol-v4/conversation-telemetry-facts.ts`、
+  `v4-gateway.ts`（`emitLiveTelemetryFact`，失败轮先发 `turn.failure` 再发 `turn.terminal`）、
+  `apps/zcode-cli/packages/bootstrap/src/zcode-protocol/v4-bridge.ts`
+- App 接收与分流：`packages/services/src/zcode-agent/zcodeAgentService.ts`
+- 按轮聚合与完成态上报：`packages/shared/src/conversation-telemetry/conversationTelemetryEngine.ts`、
+  `packages/shared/src/conversation-telemetry/messageTelemetry.ts`（`finalizePromptTelemetry`；
+  `packages/ui/src/lib/messageTelemetry.ts` 只是重新导出）
+- 引擎实例：桌面 renderer `packages/ui/src/v4/telemetry/conversationTelemetrySupervisor.ts`，
+  远控执行侧 `packages/services/src/conversation-telemetry/remoteConversationTelemetry.ts`
+- UI 上报封装：`packages/ui/src/lib/appTelemetry.ts`；出网清洗 `packages/shared/src/telemetry.ts`
+  （`sanitizeTelemetryEventDetail`）
 
 ### `agent_step`
 
@@ -367,10 +435,12 @@ Agent 单步执行事件。它的颗粒度比 `message_completion` 更细：一�
 - 同一 `talk_id + message_id` 下，`message_completion.agent_step_cnt` 必须等于实际
   上报的 `agent_step` 条数；不得扫描或累计同 session 的历史 assistant 消息。
 
-实现位置：
+实现位置（2026-11-30 核对）：
 
-- 状态机与字段聚合：`packages/ui/src/lib/messageTelemetry.ts`
-- 流事件接入与上报：旧入口已删除，V4 待接线
+- 状态机与字段聚合：`packages/shared/src/conversation-telemetry/messageTelemetry.ts`
+  （`packages/ui/src/lib/messageTelemetry.ts` 只是重新导出）
+- 流事件接入与上报：`packages/shared/src/conversation-telemetry/conversationTelemetryEngine.ts`，
+  实例与 `message_completion` 相同
 - UI 上报封装：`packages/ui/src/lib/appTelemetry.ts`
 
 ## 多端与 clientMode
@@ -388,7 +458,7 @@ Agent 单步执行事件。它的颗粒度比 `message_completion` 更细：一�
 需求定稿前仅作定位参考，以代码为准：
 
 - 业务埋点上报：`packages/services/src/telemetry/telemetryCore.ts`（`https://zcode.z.ai/api/v1/event/report`）
-- UI 侧封装：`packages/ui/src/lib/appTelemetry.ts`、`packages/ui/src/lib/messageTelemetry.ts`
+- UI 侧封装：`packages/ui/src/lib/appTelemetry.ts`；对话埋点聚合：`packages/shared/src/conversation-telemetry/`
 - Agent 用量落盘：`apps/zcode-cli/docs/design/v2/usage-observability.md`（CLI 设计 spec，非本目录文档）
 - App Usage 聚合：`docs/superpowers/specs/2026-06-02-app-usage-db-migration-design.md`（功能 spec，非本目录文档）
 

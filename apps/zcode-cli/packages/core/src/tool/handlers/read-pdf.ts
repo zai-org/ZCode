@@ -17,7 +17,9 @@ import {
   PdfDocumentPortError,
   createCoreError,
   formatInvalidReadPdfPagesMessage,
+  isPdfPath,
   parseReadPdfPageRange,
+  rejectsPdfPagesForImages,
   type JsonSchema,
   type ModelMessageContent,
   type PdfDocumentErrorCode,
@@ -51,16 +53,8 @@ const READ_ERROR_CODE_BY_PDF_DOCUMENT_ERROR = {
 // 可用性检查、图片规范化和 finally 清理的时间，因此 pages 分支保留独立外层预算。
 export const READ_PDF_TOOL_TIMEOUT_MS = READ_PDF_RENDER_TIMEOUT_MS + 30_000;
 
-export function isPdfPath(filePath: string): boolean {
-  return filePath.toLowerCase().endsWith(".pdf");
-}
-
 export function supportsPdfForExecution(context: ToolExecutionModelContext): boolean {
   return context.model?.properties.inputFormat.supportsPdf === true;
-}
-
-function supportsImagesForExecution(context: ToolExecutionModelContext): boolean | undefined {
-  return context.model?.properties.inputFormat.supportsImage;
 }
 
 export function resolveReadInputSchema(context: ToolExecutionModelContext): JsonSchema {
@@ -96,7 +90,10 @@ export async function readPdfFile(
   input: Pick<ReadInput, "pages"> & { filePath: string },
   context: ToolExecutionContext,
 ): Promise<ReadOutput | ToolHandlerFailure> {
-  if (input.pages !== undefined && supportsImagesForExecution(context) === false) {
+  if (
+    input.pages !== undefined &&
+    rejectsPdfPagesForImages(context.model?.properties.inputFormat ?? {})
+  ) {
     return failure(
       ReadErrorCode.PDF_PAGES_IMAGES_UNSUPPORTED,
       "The current model supports PDF input but does not support image input; remove the pages parameter.",

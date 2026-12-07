@@ -19,8 +19,8 @@ it.each([
     const parentRequests: ModelRequest[] = [];
     const childEnabled = (local || force || childCodingPlan) && searchAllowed;
     // 内置 Explore 白名单里的 WebFetch/WebSearch/TodoWrite 已常驻，只剩子会话控制通道
-    // RespondToCoordinator 是 deferred；自定义 profile 用白名单里的 TaskOutput。
-    const target = explore ? "RespondToCoordinator" : "TaskOutput";
+    // RespondToCoordinator 是 deferred；自定义 profile 用白名单里的 TaskStop。
+    const target = explore ? "RespondToCoordinator" : "TaskStop";
     const factory = createTestModelFactory({
       async generateText(request, observation) {
         const child = observation.invocationContext?.metadata?.querySource === "subagent";
@@ -90,8 +90,8 @@ it.each([
                   systemPrompt: "Search tools",
                   modelSelection: { providerId: "test", modelId: "child" },
                   tools: searchAllowed
-                    ? ["ToolSearch", ...(local ? ["DeferredToolCall"] : []), "TaskOutput"]
-                    : ["TaskOutput"],
+                    ? ["ToolSearch", ...(local ? ["DeferredToolCall"] : []), "TaskStop"]
+                    : ["TaskStop"],
                 },
               ],
             },

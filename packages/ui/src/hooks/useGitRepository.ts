@@ -1,10 +1,9 @@
 /* eslint-disable max-lines */
 import { createContext, useEffect, useMemo, useRef, useState } from "react";
 import type {
-  ZCodePersistedFileChange,
-  ZCodePersistedFileSnapshot,
-  ZCodeTaskChangeSummary,
   GitBranchComparison,
+  GitBranchComparisonFailure,
+  GitBranchComparisonTruncation,
   GitChangeSectionId,
   GitChangeSourceId,
   GitDiffResult,
@@ -12,7 +11,6 @@ import type {
   GitIdentity,
   GitRepositorySummary,
 } from "@zcode/shared";
-import { buildTurnChangeSummary, toWorkspaceRelativePath } from "@/lib/taskChangeSummary.js";
 import { logger } from "@/logger.js";
 import { shouldEnableWorkspaceRpc } from "@/lib/workspaceRpcAvailability.js";
 import { useServices } from "@/hooks/useServices.js";
@@ -56,6 +54,10 @@ export interface GitPaneDataset {
   sections: GitPaneSection[];
   comparisonLabel?: string | null;
   turnIndex?: number | null;
+  /** 只属于分支来源的读取错误；整体 status 失败仍走 GitPaneRepositoryState.error。 */
+  branchFailure?: GitBranchComparisonFailure | null;
+  /** 分支对比超过 Git 输出上限，sections 只含部分文件。 */
+  truncation?: GitBranchComparisonTruncation | null;
 }
 
 export interface GitPaneSourceOption {
@@ -118,18 +120,6 @@ function getErrorMessage(error: unknown): string {
 
 function sumSectionCount(sections: readonly GitPaneSection[]): number {
   return sections.reduce((count, section) => count + section.changes.length, 0);
-}
-
-function inferGitKind(added: number, removed: number): GitFileChange["kind"] {
-  if (added > 0 && removed === 0) {
-    return "added";
-  }
-
-  if (removed > 0 && added === 0) {
-    return "deleted";
-  }
-
-  return "modified";
 }
 
 function createEmptySummary(workspacePath: string): GitRepositorySummary {
@@ -269,6 +259,7 @@ function buildRepositoryDatasets(options: {
   unstagedChanges: GitFileChange[];
   stagedChanges: GitFileChange[];
   branchComparison: GitBranchComparison;
+  branchComparisonError: GitBranchComparisonFailure | null;
 }): RepositoryDatasets {
   return {
     unstaged: {
@@ -286,66 +277,9 @@ function buildRepositoryDatasets(options: {
       readonly: true,
       sections: buildSectionsForSource("branch", options.branchComparison.changes),
       comparisonLabel: options.branchComparison.comparisonLabel,
+      branchFailure: options.branchComparisonError,
+      truncation: options.branchComparison.truncation ?? null,
     },
-  };
-}
-
-function createLastTurnChange(
-  workspacePath: string,
-  snapshotByPath: Map<string, ZCodePersistedFileSnapshot>,
-  file: ZCodeTaskChangeSummary["files"][number],
-): GitPaneFileChange {
-  const relativePath = toWorkspaceRelativePath(workspacePath, file.path);
-  const snapshot = snapshotByPath.get(file.path);
-
-  return {
-    path: file.path,
-    repoRelativePath: relativePath,
-    workspaceRelativePath: relativePath,
-    kind: inferGitKind(file.added, file.removed),
-    section: "last-turn",
-    added: file.added,
-    removed: file.removed,
-    isStaged: false,
-    isUntracked: false,
-    isConflicted: false,
-    diff: {
-      path: file.path,
-      availability: snapshot ? "patch" : "unavailable",
-      patch: null,
-      beforeContent: snapshot?.beforeContent ?? null,
-      afterContent: snapshot?.afterContent ?? null,
-      summary: null,
-    },
-  };
-}
-
-function buildLastTurnDataset(options: {
-  workspacePath: string;
-  turnIndex: number | null;
-  fileChange: ZCodePersistedFileChange | null;
-  summary: ZCodeTaskChangeSummary | null;
-}): GitPaneDataset {
-  const snapshotByPath = new Map<string, ZCodePersistedFileSnapshot>(
-    options.fileChange?.snapshots.map((snapshot) => [snapshot.path, snapshot]) ?? [],
-  );
-
-  return {
-    id: "last-turn",
-    readonly: true,
-    turnIndex: options.turnIndex,
-    // 关键业务逻辑：上一轮更改继续优先复用 ZCode Agent 已持久化的单轮文件快照，
-    // 这样 Git pane 接入真实仓库数据后，agent 视角的只读审阅链路仍然保持独立稳定。
-    sections: options.summary
-      ? [
-          {
-            id: "last-turn",
-            changes: options.summary.files.map((file) =>
-              createLastTurnChange(options.workspacePath, snapshotByPath, file),
-            ),
-          },
-        ]
-      : [],
   };
 }
 
@@ -408,16 +342,12 @@ export function useGitRepository(options: {
     remoteTarget,
   });
   const workspaceKey = workspaceIdentity?.trim() || workspacePath;
-  // store 收尾：per-turn 变更摘要 map（setPerTurnSummaries/setPerTurnFileChanges）
-  // 的写入链路随旧 ChatView 流订阅删除，store 不再保存该派生态（删除前也恒为空）。
-  // "last-turn" 数据集保留空态骨架，待 v4 投影的 per-turn 变更面接入后回填。
+  // Last turn 明细由 Review 读取共享会话投影；此 hook 仅拥有仓库数据。
   const [repositoryState, setRepositoryState] = useState<GitPaneRepositoryState>(() =>
     createInitialState(workspacePath, { workspaceKey }),
   );
   const requestVersionRef = useRef(0);
   const lastLiveRefreshInputRef = useRef<GitLiveDataRefreshInput | null>(null);
-  const lastFileChangeEntry = null;
-  const lastSummaryEntry = null;
 
   useEffect(() => {
     const nextRefreshInput: GitLiveDataRefreshInput = {
@@ -479,15 +409,17 @@ export function useGitRepository(options: {
     // 关键业务逻辑：header 常驻时只需要 summary + staged/unstaged 统计；
     // branch comparison 与 identity 只在真正展开 Git pane 后再拉取，避免首屏预取整套 Git pane 数据。
     void refreshPromise
-      .then(({ summary, identity, unstagedChanges, stagedChanges, branchComparison }) => {
+      .then((result) => {
         if (disposed || requestVersionRef.current !== requestVersion) {
           return;
         }
 
+        const { summary, identity, unstagedChanges, stagedChanges, branchComparison } = result;
         const repositoryDatasets = buildRepositoryDatasets({
           unstagedChanges,
           stagedChanges,
           branchComparison: branchComparison ?? EMPTY_BRANCH_COMPARISON,
+          branchComparisonError: result.branchComparisonError ?? null,
         });
         const datasets: Record<GitChangeSourceId, GitPaneDataset> = {
           ...repositoryDatasets,
@@ -551,21 +483,11 @@ export function useGitRepository(options: {
     const datasets = {
       ...currentRepositoryState.datasets,
     };
-    const lastTurnIndex = lastFileChangeEntry?.[0] ?? lastSummaryEntry?.[0] ?? null;
-    const lastFileChange = lastFileChangeEntry?.[1] ?? null;
-    const lastTurnSummary = buildTurnChangeSummary(lastFileChange) ?? lastSummaryEntry?.[1] ?? null;
-
-    datasets["last-turn"] = buildLastTurnDataset({
-      workspacePath,
-      turnIndex: lastTurnIndex,
-      fileChange: lastFileChange,
-      summary: lastTurnSummary,
-    });
 
     return {
       ...currentRepositoryState,
       sourceOptions: buildSourceOptions(datasets),
       datasets,
     };
-  }, [lastFileChangeEntry, lastSummaryEntry, repositoryState, workspaceKey, workspacePath]);
+  }, [repositoryState, workspaceKey, workspacePath]);
 }

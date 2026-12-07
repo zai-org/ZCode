@@ -1,0 +1,141 @@
+{
+  "version": 1,
+  "caseName": "conversation-session-browser-use-worktree-task",
+  "spec": "./test/e2e/conversation-session/browser-use/conversation-session-browser-use-worktree-task.test.ts",
+  "fixtures": [
+    {
+      "id": "upstream-worktree-browser-use-title",
+      "description": "预热轮的异步标题响应。",
+      "metadata": {
+        "kind": "common",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "标题不属于本用例语义，只需与 Browser tool continuation 隔离。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["Generate a concise title", "E2E_WORKTREE_BROWSER_USE_WARMUP"]
+      },
+      "response": {
+        "statusCode": 200,
+        "statusMessage": "OK",
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": "{\"id\":\"upstream-worktree-browser-use-title\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"deepseek-v4-flash\",\"content\":[{\"type\":\"text\",\"text\":\"{\\\"title\\\":\\\"worktree 浏览器接管\\\"}\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":64,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":8,\"service_tier\":\"standard\"}}"
+      }
+    },
+    {
+      "id": "upstream-worktree-browser-use-warmup",
+      "description": "预热轮：首轮发出时 session 的 MCP 可能还没连上；测试按请求里是否已暴露 Browser Use 工具决定是否再预热一轮（最多 5 轮）。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "首轮工具快照不等待 MCP 启动；预热不属于本用例语义。"
+      },
+      "maxMatches": 5,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_WORKTREE_BROWSER_USE_WARMUP"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": "E2E_WORKTREE_BROWSER_USE_WARMUP_DONE"
+      }
+    },
+    {
+      "id": "upstream-worktree-browser-use-wait",
+      "description": "worktree 任务首轮请求时 node_repl 的 MCP 可能尚未连上（工具快照只有 WaitForMcpServers）；模型先等待 MCP 就绪。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "新建会话的首轮工具快照不等待 MCP 启动；worktree 任务首轮后会话尚未可写，无法像普通任务那样预热，所以由模型调用 WaitForMcpServers 等到 Browser Use 工具暴露。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_WORKTREE_BROWSER_USE_TURN", "E2E_BROWSER_FIXTURE_URL:"],
+        "bodyIncludes": ["WaitForMcpServers"],
+        "bodyExcludes": [
+          "Generate a concise title",
+          "CRITICAL: Respond with TEXT ONLY",
+          "toolu_e2e_worktree_browser_use_wait",
+          "mcp__node_repl__js"
+        ]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "id": "toolu_e2e_worktree_browser_use_wait",
+          "name": "WaitForMcpServers",
+          "input": {}
+        }
+      }
+    },
+    {
+      "id": "upstream-worktree-browser-use-open",
+      "description": "worktree 任务里 Agent 用 Browser Use list、新建 tab 并导航 fixture 页面。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "稳定触发 worktree 任务下的 browserList/browserExecute 反向请求，验证 workspace key 路由。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": [
+          "E2E_WORKTREE_BROWSER_USE_TURN",
+          "E2E_BROWSER_FIXTURE_URL:",
+          "mcp__node_repl__js"
+        ],
+        "bodyExcludes": [
+          "toolu_e2e_worktree_browser_use_open",
+          "Generate a concise title",
+          "CRITICAL: Respond with TEXT ONLY"
+        ]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "id": "toolu_e2e_worktree_browser_use_open",
+          "name": "mcp__node_repl__js",
+          "input": {
+            "title": "在 worktree 任务中打开页面",
+            "code": "const browserPluginRoot = process.env.ZCODE_PLUGIN_ROOT ?? process.env.CLAUDE_PLUGIN_ROOT;\nif (!browserPluginRoot) throw new Error('Browser plugin root is unavailable in the node_repl host');\nconst { join } = await import('node:path');\nconst { pathToFileURL } = await import('node:url');\nconst browserClientUrl = pathToFileURL(join(browserPluginRoot, 'scripts', 'browser-client.mjs')).href;\nconst { setupBrowserRuntime } = await import(browserClientUrl);\nawait setupBrowserRuntime({ globals: globalThis });\nconst browser = await agent.browsers.get('iab');\nconst existing = await browser.tabs.list();\nconst agentTab = await browser.tabs.new();\nawait agentTab.goto('{{browserFixtureUrl}}');\nawait browser.tabs.finalize({ keep: [{ tab: agentTab, status: 'handoff' }] });\n({ marker: 'E2E_WORKTREE_BROWSER_USE_OPEN_OK', before: existing.length, id: agentTab.id });"
+          }
+        }
+      }
+    },
+    {
+      "id": "upstream-worktree-browser-use-final",
+      "description": "打开页面后正常结束本轮。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "让 turn 回到 idle，证明 tool result 已回到同一 worktree 任务。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_WORKTREE_BROWSER_USE_TURN", "toolu_e2e_worktree_browser_use_open"],
+        "lastUserMessageIncludes": ["E2E_WORKTREE_BROWSER_USE_OPEN_OK"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": "E2E_WORKTREE_BROWSER_USE_DONE"
+      }
+    }
+  ]
+}

@@ -8,6 +8,7 @@ import type {
   V4ConversationFileRewindPreviewResult,
 } from "@zcode/shared/zcode-protocol-v4";
 import { TID_V4_FILE_SUMMARY_UNDO_LOCKED } from "@zcode/shared/test-ids";
+import { ScrollFadeViewport } from "@/components/ui/scroll-fade-viewport.js";
 import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
 import {
@@ -18,7 +19,10 @@ import {
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { FileDisplayInline } from "@/lib/fileDisplay.js";
 import { toWorkspaceRelativePath } from "@/lib/taskChangeSummary.js";
-import { buildChangeSummaryFilePreviewSource } from "@/messageChangeSummaryPreview.js";
+import {
+  buildChangeSummaryFilePreviewSource,
+  formatConversationFilePatch,
+} from "@/messageChangeSummaryPreview.js";
 import { OpenSplitButton } from "@/OpenSplitButton.js";
 import { logger } from "@/logger.js";
 import { collectGenUiSourcePaths, matchesGenUiSourcePath } from "@/gen-ui/contract.js";
@@ -37,18 +41,7 @@ interface ConversationFileSummaryPanelProps {
   header: TurnHeaderRow;
   context: ConversationRowRenderContext;
   assistantText?: string;
-}
-
-function formatPatch(path: string, patches: FileChangeItem["patches"]): string {
-  if (patches.length === 0) return "";
-  const lines = [`--- a/${path}`, `+++ b/${path}`];
-  for (const patch of patches) {
-    lines.push(
-      `@@ -${patch.oldStart},${patch.oldLines} +${patch.newStart},${patch.newLines} @@`,
-      ...patch.lines,
-    );
-  }
-  return lines.join("\n");
+  variant?: "timeline" | "capsule";
 }
 
 function openDiff(
@@ -58,7 +51,7 @@ function openDiff(
     "workspacePath" | "workspaceIdentity" | "workspaceRemoteSessionId" | "onOpenCodeViewer"
   >,
 ) {
-  const patch = formatPatch(item.path, item.patches);
+  const patch = formatConversationFilePatch(item.path, item.patches);
   const { workspacePath, workspaceIdentity, workspaceRemoteSessionId, onOpenCodeViewer } = context;
   if (!patch || !onOpenCodeViewer) return;
   const relativePath = toWorkspaceRelativePath(workspacePath, item.path);
@@ -77,11 +70,13 @@ export function ConversationFileSummaryPanel({
   header,
   context,
   assistantText = "",
+  variant = "timeline",
 }: ConversationFileSummaryPanelProps) {
   const { intl } = useZCodeIntl();
   const genUiSources = useMemo(() => collectGenUiSourcePaths(assistantText), [assistantText]);
   const filtersSources = genUiSources.length > 0;
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(variant === "capsule");
+  const [retryVersion, setRetryVersion] = useState(0);
   const [loadedDetails, setLoadedDetails] = useState<{
     key: string;
     result: V4ConversationFileChangesResult | null;
@@ -101,10 +96,12 @@ export function ConversationFileSummaryPanel({
     context.workspaceIdentity?.trim() || context.workspacePath,
     context.workspaceRemoteSessionId,
     context.sessionId,
+    context.logEpoch,
     header.rowId,
     header.entityId,
     cachePolicy,
     header.fileChanges,
+    retryVersion,
   ]);
   const settled = loadedDetails?.key === requestKey;
   const details = settled ? loadedDetails.result : null;
@@ -144,44 +141,45 @@ export function ConversationFileSummaryPanel({
     [header.entityId, header.rowId],
   );
   const needsDetails = open || filtersSources;
+  const fetchFileChanges = context.fetchFileChanges;
 
   useEffect(() => {
-    if (!needsDetails || !context.fetchFileChanges || !target) return;
+    if (!needsDetails || !fetchFileChanges || !target) return;
 
     let disposed = false;
     // 运行中的 fileChanges 是某个 projection revision 的局部结果；turn
     // 进入终态后必须废弃局部 details，并用可持久缓存的终态策略重新读取。
     // requestKey 已同步隔离旧结果；同一摘要展开重读时保留已加载内容，避免卸载按钮丢失焦点。
     setLoadingDetails(true);
-    void context
-      .fetchFileChanges(target, {
-        cachePolicy,
-        fileChangesState,
-      })
-      .then(
-        (result) => {
-          if (disposed) return;
-          setLoadedDetails({ key: requestKey, result });
-          setLoadingDetails(false);
-        },
-        (loadError: unknown) => {
-          if (disposed) return;
-          logger.warn("[ConversationFileSummaryPanel] 读取文件变更详情失败", {
-            error: loadError instanceof Error ? loadError.message : String(loadError),
-            rowId: target.rowId,
-          });
-          setLoadedDetails({ key: requestKey, result: null });
-          setLoadingDetails(false);
-        },
-      );
+    void fetchFileChanges(target, {
+      cachePolicy,
+      fileChangesState,
+      fileChangesVersion: header.fileChanges?.version,
+    }).then(
+      (result) => {
+        if (disposed) return;
+        setLoadedDetails({ key: requestKey, result });
+        setLoadingDetails(false);
+      },
+      (loadError: unknown) => {
+        if (disposed) return;
+        logger.warn("[ConversationFileSummaryPanel] 读取文件变更详情失败", {
+          error: loadError instanceof Error ? loadError.message : String(loadError),
+          rowId: target.rowId,
+        });
+        setLoadedDetails({ key: requestKey, result: null });
+        setLoadingDetails(false);
+      },
+    );
 
     return () => {
       disposed = true;
     };
   }, [
     cachePolicy,
-    context.fetchFileChanges,
+    fetchFileChanges,
     fileChangesState,
+    header.fileChanges?.version,
     needsDetails,
     open,
     requestKey,
@@ -242,6 +240,115 @@ export function ConversationFileSummaryPanel({
   if (filtersSources && context.fetchFileChanges && target && !settled) return null;
   if (!summary || summary.files <= 0) return null;
 
+  if (variant === "capsule") {
+    return (
+      <div>
+        <div
+          data-testid="status-git-heading"
+          className="flex items-center justify-between gap-1 pl-2 pr-1 py-1"
+        >
+          <span
+            data-status-git-title
+            className="min-w-0 truncate text-ui-sm text-foreground-subtle"
+          >
+            {intl.formatMessage({ id: "chat.changeSummary.latest" })}
+            {isReverted ? ` · ${intl.formatMessage({ id: "chat.changeSummary.reverted" })}` : ""}
+          </span>
+          <Button
+            data-testid="status-git-view-all"
+            variant="ghost"
+            className="h-6 shrink-0 gap-1 border-0 pl-2 pr-1 text-ui-sm"
+            disabled={
+              loadingDetails ||
+              !settled ||
+              !details ||
+              !context.sessionId ||
+              !header.entityId ||
+              !context.onOpenCodeViewer ||
+              !items.some((item) => item.patches.length)
+            }
+            onClick={() => {
+              if (!context.sessionId || !header.entityId) return;
+              context.onOpenCodeViewer?.({
+                type: "agent-turn-review",
+                title: intl.formatMessage({ id: "sidePane.review" }),
+                sessionId: context.sessionId,
+                messageId: header.entityId,
+                items: items.map((item) => ({
+                  path: item.path,
+                  patch: formatConversationFilePatch(item.path, item.patches),
+                  additions: item.additions,
+                  deletions: item.deletions,
+                })),
+                workspacePath: context.workspacePath,
+                workspaceIdentity: context.workspaceIdentity,
+                workspaceRemoteSessionId: context.workspaceRemoteSessionId,
+              });
+            }}
+          >
+            {intl.formatMessage({ id: "chat.statusPanel.viewAllChanges" })}
+            <ChevronRightIcon className="size-4 shrink-0 text-foreground-subtle" />
+          </Button>
+        </div>
+        {loadingDetails || !settled ? (
+          <div className="flex items-center gap-2 p-2 text-ui-base text-foreground-subtle">
+            <LoaderCircle className="size-4 animate-spin" />
+            {intl.formatMessage({ id: "chat.changeSummary.rewindDialog.loading" })}
+          </div>
+        ) : !details ? (
+          <Button
+            variant="ghost"
+            className="w-full text-ui-base"
+            onClick={() => setRetryVersion((value) => value + 1)}
+          >
+            {intl.formatMessage({ id: "chat.changeSummary.retry" })}
+          </Button>
+        ) : (
+          <>
+            <ScrollFadeViewport
+              data-testid="status-git-files"
+              className="-mx-2 max-h-64 flex-none overscroll-y-contain px-2"
+            >
+              {items.map((item) => (
+                <button
+                  key={item.path}
+                  type="button"
+                  title={item.path}
+                  disabled={!item.patches.length || !context.onOpenCodeViewer}
+                  className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-ui-base hover:bg-hover disabled:cursor-default"
+                  onClick={() => openDiff(item, context)}
+                >
+                  <span className="min-w-0 flex-1 truncate">
+                    <FileDisplayInline
+                      path={item.path}
+                      options={{
+                        // 文件名组件默认 gap-1；胶囊内与 Git 行统一图标槽和文字起点。
+                        className: "inline-flex max-w-full items-center gap-2",
+                        basePath: context.workspacePath,
+                        showFilePath: true,
+                        fileNameClassName: "truncate text-ui-base font-normal text-foreground",
+                      }}
+                    />
+                  </span>
+                  {item.discontinuous ? (
+                    <span className="text-ui-xs text-foreground-subtle">
+                      {intl.formatMessage({ id: "chat.changeSummary.separateEdits" })}
+                    </span>
+                  ) : (
+                    <span className="shrink-0 text-ui-sm tabular-nums">
+                      <span className="text-diff-added">+{item.additions}</span>{" "}
+                      <span className="text-diff-removed">−{item.deletions}</span>
+                    </span>
+                  )}
+                </button>
+              ))}
+            </ScrollFadeViewport>
+          </>
+        )}
+      </div>
+    );
+  }
+
   return (
     <>
       <Collapsible
@@ -266,10 +373,16 @@ export function ConversationFileSummaryPanel({
                 )}
               />
               <span className="min-w-0 truncate font-medium">{filesChangedLabel}</span>
-              <span className="shrink-0 tabular-nums">
-                <span className="text-diff-added">+{summary.additions}</span>{" "}
-                <span className="text-diff-removed">-{summary.deletions}</span>
-              </span>
+              {summary.discontinuous ? (
+                <span className="text-ui-sm text-foreground-subtle">
+                  {intl.formatMessage({ id: "chat.changeSummary.separateEdits" })}
+                </span>
+              ) : (
+                <span className="shrink-0 tabular-nums">
+                  <span className="text-diff-added">+{summary.additions}</span>{" "}
+                  <span className="text-diff-removed">-{summary.deletions}</span>
+                </span>
+              )}
               {isReverted ? (
                 <span className="shrink-0 rounded-sm bg-input px-1.5 py-0.5 text-ui-xs text-foreground-subtle">
                   {intl.formatMessage({ id: "chat.changeSummary.reverted" })}

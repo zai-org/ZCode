@@ -200,6 +200,38 @@ describe("persistent command facts", () => {
     expect(store.settleSessionInput).not.toHaveBeenCalled();
   });
 
+  it("cold resume promotes an admitted compact using its durable timeline rather than discarding it", async () => {
+    const { store } = storeFixture();
+    const compact = {
+      id: "queue_command-timeline-part",
+      sessionID: sessionId,
+      kind: "compact",
+      delivery: "startNow",
+      payload: { intent: { sourceCommandId: "command-timeline-part" } },
+      admittedSequence: 5,
+      status: "admitted",
+      time: { created: 1, updated: 1 },
+    } satisfies SessionInputRecord;
+    const mark = vi.fn().mockResolvedValue(undefined);
+    store.markSessionInputPromoted = mark;
+    vi.mocked(store.listSessionInputs!).mockResolvedValue([compact]);
+    const facts = await loadPersistentCommandFacts(store, sessionId, {
+      discardAdmittedOnLoad: true,
+    });
+    expect(facts.timeline).toContainEqual({
+      commandId: "command-timeline-part",
+      status: "accepted",
+      revisionAtDecision: 0,
+    });
+    expect(facts.discarded).toEqual([]);
+    expect(mark).toHaveBeenCalledWith({
+      id: compact.id,
+      sessionID: sessionId,
+      promotedMessageID: "message-2",
+    });
+    expect(store.settleSessionInput).not.toHaveBeenCalled();
+  });
+
   it("saves deterministic child/timeline entries for restart lookup", async () => {
     const { savedEntries, store } = storeFixture();
     await savePersistentCommandFact(

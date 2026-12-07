@@ -135,6 +135,28 @@ SDK serializer 边界写回原 block
 标准 Anthropic SDK 当前只允许 thinking block 携带 signature，所以未来确有该 wire 行为时也只能重新设计 SDK 边界，
 不得生成缺失 signature，也不得补造空 thinking。
 
+### 3.5 Google Gemini thought signature（2026-12-01 立项）
+
+Gemini 的 generateContent 把 `thoughtSignature` 挂在 `functionCall` 与文字 part 上；当前轮的 `functionCall`
+缺少签名时，服务端返回 400（2026-12-01 经 OpenCode Go 实测）。Interactions 只在 thought step 上携带 `signature`。
+这是 §3.4 所说的“基于真实证据重新立项”，但只作用于两个 Google `api.type`；Z.ai 候选的结论不变。
+
+```text
+AI SDK part.providerMetadata.google（只取 google 命名空间）
+        |
+        v
+ModelToolCall / text_end 的 providerMetadata → Part.metadata.providerReplay.google
+        |
+        v
+持久化、恢复、compact 不丢失
+        |
+        v
+目标为 Google 协议且模型兼容时，写回 part.providerOptions.google
+```
+
+不生成签名，不主动写入占位值；跨模型时按现有兼容判断丢弃。完整规则见
+[Google Gemini 协议接入 §4](../../../../../apps/zcode-cli/docs/design/v2/model/google-gemini-protocols.md#4-签名链路)。
+
 ## 4. 输出 Token 上限兼容
 
 ### 4.1 删除 GitHub Copilot omit 特判
@@ -222,7 +244,8 @@ Off-Peak 的排队、Ticket 和失效重试属于访问该产品服务的执行�
 3. 官方版本安全校验按 `zhipu-account.mode` 与显式 Access 分派，并保持动态材料与运行状态不进入 Config；
 4. Off-Peak 启用事实是 `mode=off-peak`，字符串 marker 与现有运行状态机保持等价；
 5. DeepSeek 统一执行 canonical replay，不保留 synthetic empty-thinking 或 Compatibility Config；
-6. Z.ai text/tool signature 候选实现不采用；真实 wire 测试作为独立证据任务；
+6. Z.ai text/tool signature 候选实现不采用；真实 wire 测试作为独立证据任务。Google 协议的 text/tool 签名回放按
+   §3.5 实施，不扩展到其他协议；
 7. 删除 Snowflake 字段和专属请求改写，当前不支持 Snowflake；
 8. Adapter 不恢复通用 Compatibility Config、Registry 查询或 ID hardcode。
 

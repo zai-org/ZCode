@@ -488,6 +488,7 @@ export {
   classifyLocalSessionDirectory,
   createConfig,
   createConfigWithPluginMigrations,
+  resolveManagedWorktreeRoots,
   resolveWorkspaceHookTrustIdentityForWorkspace,
   resolveWorkspaceStorageDir,
   resolveZCodeDataBaseDir,

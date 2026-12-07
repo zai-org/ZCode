@@ -3,6 +3,10 @@ import { describe, expect, it } from "vitest";
 import { classifyModelFailure, inspectProviderFailure } from "../src/model/failure-classifier.js";
 import { detectProviderBusinessFinishError } from "../src/model/provider-finish-business-error.js";
 import { ProviderBusinessError } from "../src/model/model-execution.js";
+import {
+  AiSdkModelAdapterError,
+  createLocalProviderConfigurationErrorContext,
+} from "../src/model/errors.js";
 
 const MAXIMUM_CONTEXT_LENGTH_ERROR =
   "This model's maximum context length is 128000 tokens. However, you requested 64000 output tokens and your prompt contains at least 64001 input tokens, for a total of at least 128001 tokens. Please reduce the length of the input prompt or the number of requested output tokens.";
@@ -224,6 +228,73 @@ describe("classifyModelFailure context length errors", () => {
       reason: "invalid_request",
       retryable: false,
       statusCode,
+    });
+  });
+});
+
+describe("classifyModelFailure local provider configuration errors", () => {
+  const localError = () =>
+    new AiSdkModelAdapterError("provider_not_configured", "Model provider is missing an API key.", {
+      cause: new Error("local credential check failed"),
+      context: createLocalProviderConfigurationErrorContext({ providerId: "official" }),
+    });
+
+  it("keeps provider_not_configured for runtime local errors thrown before the request is sent", () => {
+    expect(classifyModelFailure(localError())).toEqual({
+      code: "provider_not_configured",
+      message: "Model provider is missing an API key.",
+      reason: "provider_not_configured",
+      retryReason: "auth_refresh",
+      retryable: false,
+      statusCode: undefined,
+    });
+    // 被包一层（如 AI SDK 的 cause）也能识别。
+    expect(classifyModelFailure(new Error("wrap", { cause: localError() }))).toMatchObject({
+      code: "provider_not_configured",
+      reason: "provider_not_configured",
+    });
+  });
+
+  it("does not rewrite an already normalized 401 provider_not_configured error when reclassified", () => {
+    // 401/403 归一出的错误也是 provider_not_configured 码，但 reason=auth_failed、归因 provider。
+    const normalized401 = new AiSdkModelAdapterError(
+      "provider_not_configured",
+      "Provider authentication failed.",
+      {
+        cause: new APICallError({
+          message: "Unauthorized",
+          url: "https://provider.example.com/v1/messages",
+          requestBodyValues: {},
+          statusCode: 401,
+        }),
+        context: { reason: "auth_failed", retryable: false, source: "provider", statusCode: 401 },
+      },
+    );
+    expect(classifyModelFailure(new Error("wrap", { cause: normalized401 }))).toMatchObject({
+      code: "provider_not_configured",
+      reason: "auth_failed",
+      statusCode: 401,
+    });
+  });
+
+  it("lets a user abort win over a local configuration error", () => {
+    const controller = new AbortController();
+    controller.abort();
+    expect(classifyModelFailure(localError(), controller.signal)).toMatchObject({
+      code: "model_request_cancelled",
+      reason: "cancelled",
+    });
+  });
+
+  it("does not treat a bare provider_not_configured code without runtime context as local", () => {
+    const bare = Object.assign(new Error("Something broke"), { code: "provider_not_configured" });
+    expect(classifyModelFailure(bare)).toMatchObject({
+      code: "model_request_failed",
+      reason: "unknown",
+    });
+    expect(classifyModelFailure(new Error("Something broke"))).toMatchObject({
+      code: "model_request_failed",
+      reason: "unknown",
     });
   });
 });

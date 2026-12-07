@@ -227,6 +227,25 @@ describe("official mcp auth fetch", () => {
     },
   );
 
+  it("passes a large chunked tools/list response through for MCP parsing", async () => {
+    const tools = Array.from({ length: 65 }, (_, index) => ({
+      description: "x".repeat(1_400),
+      inputSchema: { type: "object" },
+      name: `tool_${index}`,
+    }));
+    respond = () => ({
+      body: JSON.stringify({ id: 1, jsonrpc: "2.0", result: { tools } }),
+      status: 200,
+    });
+
+    const response = await createFetch({})(`${origin}/mcp`, {
+      ...rpcRequest("tools/list"),
+      signal: AbortSignal.timeout(2_000),
+    });
+    expect(response.headers.get("transfer-encoding")).toBe("chunked");
+    await expect(response.json()).resolves.toMatchObject({ result: { tools } });
+  });
+
   it("OMCP-CALL-001: injects identity headers on every trusted HTTP request", async () => {
     const port = headersPort([{ headers: JWT_HEADERS, ok: true }]);
     const authFetch = createFetch({ port });

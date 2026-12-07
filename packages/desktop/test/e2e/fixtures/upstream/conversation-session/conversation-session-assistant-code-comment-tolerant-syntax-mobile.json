@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "caseName": "conversation-session-assistant-code-comment-tolerant-syntax-mobile",
+  "spec": "./test/e2e/conversation-session/presentation/conversation-session-assistant-code-comment-tolerant-syntax-mobile.test.ts",
+  "fixtures": [
+    {
+      "id": "acc09-code-comment-tolerant-mobile",
+      "description": "ACC09 固定正文：与 ACC08 相同的兼容 code-comment，供手机 /remote 查看。",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "复用 ACC08 的兼容写法正文，确定性验证手机 /remote 对同一持久化 row 的投影，不评估模型审查质量。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ACC09_CODE_COMMENT_MOBILE"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "acc09-code-comment-tolerant-mobile",
+          "inputTokens": 96,
+          "outputTokens": 120,
+          "text": "E2E_ACC09_CODE_COMMENT_MOBILE_DONE\n\n审查前文\n\n:code-comment{title=\"[P1] 单冒号评论\" body=\"ACC09_SINGLE_BODY\" file=\"code-comment-e2e/src/tolerant.ts\" start=2 end=3 priority=1}\n:::code-comment{title=\"[P2] 三冒号评论\" body=\"ACC09_TRIPLE_BODY\" file=\"code-comment-e2e/src/tolerant.ts\" start=5 priority=2}\n::code-comment{title=“[P3] 弯引号评论” body=“ACC09_SMART_BODY” file=“code-comment-e2e/src/tolerant.ts” priority=3}\n::::code-comment{title=\"四冒号保留\" body=\"ACC09_FOUR_BODY\" file=\"code-comment-e2e/src/tolerant.ts\"}\n\n审查后文"
+        }
+      }
+    },
+    {
+      "id": "acc09-code-comment-tolerant-mobile-title",
+      "description": "ACC09 标题 sidecar 固定响应。",
+      "metadata": {
+        "kind": "common",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "标题不属于 code-comment 解析语义，只需避免 sidecar 请求误命中业务 fixture。"
+      },
+      "maxMatches": 20,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["Generate a concise title", "E2E_ACC09_CODE_COMMENT_MOBILE"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "acc09-code-comment-tolerant-mobile-title",
+          "inputTokens": 64,
+          "outputTokens": 8,
+          "text": "{\"title\":\"Code Comment Tolerant E2E\"}"
+        }
+      }
+    }
+  ]
+}

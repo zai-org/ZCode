@@ -109,6 +109,15 @@ function formatModelOverride(
   id: "remoteSync.subagents.builtInModel" | "remoteSync.subagents.targetModel",
   summary: DataSyncModelOverrideSummary,
 ): string {
+  // 「跟随主模型」没有具体模型，用专用文案。
+  if (summary.inheritParentModel) {
+    return formatMessage({
+      id:
+        id === "remoteSync.subagents.builtInModel"
+          ? "remoteSync.subagents.builtInModelFollowMain"
+          : "remoteSync.subagents.targetModelFollowMain",
+    });
+  }
   return summary.reasoningLevel
     ? formatMessage(
         { id: `${id}WithReasoning` },

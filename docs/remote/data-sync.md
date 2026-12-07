@@ -333,7 +333,8 @@ DataSyncDialog（Renderer）
 - 禁用状态存在 `<存储根>/v2/agents-state.json` 的 `disabledAgentIds`，键为 `user:user:<name 小写>`，不需要路径换算。新建项只在来源状态与目标端当前状态不一致时才写状态文件：来源禁用时加入该 ID，来源启用而目标端残留该 ID（例如以前删除的子智能体留下的）时删除该 ID。写入失败（例如状态文件损坏）时，删除本次新建的文件并标为失败。状态文件损坏时按全部启用读取，所以来源启用的新建项不写状态文件，照常新建。
 - 禁用状态按启用状态通用规则处理。
 - 内置智能体的模型覆盖（2026-11-02 增加，票 [20](../issues/data-sync/20-builtin-subagent-model-overrides.md)）：存在同一状态文件的 `builtInModelSelectionOverrides`，在本分类中和用户子智能体放在同一个列表里，不分组。插件智能体的模型覆盖（`pluginAgentModelSelectionOverrides`）属于本机状态，不同步。
-  - 每个有覆盖的内置智能体算一项。没有覆盖（继承默认）的内置智能体不是条目，所以本机继承默认时不列出该行，远端的覆盖保持不变（推送永不删除远端独有的条目）。远端要恢复继承默认，在设置页的 Scope 菜单中选中该设备后修改。
+  - 「跟随主模型」（2026-11-26 增加，字段 `builtInModelInheritParent`，见 [内置覆盖 spec](../subagents-built-in-model-overrides.md)）与具体模型覆盖互斥，随同一个条目推送：条目的内容为「模型覆盖」或「跟随主模型」二选一，哈希分别按规范化的 Model Selection 与固定的 `{inheritParentModel: true}` 计算；说明行显示「内置 · 跟随主模型」。导入时写入跟随主模型会同时删除该 agent 的覆盖，写入具体模型会同时把该 agent 从 `builtInModelInheritParent` 移除，其余字段原样保留。
+  - 每个有覆盖或「跟随主模型」的内置智能体算一项。状态为「默认」（两者都没有）的内置智能体不是条目，所以本机为「默认」时不列出该行，远端的覆盖保持不变（推送永不删除远端独有的条目）。远端要恢复继承默认，在设置页的 Scope 菜单中选中该设备后修改。
   - 对齐 key 是内置智能体的状态 ID（`built-in:built-in:<name 小写>`，与 `createAgentStateId` 相同），显示名为 `general-purpose` / `Explore`。key 带前缀，不会与用户子智能体的 key 相同。
   - 内容哈希按规范化后的 Model Selection（`providerId`、`modelId`、推理档位）计算，`list` 直接返回。读取时每项单独校验，与设置页、运行时的读取规则相同；状态文件缺失或损坏时按没有覆盖处理。
   - 行状态沿用通用规则：只在本机有覆盖为「推送」，两端相同为「已同步」，两端不同为「差异 · 内容不同」。

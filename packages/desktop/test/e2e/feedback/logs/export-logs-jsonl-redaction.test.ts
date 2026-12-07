@@ -122,6 +122,15 @@ const ROLLOUT_LINES = [
     },
     plain: { keep: "me", n: 1 },
   },
+  // CLI 日志的计数键：白名单与反馈上传、CLI 写盘共用 isTokenCountKeyName；不在白名单里的 *Tokens 仍脱敏。
+  {
+    usageInputTokens: 812345,
+    providerBaseTokenCount: 230001,
+    estimatedTokenCount: 24000,
+    inputTokenDetails: { noCacheTokens: 14345, cacheReadTokens: 798000 },
+    refreshTokens: NUMERIC_SECRET,
+    access_tokens: NUMERIC_SECRET,
+  },
 ];
 // JSON.stringify 写不出 2^53 以上的整数和 `1.50`，这一行直接写文本。
 const PRESERVED_LITERALS_LINE = `{"requestId":9223372036854775807,"ts":1.50,"__proto__":{"a":1},"password":"${PRESERVED_LITERALS_MARKER}"}`;
@@ -316,6 +325,15 @@ describe("导出日志 JSONL 脱敏", () => {
       credentials: [{ [REDACTED]: true }],
       secrets: { [REDACTED]: REDACTED, [`${REDACTED} (2)`]: REDACTED },
       plain: { keep: "me", n: 1 },
+    });
+    // CLI 计数键原样保留，同一行里不在白名单里的 refreshTokens、access_tokens 下的数字仍被替换。
+    expect(parsed[14]).toEqual({
+      usageInputTokens: 812345,
+      providerBaseTokenCount: 230001,
+      estimatedTokenCount: 24000,
+      inputTokenDetails: { noCacheTokens: 14345, cacheReadTokens: 798000 },
+      refreshTokens: REDACTED,
+      access_tokens: REDACTED,
     });
     // 重写的行里数字按原始字面量写回，`__proto__` 键不被原型 setter 吞掉。
     expect(lines[ROLLOUT_LINES.length]).toBe(

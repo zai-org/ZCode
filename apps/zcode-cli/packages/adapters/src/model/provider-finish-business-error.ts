@@ -2,6 +2,7 @@ import type { AiSdkProviderKind, ProviderBusinessErrorOptions } from "./model-ex
 import { isProviderCodeShaped, ProviderBusinessError } from "./model-execution.js";
 import { getHttpResponseStatus, getResponseHeaders } from "./failure-inspection.js";
 import { asRecord, stringProperty } from "./runner-record.js";
+import { isLocalProviderConfigurationError } from "./errors.js";
 
 const BIGMODEL_BRACKETED_BUSINESS_CODE_PATTERN = /^\[(\d{4})\](?=\[)/;
 const PROVIDER_BUSINESS_ERROR_WRAPPER_CODE = "PROVIDER_BUSINESS_ERROR";
@@ -17,6 +18,13 @@ export function detectProviderBusinessFinishError(
 ): ProviderBusinessError | undefined {
   const record = asRecord(options.source);
   if (!isFinishLikeRecord(record)) {
+    return undefined;
+  }
+
+  // 修复原因：fetch 在发请求前抛出的本地配置错误（如 API Key 为空或格式不对）会被 AI SDK
+  // 放进 stream error chunk；它自带 code=provider_not_configured，以前在这里被当成供应商业务码
+  // 重建成 ProviderBusinessError，丢掉 runtime 归因，最终分类成 model_request_failed / unknown。
+  if (isLocalProviderConfigurationError(record.error)) {
     return undefined;
   }
 
@@ -64,7 +72,10 @@ export function detectProviderBusinessFinishError(
 }
 
 function normalizeProviderKind(value: AiSdkProviderKind | string | undefined): AiSdkProviderKind {
-  return value === "openai" || value === "anthropic" || value === "openai-compatible"
+  return value === "openai" ||
+    value === "anthropic" ||
+    value === "openai-compatible" ||
+    value === "google"
     ? value
     : "openai-compatible";
 }

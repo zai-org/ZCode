@@ -28,7 +28,9 @@ const ELLIPSIS = "…";
  * 一次补全（docs/execution-engine.md「The engine's part」）。`code` 不是主代理写的、也不是
  * harness 拼的：它是**有效脚本**自己 lowering 出的 `holeBodies[siteId]`，与脚本其余部分走同样
  * 的两遍（按节点身份改写站点、再 transpile），所以现补与日后重放执行的是逐字节相同的文本。
- * 规格表与阶段表是有效脚本的：原表的超集，新站点都是这次补全写下的（run service 已校验）。
+ * 规格表、阶段表与 world.run 授权表是有效脚本的：原表的超集，新站点都是这次补全写下的
+ * （run service 已校验）。授权表尤其要换：补全的函数体里可以第一次出现 world.run，它在种子
+ * 脚本的表里没有，不换就会被引擎按未声明拒绝（修 bug 2026-12-01 的同时保住补全路径）。
  * 引擎不解析站点 id：留白 id 是名字键，对引擎只是一个串。
  */
 export interface HoleFill {
@@ -41,6 +43,8 @@ export interface HoleFill {
   askSpecs: ReadonlyMap<string, AskSpec>;
   /** 有效脚本的站点 → 词法出生阶段表。 */
   sitePhases: ReadonlyMap<string, string>;
+  /** 有效脚本声明的 world.run 命令集（原命令集的超集）。 */
+  worldRunCommands: ReadonlySet<string>;
   /** 有效脚本的阶段表，留白按名字占位（`hole-filled` 原样携带）。 */
   phaseNames: string[];
   /** `phaseNames` 里仍未补全的留白下标。 */
@@ -194,9 +198,9 @@ export function reachHole(
 }
 
 /**
- * `fillHole` 的方法体（docs/execution-engine.md「The engine's part」）：一个同步步骤里——换规格表
- * 与阶段表（调用方负责，见 `swapTables`）、写有效脚本、记 `hole-filled`、记住代码、放行停驻的
- * 每一个分支。两条 no-op 不写不发。
+ * `fillHole` 的方法体（docs/execution-engine.md「The engine's part」）：一个同步步骤里——换规格表、
+ * 阶段表与 world.run 授权表（调用方负责，见 `swapTables`）、写有效脚本、记 `hole-filled`、记住代码、
+ * 放行停驻的每一个分支。两条 no-op 不写不发。
  */
 export function fillHole(
   state: EngineState,
@@ -205,11 +209,12 @@ export function fillHole(
   swapTables: (
     askSpecs: ReadonlyMap<string, AskSpec>,
     sitePhases: ReadonlyMap<string, string>,
+    worldRunCommands: ReadonlySet<string>,
   ) => void,
 ): FillHoleResult {
   if (state.isRunSettled()) return { ok: false, reason: "settled" };
   if (!holes.isWaitingOrFilled(fill.siteId)) return { ok: false, reason: "not_waiting" };
-  swapTables(fill.askSpecs, fill.sitePhases);
+  swapTables(fill.askSpecs, fill.sitePhases, fill.worldRunCommands);
   state.journal.updateRunScript(state.runId, fill.script.text, fill.script.hash);
   const filledAt = holes.clock();
   state.record({

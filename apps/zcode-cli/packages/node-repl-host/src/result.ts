@@ -15,6 +15,7 @@ import {
   type NodeReplStructuredResult,
 } from "@zcode/core/repl";
 import type { NodeReplCallFacts } from "./call-ledger/contract.js";
+import { BARE_REFERENCE_REMINDER } from "./tool-contract.js";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 
 type EmbeddedContentBlock = CallToolResult["content"][number];
@@ -107,6 +108,23 @@ const NO_CALL_FACTS: NodeReplCallFacts = {
   computerUse: false,
 };
 
+// 裸引用提醒的触发名单。每次 js 调用都是新 kernel，模型却把别的调用里的绑定当成还在，直接写
+// `tab.screenshot()` 或 `agent.browsers.getForUrl(...)`。agent 是两个官方 SDK 经 bootstrap 装上的根句柄，
+// browser、tab 是 Browser Use skill 在调用内取得的句柄，app 是 Computer Use skill 在调用内取得的句柄。
+// 两个 skill 的句柄都要在名单里：漏掉一个，那个能力“bootstrap 之后忘了取句柄”的调用就没有提醒。
+// 只认 ReferenceError：它证明抛错时这个绑定在本次 kernel 里确实不存在，提醒因此总是成立。
+// 不认 TypeError——`Cannot read properties of undefined (reading 'x')` 只带成员名、不带接收者，分不清
+// “没 bootstrap”和“bootstrap 之后局部值为空”；后者是 skill 的正常分支（例如没有匹配的 tab），贴提醒会让
+// 模型白跑一次 bootstrap。未 bootstrap 的 `agent.browsers.getForUrl(...)` 抛的本来就是 ReferenceError。
+const BARE_HANDLE_NAMES = new Set(["agent", "tab", "browser", "app"]);
+
+/** V8 对未声明标识符抛 `ReferenceError`，消息为 `<标识符> is not defined`；文法变化时只是提醒失效。 */
+function isBareHandleReference(error: { name: string; message: string }): boolean {
+  if (error.name !== "ReferenceError") return false;
+  const identifier = /^(.*) is not defined$/.exec(error.message)?.[1]?.trim();
+  return identifier !== undefined && BARE_HANDLE_NAMES.has(identifier);
+}
+
 /**
  * 组装 MCP 工具结果。run 来自 Worker 的结果消息，cell 能冒充它，所以只当作内容；
  * 可信 key 只取主线程账本记下的 facts（20-node-repl-call-ledger.md「结果组装」）。
@@ -163,6 +181,9 @@ export function toMcpRunResult(
     // 模型结果文本的分析链路无法区分成功与失败。返回 error.message 和失败工具的恢复说明，
     // 通用 bridge 根据 isError 投影稳定标记，错误类型、堆栈和失败前日志继续省略。
     textParts.push(run.error.message);
+    // 提醒紧跟错误之后：结果尾部就是模型写下一次调用的位置。只由这一种错误触发，成功结果和其他错误不追加。
+    // 文案是常量、不拼错误消息；cell 自己抛同形状的错误最多让它出现一次，不涉及账本里的可信事实。
+    if (isBareHandleReference(run.error)) textParts.push(BARE_REFERENCE_REMINDER);
   } else {
     if (run.logs) textParts.push(run.logs);
     if (structuredResults.length === 0 && run.result !== undefined && !embedded) {

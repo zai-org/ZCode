@@ -396,8 +396,32 @@ export const turnAdmissionTelemetrySchema = z
   .strict();
 export type TurnAdmissionTelemetry = z.infer<typeof turnAdmissionTelemetrySchema>;
 
+/**
+ * 失败轮的归因：来自 TurnError 的 error.attribution，供 message_completion 拆分失败原因。
+ * 规格：docs/monitoring/conversation-telemetry-v4.md「失败轮归因」。
+ *
+ * 兼容性：与 turn.admission 相同，绝不能扩展 strict 的 turn.terminal 分支——旧 App 解析到未知
+ * 字段会丢掉整条终态事实，连 message_completion 都不上报；走独立通知，旧 App 不认识即忽略。
+ * 与同一 TurnError 产生的 turn.terminal 共用 eventId，必须在它之前沿同一连接发送。
+ * 只带低基数的结构化字段，不带错误原文、header、URL 或正文。
+ */
+export const turnFailureTelemetrySchema = z
+  .object({
+    ...factBaseFields,
+    kind: z.literal("turn.failure"),
+    /** ModelFailureReason 或 core 归因（如 empty_model_response、content_filter）。 */
+    errorReason: z.string().min(1).max(64).optional(),
+    /** 上游 HTTP 状态码。 */
+    errorStatusCode: z.number().int().min(100).max(599).optional(),
+    /** 供应商业务错误码（如 1113、1302）。 */
+    providerErrorCode: z.string().min(1).max(64).optional(),
+  })
+  .strict();
+export type TurnFailureTelemetry = z.infer<typeof turnFailureTelemetrySchema>;
+
 /** App 内部合流类型，不是 conversationTelemetryFact 的 wire union。 */
 export type ConversationTelemetryInput =
   | ConversationTelemetryFact
   | ModelRequestMetricsFact
-  | TurnAdmissionTelemetry;
+  | TurnAdmissionTelemetry
+  | TurnFailureTelemetry;

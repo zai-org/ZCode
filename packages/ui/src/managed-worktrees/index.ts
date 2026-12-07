@@ -9,7 +9,7 @@ export {
   type ForkDestinationValue,
 } from "./managedWorktreeContexts.js";
 export { formatManagedWorktreeError } from "./managedWorktreeErrors.js";
-export { formatWorktreeLabel } from "./worktreeLabel.js";
+export { formatWorktreeLabel, getWorktreeId } from "./worktreeLabel.js";
 export { useWorktreeSupport, type WorktreeSupport } from "./useWorktreeSupport.js";
 export {
   useManagedWorktreeCreations,
@@ -20,3 +20,7 @@ export {
   useTaskWorktreePlacement,
   type TaskWorktreePlacement,
 } from "./useTaskWorktreePlacement.js";
+export {
+  WorktreesSettingsSection,
+  type WorktreesSettingsSectionProps,
+} from "./WorktreesSettingsSection.js";

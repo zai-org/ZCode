@@ -32,7 +32,7 @@
         "kind": "main",
         "source": "synthetic",
         "timingPolicy": "fast-text",
-        "syntheticReason": "MP13 只需要两轮稳定完成的会话以产生 task_completed；固定回复，不验证模型文本质量。"
+        "syntheticReason": "MP13/MP14 只需要稳定完成的会话轮次以产生 task_completed；固定回复，不验证模型文本质量。"
       },
       "match": {
         "method": "POST",

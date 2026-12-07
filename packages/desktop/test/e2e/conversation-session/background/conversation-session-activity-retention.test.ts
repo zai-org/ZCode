@@ -36,7 +36,7 @@ describe("Activity retention desktop candidate", () => {
     await clearAppData();
   });
 
-  it("保留真实后台结果，下一轮收起明细，无目录时隐藏，刷新保持隐藏", async function () {
+  it("保留真实后台结果，空轮保留数量与明细，新活动切换批次，刷新保持", async function () {
     this.timeout(240000);
     await prepareV4ConversationE2E();
     // 系统语言可能为日/韩/俄文；先固定真实界面语言，避免正确状态文案被中英文正则误判。
@@ -70,13 +70,12 @@ describe("Activity retention desktop candidate", () => {
       const ended = `${panel} [data-activity-result="${result}"]`;
       await $(ended).waitForDisplayed({ timeout: 60000 });
       expect(await $(trigger).isDisplayed()).toBe(true);
-      // 成功／失败的主标签表示状态，次要位只显示对应数量；停止沿用原摘要。
-      expect(await $(`${trigger} [data-status-capsule-secondary]`).getText()).toBe(
-        state === "STOP" ? "Stopped" : "1",
+      const expectedSummary =
+        state === "DONE" ? "Finished 1" : state === "STOP" ? "Finished" : "Finished 1 · Failed 1";
+      expect(await $(trigger).getAttribute("aria-label")).toBe(expectedSummary);
+      expect(await $(`${trigger} [data-activity-summary-state="stopped"]`).isExisting()).toBe(
+        false,
       );
-      if (state !== "STOP") {
-        expect(await $(trigger).getText()).toContain(state === "DONE" ? "Completed" : "Failed");
-      }
       expect(await $(`${ended} [data-testid^="v4-background-work-cancel-"]`).isExisting()).toBe(
         false,
       );
@@ -90,6 +89,16 @@ describe("Activity retention desktop candidate", () => {
       expect(await $(ended).getText()).toBe(frozenText);
       await browser.saveScreenshot(
         join(process.env.ZCODE_E2E_ARTIFACT_DIR!, `activity-${state}.png`),
+      );
+      await browser.keys("Escape");
+      await $(panel).waitForDisplayed({ reverse: true });
+      await $(trigger).moveTo();
+      // role=tooltip 位于 Radix 的隐藏读屏节点；WebDriver 应检查可见提示容器。
+      const hint = $('[data-slot="tooltip-content"]');
+      await hint.waitForDisplayed();
+      await expect(hint).toHaveText(expectedSummary);
+      await browser.saveScreenshot(
+        join(process.env.ZCODE_E2E_ARTIFACT_DIR!, `activity-${state}-hint.png`),
       );
       await browser.keys("Escape");
       if (state === "DONE") {
@@ -159,7 +168,8 @@ describe("Activity retention desktop candidate", () => {
       }
       const next = `E2E_ACTIVITY_CLEAR_${state}`;
       await sendV4PromptAndWaitAccepted(next, next, "下一条消息未被接纳");
-      await $(trigger).waitForExist({ reverse: true, timeout: 30000 });
+      await $(trigger).waitForDisplayed({ timeout: 30000 });
+      expect(await $(trigger).getAttribute("aria-label")).toBe(expectedSummary);
       expect(await $(panel).isExisting()).toBe(false);
       await waitForV4ConversationState((s) => s.state !== "streaming", "清除消息未结束", 60000);
       await browser.refresh();
@@ -168,7 +178,7 @@ describe("Activity retention desktop candidate", () => {
         { timeout: 30000 },
       );
       await waitForV4ConversationState((s) => s.state !== "streaming", "刷新快照未恢复", 30000);
-      expect(await $(trigger).isExisting()).toBe(false);
+      expect(await $(trigger).getAttribute("aria-label")).toBe(expectedSummary);
     }
   });
 });

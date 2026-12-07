@@ -51,7 +51,7 @@ function fixture(
       modelStreaming: "off",
       titleGeneration: { enabled: false },
       systemPrompt: "Test tool announcements.",
-      toolAllowlist: ["ToolSearch", "Read", "TaskOutput", LATE_TOOL],
+      toolAllowlist: ["ToolSearch", "Read", "TaskStop", LATE_TOOL],
       ...config,
     },
     { eventStore: createTestSessionEventStore(), modelFactory: (input) => wrap(factory(input)) },
@@ -146,7 +146,7 @@ it("rebuilds the full continuation catalog before manual compact returns", async
   await runtime.executeTurn("/compact");
   expect(announcements(internal)).toHaveLength(1);
   expect(announcements(internal)[0]?.metadata?.toolSearchAnnouncement).toEqual({
-    addedNames: ["TaskOutput"],
+    addedNames: ["TaskStop"],
     removedNames: [],
     readdedNames: [],
   });
@@ -203,14 +203,14 @@ it("derives summary request tools from the summarized history, not the kept tail
   );
   await runtime.executeTurn("setup one");
   await runtime.executeTurn("setup two");
-  // TaskOutput 只在最后一组（保留段）里被发现，摘要请求的消息不含这次搜索。
+  // TaskStop 只在最后一组（保留段）里被发现，摘要请求的消息不含这次搜索。
   internal.messageHistory.addEntries([
     {
       message: {
         role: "assistant",
         content: "",
         toolCalls: [
-          { id: "search-kept", name: "ToolSearch", input: { query: "select:TaskOutput" } },
+          { id: "search-kept", name: "ToolSearch", input: { query: "select:TaskStop" } },
         ],
       },
     },
@@ -219,7 +219,7 @@ it("derives summary request tools from the summarized history, not the kept tail
         role: "tool",
         toolName: "ToolSearch",
         toolCallId: "search-kept",
-        content: [{ type: "tool_reference", toolName: "TaskOutput" }],
+        content: [{ type: "tool_reference", toolName: "TaskStop" }],
       },
     },
   ]);
@@ -228,9 +228,9 @@ it("derives summary request tools from the summarized history, not the kept tail
   });
   expect(result.outcome).toBe("compacted");
   const summaryRequest = requests.find(isCompact)!;
-  expect(requestText(summaryRequest.messages)).not.toContain("select:TaskOutput");
+  expect(requestText(summaryRequest.messages)).not.toContain("select:TaskStop");
   // 已发现工具只按本次请求的消息计算：保留段里发现的工具不进入摘要请求。
-  expect(summaryRequest.tools?.map((tool) => tool.name)).not.toContain("TaskOutput");
+  expect(summaryRequest.tools?.map((tool) => tool.name)).not.toContain("TaskStop");
   expect(summaryRequest.tools?.map((tool) => tool.name)).toContain("ToolSearch");
 });
 
@@ -263,7 +263,7 @@ it.each(["auto", "reactive"] as const)(
     await runtime.executeTurn("setup one");
     await runtime.executeTurn("setup two");
     addLateTool(internal);
-    const options = { toolDisallowlist: ["TaskOutput"] };
+    const options = { toolDisallowlist: ["TaskStop"] };
     await runtime.executeTurn("continue task", undefined, options);
     expect(compact).toHaveBeenCalledOnce();
     const result = await compact.mock.results[0]!.value;
@@ -295,7 +295,7 @@ it.each(["off", "on"] as const)(
           });
         return done();
       },
-      { modelStreaming, toolAllowlist: ["ToolSearch", "Read", "TaskOutput", "TodoRead"] },
+      { modelStreaming, toolAllowlist: ["ToolSearch", "Read", "TaskStop", "TodoRead"] },
     );
     const registry = internal.getToolRegistry();
     const todo = registry.get("TodoRead")!;
@@ -310,12 +310,12 @@ it.each(["off", "on"] as const)(
     expect(compact).toHaveBeenCalledOnce();
     expect(announcements(internal).map((e) => e.metadata?.toolSearchAnnouncement)).toEqual([
       { addedNames: ["TodoRead"], removedNames: [], readdedNames: [] },
-      { addedNames: ["TaskOutput"], removedNames: [], readdedNames: [] },
+      { addedNames: ["TaskStop"], removedNames: [], readdedNames: [] },
     ]);
     for (let iteration = 0; iteration < 2; iteration++) {
       const request = requests.at(-1)!;
       const text = requestText(request.messages);
-      for (const name of ["TaskOutput", "TodoRead"]) {
+      for (const name of ["TaskStop", "TodoRead"]) {
         expect(text.split("\n").filter((line) => line === name)).toHaveLength(1);
         expect(request.tools?.some((t) => t.name === name)).toBe(false);
       }
@@ -332,41 +332,41 @@ it("keeps resident tools available and announces actual removal and restoration 
   const { runtime, internal, requests } = fixture();
   addLateTool(internal);
   const registry = internal.getToolRegistry();
-  const taskOutput = registry.get("TaskOutput")!;
+  const taskStop = registry.get("TaskStop")!;
   await runtime.executeTurn("start");
   registry.register(
-    { ...taskOutput, metadata: { ...taskOutput.metadata, alwaysLoad: true } },
+    { ...taskStop, metadata: { ...taskStop.metadata, alwaysLoad: true } },
     { silentDuplicateWarning: true },
   );
   internal.invalidateToolCache();
   await runtime.executeTurn("use resident tools");
   expect(announcements(internal)).toHaveLength(1);
-  expect(requests.at(-1)?.tools?.find((t) => t.name === "TaskOutput")).toBeDefined();
+  expect(requests.at(-1)?.tools?.find((t) => t.name === "TaskStop")).toBeDefined();
   expect(
-    requests.at(-1)?.tools?.find((t) => t.name === "TaskOutput")?.deferLoading,
+    requests.at(-1)?.tools?.find((t) => t.name === "TaskStop")?.deferLoading,
   ).toBeUndefined();
   expect(requestText(requests.at(-1)!.messages)).not.toContain("no longer available");
-  registry.register(taskOutput, { silentDuplicateWarning: true });
+  registry.register(taskStop, { silentDuplicateWarning: true });
   internal.invalidateToolCache();
   await runtime.executeTurn("use deferred tools");
   expect(announcements(internal)).toHaveLength(1);
-  expect(requests.at(-1)?.tools?.some((t) => t.name === "TaskOutput")).toBe(false);
-  registry.unregister("TaskOutput");
+  expect(requests.at(-1)?.tools?.some((t) => t.name === "TaskStop")).toBe(false);
+  registry.unregister("TaskStop");
   internal.invalidateToolCache();
   await runtime.executeTurn("use remaining tools");
   expect(announcements(internal).at(-1)?.metadata?.toolSearchAnnouncement).toEqual({
     addedNames: [],
-    removedNames: ["TaskOutput"],
+    removedNames: ["TaskStop"],
     readdedNames: [],
   });
-  registry.register(taskOutput);
+  registry.register(taskStop);
   internal.invalidateToolCache();
   await runtime.executeTurn("use restored tools");
   expect(announcements(internal)).toHaveLength(3);
   expect(announcements(internal).at(-1)?.metadata?.toolSearchAnnouncement).toEqual({
-    addedNames: ["TaskOutput"],
+    addedNames: ["TaskStop"],
     removedNames: [],
-    readdedNames: ["TaskOutput"],
+    readdedNames: ["TaskStop"],
   });
   expect(requestText(requests.at(-1)!.messages)).toContain("available again");
   await runtime.executeTurn("stable turn");
@@ -408,7 +408,7 @@ it.each(["off", "on"] as const)(
       {
         modelStreaming,
         toolSearch: { mode: "local" },
-        toolAllowlist: ["ToolSearch", "DeferredToolCall", "Read", "TaskOutput", LATE_TOOL],
+        toolAllowlist: ["ToolSearch", "DeferredToolCall", "Read", "TaskStop", LATE_TOOL],
       },
     );
     await runtime.executeTurn("start");

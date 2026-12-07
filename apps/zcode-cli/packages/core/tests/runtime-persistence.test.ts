@@ -144,6 +144,85 @@ function registerShellSnapshotProbe(
 }
 
 describe("AgentRuntime session persistence", () => {
+  it.each(["anchor", "journal", "clear", "unsupported-store"] as const)(
+    "rewinds goal input using the %s recovery boundary",
+    async (recovery) => {
+      const sessionId = createSessionId(`goal-rewind-${recovery}`);
+      const store = createRecordingSessionStore();
+      const eventStore = createTestSessionEventStore();
+      const runtime = createTestAgentRuntime(
+        sessionId,
+        { mode: "build" },
+        {
+          eventStore,
+          sessionStore: store,
+        },
+      );
+      await runtime.ensureSessionPersistedForExternalActivity("goal rewind test");
+      const before = await store.setTarget({
+        sessionID: sessionId,
+        objective: "prior goal",
+        status: "active",
+      });
+      const replacement = await store.setTarget({
+        sessionID: sessionId,
+        objective: "replacement goal",
+        status: "active",
+      });
+      const inputId = await runtime.recordExternalUserPrompt("/goal replacement goal", {
+        ...(recovery === "anchor" ? { goalBefore: before } : {}),
+        intent: {
+          kind: "sendGoalCommand",
+          sourceCommandId: "goal-input",
+          queueItemId: "goal-input",
+          clientId: "test",
+          text: "replacement goal",
+          admissionSeq: 1,
+          admittedAt: 1,
+          requestedDelivery: "startNow",
+          admittedDelivery: "startNow",
+        },
+      });
+      if (recovery === "journal") {
+        await eventStore.append(
+          createSessionEvent(SessionEventType.TargetChanged, sessionId, {
+            action: "set",
+            source: "command",
+            target: replacement,
+            previousTarget: before,
+          }),
+        );
+      }
+      const commit = vi.fn<NonNullable<SessionStorePort["commitConversationRewind"]>>(
+        async (input) => {
+          await store.setRevert(input);
+          // Adapter's atomic write and paused normalization have independent SQLite coverage.
+          return input.restoreGoal ? { ...input.restoreGoal, status: "paused" } : null;
+        },
+      );
+      if (recovery !== "unsupported-store") store.commitConversationRewind = commit;
+      const result = await runtime.executeTurn(`/rewind conversation ${inputId}`);
+      if (recovery === "unsupported-store") {
+        expect(result.response).toContain("cannot restore the previous goal atomically");
+        expect((await store.getSession(sessionId))?.revert).toBeUndefined();
+        expect(result.events.some((event) => event.type === SessionEventType.RewindTriggered)).toBe(
+          false,
+        );
+      } else {
+        expect(commit).toHaveBeenCalledWith(
+          expect.objectContaining({
+            sessionID: sessionId,
+            restoreGoal: recovery === "clear" ? null : expect.objectContaining(before),
+          }),
+        );
+        expect((await store.getSession(sessionId))?.revert?.targetMessageID).toBe(inputId);
+        expect(result.events.some((event) => event.type === SessionEventType.RewindTriggered)).toBe(
+          true,
+        );
+      }
+    },
+  );
+
   it.each([true, false])(
     "preserves Plan reminder cadence and exit boundaries across cold resume with MCS=%s",
     async (mcs) => {

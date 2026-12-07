@@ -10,7 +10,7 @@ import {
   TID_TERMINAL_TOGGLE,
   testId,
 } from "@zcode/shared/test-ids";
-import { clearAppData, clickTestIdByDom } from "#e2e/helpers/desktop-app";
+import { clearAppData, clickTestIdByDom, pinE2ELocale } from "#e2e/helpers/desktop-app";
 import { prepareV4ConversationE2E } from "#e2e/helpers/v4-conversation";
 
 // MODE-01/02/03：只操作应用 UI 和本地 PTY，不发送模型请求。
@@ -18,6 +18,8 @@ describe("办公与编程模式 M1", () => {
   let telemetryFetch: Awaited<ReturnType<typeof browser.electron.mock>>;
   before(async () => {
     await prepareV4ConversationE2E({ skipProvider: true });
+    // 用例按中文可见文案操作，不能依赖上一个 worker 或系统的默认语言。
+    await pinE2ELocale("zh-CN");
     await switchMode("coding");
     telemetryFetch = await browser.electron.mock("net", "fetch");
     await telemetryFetch.mockResolvedValue({ ok: true, status: 204 });

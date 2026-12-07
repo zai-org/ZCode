@@ -14,7 +14,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu.js";
-import { useServices } from "@/hooks/useServices.js";
+import { useOptionalBaseWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { logger } from "@/logger.js";
 import { cn } from "@/components/lib/utils.js";
@@ -62,12 +62,15 @@ export function WorktreeToggle({
  */
 export function WorktreeBranchPicker({
   projectId,
+  workspaceIdentity,
   selectedRef,
   currentBranchLabel,
   onSelect,
   className,
 }: {
   projectId: string;
+  /** 远程项目的 workspace identity：router 据此把请求转发到项目所在设备（§3.13）。 */
+  workspaceIdentity?: string;
   /** null = 当前 HEAD。 */
   selectedRef: string | null;
   /** 主目录当前分支名（来自 Git 摘要），用于 selectedRef 为 null 时的显示。 */
@@ -77,23 +80,27 @@ export function WorktreeBranchPicker({
   className?: string;
 }) {
   const { intl } = useZCodeIntl();
-  const { managedWorktreeService } = useServices();
+  // router 只在桌面 base attachment 上；远程 workspace 的服务集合不提供 managed-worktrees（§6.1）。
+  const managedWorktreeService = useOptionalBaseWorkspaceServices()?.managedWorktreeService;
   const [open, setOpen] = useState(false);
   const [refs, setRefs] = useState<ManagedWorktreeStartRefs | null>(null);
+  const identity = workspaceIdentity?.trim() || undefined;
 
   useEffect(() => {
     if (!open || !managedWorktreeService) return;
     let disposed = false;
-    void managedWorktreeService.listStartRefs({ projectId }).then(
-      (next) => {
-        if (!disposed) setRefs(next);
-      },
-      (error: unknown) => logger.warn("[worktree] 读取分支候选失败", { error }),
-    );
+    void managedWorktreeService
+      .listStartRefs({ projectId, ...(identity ? { workspaceIdentity: identity } : {}) })
+      .then(
+        (next) => {
+          if (!disposed) setRefs(next);
+        },
+        (error: unknown) => logger.warn("[worktree] 读取分支候选失败", { error }),
+      );
     return () => {
       disposed = true;
     };
-  }, [managedWorktreeService, open, projectId]);
+  }, [identity, managedWorktreeService, open, projectId]);
 
   const head = refs?.head ?? null;
   const headLabel = head

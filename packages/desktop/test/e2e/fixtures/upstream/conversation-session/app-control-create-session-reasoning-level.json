@@ -1,0 +1,602 @@
+{
+  "version": 1,
+  "caseName": "app-control-create-session-reasoning-level",
+  "spec": "./test/e2e/conversation-session/session-control/app-control-create-session-reasoning-level.test.ts",
+  "fixtures": [
+    {
+      "id": "sct09-title",
+      "description": "SCT09 sct09-title",
+      "metadata": {
+        "kind": "common",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["Generate a concise title", "E2E_SCT09"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "{\"title\":\"E2E_SCT09\"}"
+        }
+      }
+    },
+    {
+      "id": "sct09-caller-ready",
+      "description": "SCT09 sct09-caller-ready",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_SCT09_CALLER", "E2E_READONLY_TOOL_FILE_CONTENT"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "maxMatches": 1,
+      "response": {
+        "statusCode": 200,
+        "text": "upstream-e2e-ok"
+      }
+    },
+    {
+      "id": "sct09-projects",
+      "description": "SCT09 sct09-projects",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_SCT09_ACTION_PROJECTS:"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "maxMatches": 1,
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "ListProjects",
+          "id": "toolu_sct09_projects",
+          "input": {
+            "query": "ZCodeProject"
+          }
+        }
+      }
+    },
+    {
+      "id": "sct09-projects-returned",
+      "description": "SCT09 sct09-projects-returned",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_SCT09_ACTION_PROJECTS:", "toolu_sct09_projects"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "maxMatches": 1,
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "SCT09_PROJECTS_RETURNED"
+        }
+      }
+    },
+    {
+      "id": "sct09-models",
+      "description": "SCT09 sct09-models",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_SCT09_ACTION_MODELS:"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "maxMatches": 1,
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "ListModels",
+          "id": "toolu_sct09_models",
+          "input": {}
+        }
+      }
+    },
+    {
+      "id": "sct09-models-returned",
+      "description": "SCT09 sct09-models-returned",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_SCT09_ACTION_MODELS:", "toolu_sct09_models"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "maxMatches": 1,
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "SCT09_MODELS_RETURNED"
+        }
+      }
+    },
+    {
+      "id": "sct09-create_low",
+      "description": "SCT09 sct09-create_low",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_SCT09_ACTION_CREATE_LOW:"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "maxMatches": 1,
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "CreateSession",
+          "id": "toolu_sct09_create_low",
+          "input": {
+            "project": "{{appControlResult:toolu_sct09_projects.projects.0.project}}",
+            "prompt": "E2E_SCT09_LOW_TARGET",
+            "model": "e2e-claude-runtime-catalog/claude-opus-4-8$low"
+          }
+        }
+      }
+    },
+    {
+      "id": "sct09-create_low-returned",
+      "description": "SCT09 sct09-create_low-returned",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_SCT09_ACTION_CREATE_LOW:", "toolu_sct09_create_low"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "maxMatches": 1,
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "SCT09_CREATE_LOW_RETURNED"
+        }
+      }
+    },
+    {
+      "id": "sct09-target-low",
+      "description": "SCT09 sct09-target-low",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_SCT09_LOW_TARGET"],
+        "lastUserMessageExcludes": ["E2E_SCT09_ACTION_"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "maxMatches": 1,
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "SCT09_LOW_TARGET_DONE"
+        }
+      }
+    },
+    {
+      "id": "sct09-create_omit",
+      "description": "SCT09 sct09-create_omit",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_SCT09_ACTION_CREATE_OMIT:"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "maxMatches": 1,
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "CreateSession",
+          "id": "toolu_sct09_create_omit",
+          "input": {
+            "project": "{{appControlResult:toolu_sct09_projects.projects.0.project}}",
+            "prompt": "E2E_SCT09_OMIT_TARGET"
+          }
+        }
+      }
+    },
+    {
+      "id": "sct09-create_omit-returned",
+      "description": "SCT09 sct09-create_omit-returned",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_SCT09_ACTION_CREATE_OMIT:", "toolu_sct09_create_omit"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "maxMatches": 1,
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "SCT09_CREATE_OMIT_RETURNED"
+        }
+      }
+    },
+    {
+      "id": "sct09-target-omit",
+      "description": "SCT09 sct09-target-omit",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_SCT09_OMIT_TARGET"],
+        "lastUserMessageExcludes": ["E2E_SCT09_ACTION_"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "maxMatches": 1,
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "SCT09_OMIT_TARGET_DONE"
+        }
+      }
+    },
+    {
+      "id": "sct09-create_bare",
+      "description": "SCT09 sct09-create_bare",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_SCT09_ACTION_CREATE_BARE:"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "maxMatches": 1,
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "CreateSession",
+          "id": "toolu_sct09_create_bare",
+          "input": {
+            "project": "{{appControlResult:toolu_sct09_projects.projects.0.project}}",
+            "prompt": "E2E_SCT09_BARE_TARGET",
+            "model": "claude-opus-4-8$medium"
+          }
+        }
+      }
+    },
+    {
+      "id": "sct09-create_bare-returned",
+      "description": "SCT09 sct09-create_bare-returned",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_SCT09_ACTION_CREATE_BARE:", "toolu_sct09_create_bare"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "maxMatches": 1,
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "SCT09_CREATE_BARE_RETURNED"
+        }
+      }
+    },
+    {
+      "id": "sct09-target-bare",
+      "description": "SCT09 sct09-target-bare",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_SCT09_BARE_TARGET"],
+        "lastUserMessageExcludes": ["E2E_SCT09_ACTION_"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "maxMatches": 1,
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "SCT09_BARE_TARGET_DONE"
+        }
+      }
+    },
+    {
+      "id": "sct09-create_bare_dup",
+      "description": "SCT09 sct09-create_bare_dup",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_SCT09_ACTION_CREATE_BARE_DUP:"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "maxMatches": 1,
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "CreateSession",
+          "id": "toolu_sct09_create_bare_dup",
+          "input": {
+            "project": "{{appControlResult:toolu_sct09_projects.projects.0.project}}",
+            "prompt": "SCT09_DUP_TARGET",
+            "model": "deepseek-v4-pro$high"
+          }
+        }
+      }
+    },
+    {
+      "id": "sct09-create_bare_dup-returned",
+      "description": "SCT09 sct09-create_bare_dup-returned",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_SCT09_ACTION_CREATE_BARE_DUP:", "toolu_sct09_create_bare_dup"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "maxMatches": 1,
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "SCT09_CREATE_BARE_DUP_RETURNED"
+        }
+      }
+    },
+    {
+      "id": "sct09-create_default",
+      "description": "SCT09 sct09-create_default",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_SCT09_ACTION_CREATE_DEFAULT:"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "maxMatches": 1,
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "CreateSession",
+          "id": "toolu_sct09_create_default",
+          "input": {
+            "project": "{{appControlResult:toolu_sct09_projects.projects.0.project}}",
+            "prompt": "E2E_SCT09_DEFAULT_TARGET",
+            "model": "e2e-claude-runtime-catalog/claude-opus-4-8"
+          }
+        }
+      }
+    },
+    {
+      "id": "sct09-create_default-returned",
+      "description": "SCT09 sct09-create_default-returned",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_SCT09_ACTION_CREATE_DEFAULT:", "toolu_sct09_create_default"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "maxMatches": 1,
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "SCT09_CREATE_DEFAULT_RETURNED"
+        }
+      }
+    },
+    {
+      "id": "sct09-target-default",
+      "description": "SCT09 sct09-target-default",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_SCT09_DEFAULT_TARGET"],
+        "lastUserMessageExcludes": ["E2E_SCT09_ACTION_"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "maxMatches": 1,
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "SCT09_DEFAULT_TARGET_DONE"
+        }
+      }
+    },
+    {
+      "id": "sct09-create_unknown",
+      "description": "SCT09 sct09-create_unknown",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_SCT09_ACTION_CREATE_UNKNOWN:"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "maxMatches": 1,
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "CreateSession",
+          "id": "toolu_sct09_create_unknown",
+          "input": {
+            "project": "{{appControlResult:toolu_sct09_projects.projects.0.project}}",
+            "prompt": "SCT09_UNKNOWN_TARGET",
+            "model": "e2e-claude-runtime-catalog/claude-opus-4-8$ultra"
+          }
+        }
+      }
+    },
+    {
+      "id": "sct09-create_unknown-returned",
+      "description": "SCT09 sct09-create_unknown-returned",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_SCT09_ACTION_CREATE_UNKNOWN:", "toolu_sct09_create_unknown"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "maxMatches": 1,
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "SCT09_CREATE_UNKNOWN_RETURNED"
+        }
+      }
+    },
+    {
+      "id": "sct09-target-low-followup",
+      "description": "SCT09 sct09-target-low-followup",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_SCT09_FOLLOWUP"],
+        "lastUserMessageExcludes": ["E2E_SCT09_ACTION_"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "maxMatches": 1,
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "SCT09_FOLLOWUP_DONE"
+        }
+      }
+    },
+    {
+      "id": "sct09-target-low-cold",
+      "description": "SCT09 sct09-target-low-cold",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "受控模型只选择工具；真实 Electron/Host/Agent 执行 App 工具链，项目引用与结果只取真实 tool_result；档位是否生效以目标会话的真实上游请求参数、会话配置锚点和 CLI 持久选择为准。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_SCT09_COLD_FOLLOWUP"],
+        "lastUserMessageExcludes": ["E2E_SCT09_ACTION_"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "maxMatches": 1,
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "SCT09_COLD_FOLLOWUP_DONE"
+        }
+      }
+    }
+  ]
+}

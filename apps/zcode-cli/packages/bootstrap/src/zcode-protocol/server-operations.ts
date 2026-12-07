@@ -1,5 +1,5 @@
 import { isAbsolute, relative, resolve } from "node:path";
-import { classifyLocalSessionDirectory } from "@zcode/adapters/config";
+import { classifyLocalSessionDirectory, resolveManagedWorktreeRoots } from "@zcode/adapters/config";
 import { resolveModelSelectionAtAdmission } from "../zcode-protocol-v4/commands/input-admission.js";
 import { subscribeSessionContextComposition } from "./context-composition/index.js";
 
@@ -28,7 +28,11 @@ import {
 } from "../zcode-protocol-v4/commands/prompt-turn.js";
 import { createModelExecutionContext } from "./model-execution.js";
 import type { SendInputOptions } from "../app/types.js";
-import { repairPersistedRemoteSessionPaths, type TurnAttachment } from "@zcode/core";
+import {
+  repairPersistedRemoteSessionPaths,
+  resolveRemoteWorkspaceExecutionPath,
+  type TurnAttachment,
+} from "@zcode/core";
 import {
   CoreErrorType,
   SESSION_ENTRY_TARGET_COMPLETION_VERIFICATION,
@@ -153,6 +157,7 @@ import {
   loadPreviousRuntimeRunMetadata,
   paginateEndedSubagents,
   projectSessionSubagents,
+  resolveSubagentLeftoverInput,
 } from "./subagent-session-query.js";
 import { runSessionModelConfigMutation } from "../zcode-protocol-v4/model-config-mutation.js";
 import { resolveDynamicWorkflowRuntimeGate } from "./dynamic-workflow-policy.js";
@@ -1554,11 +1559,15 @@ export async function activateSessionRuntime(
   // V4 历史会话冷订阅只传 sessionId 时按存储重建：远端会话若仅用目录重建 workspace，
   // identity 会退化成 path key，无法命中按 workspaceID 隔离的 provider registry。
   // Host 携带本地 workspace 时只取它的身份，执行路径仍用存储的 cwd（受管 worktree 任务）。
-  const workspace = resolveResumeWorkspaceRef(params.workspace, {
-    ...(session.workspaceID ? { workspaceID: String(session.workspaceID) } : {}),
-    ...(session.path ? { path: session.path } : {}),
-    directory: session.directory,
-  });
+  const workspace = resolveResumeWorkspaceRef(
+    params.workspace,
+    {
+      ...(session.workspaceID ? { workspaceID: String(session.workspaceID) } : {}),
+      ...(session.path ? { path: session.path } : {}),
+      directory: session.directory,
+    },
+    { managedRoots: await resolveManagedWorktreeRoots(context.deps.env) },
+  );
   let persistedMessages =
     options.persistedMessages ?? (await readPersistedSessionMessages(context, params.sessionId));
   const mode = derivePersistedSessionMode(persistedMessages);
@@ -1773,23 +1782,39 @@ async function isSameSessionWorkspacePath(
       resolve(storedPath) === resolve(workspace.workspacePath))
   )
     return true;
-  if (workspace.workspaceIdentity?.trim() || workspace.workspaceKey.startsWith("remote:"))
-    return false;
-  // 受管 worktree 的 cwd 不等于项目 workspace；本地 workspace 的 key 就是项目目录。存储的 cwd 与
-  // 请求的执行路径都要按统一归属判定证明属于该项目，不能取消归属校验或把任意不同目录视为合法的
-  // 冷恢复/激活请求。
+  // 受管 worktree 的 cwd 不等于项目 workspace（本地与远程相同，docs/git/worktree.md §3.13）。项目目录
+  // 取 workspace 身份：本地 key 就是项目目录；远程 identity 中的路径是这台机器（远端）上的项目目录，
+  // 不能用可能已换成 cwd 的 workspacePath。存储的 cwd 与请求的执行路径都要按统一归属判定证明属于该项目，
+  // 不能取消归属校验或把任意不同目录视为合法的冷恢复/激活请求；无法解析的远程 identity 一律拒绝。
+  const projectDirectory = workspaceProjectDirectory(workspace);
+  if (!projectDirectory) return false;
   return (
     (await isLocalSessionDirectoryInWorkspace(
       context,
       { directory: storedPath, ...(projectID ? { projectID } : {}) },
-      workspace.workspaceKey,
+      projectDirectory,
     )) &&
     (await isLocalSessionDirectoryInWorkspace(
       context,
       { directory: workspace.workspacePath },
-      workspace.workspaceKey,
+      projectDirectory,
     ))
   );
+}
+
+/**
+ * workspace 的项目目录：本地为 key；远程为 identity 中的路径在本机的执行路径；无法解析时为 null。
+ * 修复原因：合并 staging 后，identity 中的 /C:/ 规定只是跨端表示（Windows 执行端还原为 C:\，
+ * docs/remote/server-remote-workspace-connection.md）。这里曾直接返回 identity 路径，Windows 远端
+ * worktree 任务冷恢复时，worktree 映射回的源仓库 C:\… 与 /C:/… 不等，归属判定失败。
+ */
+function workspaceProjectDirectory(workspace: ZCodeWorkspaceRef): string | null {
+  const identity =
+    workspace.workspaceIdentity?.trim() ||
+    (workspace.workspaceKey.startsWith("remote:") ? workspace.workspaceKey : "");
+  if (!identity) return workspace.workspaceKey;
+  const remote = parseRemoteWorkspaceIdentity(identity);
+  return remote ? resolveRemoteWorkspaceExecutionPath(remote.workspacePath) : null;
 }
 
 async function resolvePersistedDirectorySession(
@@ -1978,12 +2003,14 @@ export async function listSessionSubagents(
   const parentProjection = liveParent
     ? await liveParent.app.runtime.getProjection().catch(() => undefined)
     : undefined;
-  const runtimeStartedAt = performance.timeOrigin;
+  // 是否为上一代 runtime 的遗留按父会话 runtime 的登记表判断，不按进程启动时间：同一进程里父会话
+  // runtime 被常驻池回收后重建时，启动时间在本进程启动之后，按时间会漏判。所以这里预读全部后台启动的
+  // Agent 的 metadata.json。
+  const leftoverInput = resolveSubagentLeftoverInput(liveParent?.app.runtime);
   const previousRuntimeRunMetadata = await loadPreviousRuntimeRunMetadata({
     parentSession,
     messages,
     parentEvents,
-    runtimeStartedAt,
     // 与 create-app 写入时同一目录规则；只有 launch ACK 不带 output_file 时才解析配置。
     resolveOutputRootDir: () => {
       try {
@@ -2016,7 +2043,7 @@ export async function listSessionSubagents(
     ),
     ...(parentProjection ? { parentProjection } : {}),
     ...(parentEvents.length > 0 ? { parentEvents } : {}),
-    runtimeStartedAt,
+    ...leftoverInput,
     previousRuntimeRunMetadata,
   });
   const ended = paginateEndedSubagents(projection.ended, {
@@ -2335,6 +2362,7 @@ export async function sendPrompt(context: ZCodeProtocolAgentServerContext, rawPa
           },
           {
             text: params.content,
+            inputSyntax: "legacy",
             requestedDelivery: "startNow",
             modelSelection: admittedModelSelection,
           },
@@ -2680,10 +2708,14 @@ async function registerForkedSessionRuntime(
       taskType: forkedSession.taskType,
       // 子会话属于父会话的 workspace；执行路径取子会话持久化的 cwd。fork 到受管 worktree
       // 时两者不同（docs/git/worktree.md §8.2），普通 fork 下与父路径相同。
-      workspace: resolveResumeWorkspaceRef(record.workspace, {
-        ...(forkedSession.path ? { path: forkedSession.path } : {}),
-        directory: forkedSession.directory,
-      }),
+      workspace: resolveResumeWorkspaceRef(
+        record.workspace,
+        {
+          ...(forkedSession.path ? { path: forkedSession.path } : {}),
+          directory: forkedSession.directory,
+        },
+        { managedRoots: await resolveManagedWorktreeRoots(context.deps.env) },
+      ),
     },
     fork.forkedSessionId as SessionId,
     true,

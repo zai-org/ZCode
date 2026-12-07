@@ -914,6 +914,135 @@ describe("EventReducer", () => {
       });
     });
 
+    // SendMessage 恢复已结束的后台子代理只发 SubagentSpawned(background, resumed)，没有追踪器的
+    // BackgroundTaskStarted；后台任务表按它开始这次运行（07-subagent.md「SendMessage 当前范围」）。
+    const resumedSpawned = (overrides: Record<string, unknown> = {}) =>
+      createSessionEvent(SessionEventType.SubagentSpawned, sessionId, {
+        agentId: "agent_1",
+        taskId: "agent_1",
+        executionId: "exec_resumed",
+        agentType: "general-purpose",
+        background: true,
+        childSessionId: "sess_child_1",
+        description: "Review the module",
+        outputFile: "/tmp/agent_1/output.txt",
+        parentToolCallId: "call_send",
+        prompt: "Run it again.",
+        resumed: true,
+        status: "running",
+        ...overrides,
+      });
+
+    it("should restart a finished background subagent in place on a resumed SubagentSpawned", () => {
+      const spawned = resumedSpawned();
+      const projection = reducer.reduce([
+        createSessionEvent(SessionEventType.SessionCreated, sessionId, {
+          mode: "build",
+          contextWindow: 200000,
+        }),
+        createSessionEvent(SessionEventType.BackgroundTaskStarted, sessionId, {
+          cancellable: true,
+          taskId: "agent_1",
+          toolCallId: "call_agent",
+          toolName: "Agent",
+          taskKind: "subagent",
+          childSessionId: "sess_child_1",
+          status: "running",
+        }),
+        createSessionEvent(SessionEventType.BackgroundTaskStarted, sessionId, {
+          taskId: "bash_1",
+          toolName: "Bash",
+          taskKind: "bash",
+          status: "running",
+        }),
+        createSessionEvent(SessionEventType.BackgroundTaskCompleted, sessionId, {
+          cancellable: false,
+          completedAt: new Date("2026-11-19T00:00:00.000Z"),
+          outputPath: "/tmp/agent_1/output.txt",
+          outputTail: "first run result",
+          parked: false,
+          taskId: "agent_1",
+          status: "completed",
+        }),
+        spawned,
+      ]);
+
+      // 原位替换：顺序不变，上一次运行的结束时间和输出不留下。
+      expect(projection.backgroundTasks.map((task) => task.taskId)).toEqual(["agent_1", "bash_1"]);
+      expect(projection.backgroundTasks[0]).toEqual({
+        cancellable: true,
+        childSessionId: "sess_child_1",
+        description: "Review the module",
+        outputPath: "/tmp/agent_1/output.txt",
+        startedAt: spawned.timestamp,
+        status: "running",
+        taskId: "agent_1",
+        taskKind: "subagent",
+        terminalId: "agent_1",
+        toolCallId: "call_send",
+        toolName: "Agent",
+      });
+    });
+
+    it("should add a resumed background subagent missing after a cold resume and keep parked and terminal updates", () => {
+      const created = createSessionEvent(SessionEventType.SessionCreated, sessionId, {
+        mode: "build",
+        contextWindow: 200000,
+      });
+      const parked = reducer.reduce([
+        created,
+        resumedSpawned(),
+        createSessionEvent(SessionEventType.BackgroundTaskUpdated, sessionId, {
+          taskId: "agent_1",
+          toolName: "Agent",
+          taskKind: "subagent",
+          childSessionId: "sess_child_1",
+          status: "running",
+          parked: true,
+        }),
+      ]);
+      expect(parked.backgroundTasks).toHaveLength(1);
+      expect(parked.backgroundTasks[0]).toMatchObject({
+        parked: true,
+        status: "running",
+        taskId: "agent_1",
+      });
+
+      const ended = reducer.apply(
+        parked,
+        createSessionEvent(SessionEventType.BackgroundTaskCompleted, sessionId, {
+          cancellable: false,
+          parked: false,
+          taskId: "agent_1",
+          toolCallId: "call_send",
+          toolName: "Agent",
+          taskKind: "subagent",
+          status: "cancelled",
+        }),
+      );
+      expect(ended.backgroundTasks).toHaveLength(1);
+      expect(ended.backgroundTasks[0]).toMatchObject({
+        cancellable: false,
+        parked: false,
+        status: "cancelled",
+        taskId: "agent_1",
+      });
+    });
+
+    it.each([
+      ["a first background launch", { resumed: undefined }],
+      ["a foreground launch", { background: undefined, resumed: undefined }],
+    ])("should leave background tasks alone for %s", (_label, overrides) => {
+      const projection = reducer.reduce([
+        createSessionEvent(SessionEventType.SessionCreated, sessionId, {
+          mode: "build",
+          contextWindow: 200000,
+        }),
+        resumedSpawned(overrides),
+      ]);
+      expect(projection.backgroundTasks).toEqual([]);
+    });
+
     it("should track compact boundary projection", () => {
       const events: SessionEvent[] = [
         createSessionEvent(SessionEventType.SessionCreated, sessionId, {

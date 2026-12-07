@@ -27,6 +27,11 @@ import type { ProviderStopDetails } from "./run-terminal.js";
  *   的「命名唯一性（引擎）」行）。匿名（名缺席或空串）不查、不禁——代价是没有缓存资格。
  *   字面量重名另有编译期 courtesy 诊断（analysis/actor-names.ts），但动态名只有运行期能查，
  *   所以这条才是真正的门。
+ *   UndeclaredWorldRun——一条 `run` 请求的命令不在本 run 的命令集里（`EngineConfig.worldRunCommands`，
+ *   即确认窗展示的那份 `collectWorldRunCommands().commands`）。它是 run 级、且没有恢复路径可写：
+ *   合法脚本的 lowered 体只会发它写明的命令，所以命中只可能是脚本绕过 lowering 直接拿到了宿主桥
+ *   （修 bug 2026-12-01：以前这里不复验，没被批准的命令能静默执行）。不折进
+ *   DriverError 的理由同一个：脚本自己抛错也编码成它，两者若同码就分不开。
  *   ReportCapExceeded——一个 run 超过 65,536 条报告、单条 item 序列化超过 1 MiB，或全部 item 超过 1 GiB
  *   （见 `facade/report-caps.ts`）。它是 run 级而不是 node 级，与上面 WorldReadCapExceeded 的
  *   分界同理、结论相反：`report` 返回 `void`，脚本**没有**可以 catch 的通道，除了 run 无处可放。
@@ -55,6 +60,7 @@ export type WorkflowErrorCode =
   | "InputHashMismatch"
   | "UnknownActor"
   | "MissingAskSpec"
+  | "UndeclaredWorldRun"
   | "DuplicateActorName"
   | "ScriptHashMismatch"
   | "Interrupted"

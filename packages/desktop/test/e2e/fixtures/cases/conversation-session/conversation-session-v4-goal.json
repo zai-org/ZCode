@@ -25,6 +25,14 @@
       "syntheticReason": "goal slash 需要一个已存在 session；首轮文案固定。"
     },
     {
+      "id": "v4-goal-edited-to-text",
+      "description": "Goal replacement executes a normal prompt with no removed goal context.",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "Check the goal is cleared when editing its creating user turn into text."
+    },
+    {
       "id": "v4-goal-continuation-slow",
       "description": "M4 /goal continuation 首个输出投影后挂起，由真实暂停操作中止请求。",
       "kind": "main",

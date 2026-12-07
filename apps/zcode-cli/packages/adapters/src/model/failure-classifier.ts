@@ -34,6 +34,7 @@ import {
   isRetryableProviderBusinessTimeoutFailure,
 } from "./failure-provider-business-codes.js";
 import { isModelStreamIdleTimeoutError } from "./stream-idle-timeout.js";
+import { findLocalProviderConfigurationError } from "./errors.js";
 import { RuntimeHeadersRefreshError } from "./runner-runtime-headers.js";
 
 const PROVIDER_BUSINESS_ERROR_WRAPPER_CODE = "PROVIDER_BUSINESS_ERROR";
@@ -133,6 +134,23 @@ export function classifyModelFailure(
       message: "Model request was cancelled.",
       reason: ModelFailureReasonValue.Cancelled,
       retryReason: ModelRetryReasonValue.NetworkError,
+      retryable: false,
+      statusCode,
+    };
+  }
+
+  // 修复原因：请求发出前的本地凭据校验失败（如 API Key 为空或格式无法解析）没有 HTTP 状态，
+  // 以前一路落到末尾的 model_request_failed / unknown，界面和监控都看不出是没配好 Key。
+  // 只认 runtime 归因的本地配置错误（与业务错误检测同一判定），不能只看 code：401/403、业务码 1006
+  // 归一出的错误也是 provider_not_configured 码（reason=auth_failed），被包一层再分类时不能改写 reason。
+  // 放在 abort 之后：用户中断优先。retryReason 与 401/403 分支一致；不重试时不会被读取。
+  const localConfigurationError = findLocalProviderConfigurationError(unwrapped);
+  if (localConfigurationError) {
+    return {
+      code: ModelErrorCode.ProviderNotConfigured,
+      message: localConfigurationError.message,
+      reason: ModelFailureReasonValue.ProviderNotConfigured,
+      retryReason: ModelRetryReasonValue.AuthRefresh,
       retryable: false,
       statusCode,
     };

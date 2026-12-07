@@ -327,14 +327,32 @@ The contract differs from `git.*` on purpose:
   failure, or timeout. The default timeout is 300 seconds; `timeoutMs` overrides it per
   call with no upper cap, because real test suites take longer. Cancelling the run remains
   the control of last resort.
-- **The command name is a compile-time string literal** (diagnostic 9003). That is the
-  whole authorization: every command a script can run is readable off its text before the
-  user approves it, and the confirmation graph shows each call as a `run <cmd>` step. The
-  driver runs whatever command the compiled script hands it; there is no second, runtime
-  list. There used to be one, built from the seed script at launch, and a fill whose body
-  ran a new command was refused by it, because a fill compiles the effective script but
-  the driver kept the seed's set. A list that must be kept in sync with the analyzer by
-  hand is a second source of truth for a fact the analyzer already settled.
+- **The command name is a compile-time string literal** (diagnostic 9003). Every command
+  a script can run is readable off its text before the user approves it, and the
+  confirmation graph shows each call as a `run <cmd>` step. The compiler collects the
+  commands (`collectWorldRunCommands().commands`, deduplicated and sorted). That list is
+  the one object the user approves and the one the engine enforces: it keeps the list for
+  the script it is running and checks every `run` request against it before the request
+  is journaled or reaches the driver. A command that is not in the list fails the run
+  with `UndeclaredWorldRun`. The engine blocks that request. Earlier commands can already
+  have changed the workspace. The driver keeps no list of its own.
+  The check sits in the engine because the cell is not a security boundary. A script is
+  arbitrary TypeScript and reaches the host bridge without the lowering (`__host` is on
+  `globalThis` for the whole run, and the bootstrap's own functions, such as
+  `__worldRead`, are context globals), so a snippet with no `world.run` call was once
+  approved as read-only and still ran a command. No scan of the script closes that.
+  The list is part of the compile product, and a fill swaps in the effective script's list
+  (`fillHole`), so a command that first appears in a filled body is not refused. Resume
+  recompiles the stored script and gets the same list.
+  Approval is by command. Arguments and options are not an approval object: `args` and
+  `opts` are data, a request with the same command and other arguments runs, and approving
+  an interpreter (`node`, `sh`, `python`) approves any code it can run. This is a decision,
+  confirmed by the product owner and the owner of the security report (MR !4003,
+  2026-12-01) and pinned by a test; it is not an open gap. Approval of an exact request
+  would need the confirmation window to show that request, which is a separate feature.
+  A fill of a run this session started adds its commands without a confirmation window;
+  the window shows the commands a body adds only for another session's run or one the
+  user stopped ([launch.md](launch.md), "Approval").
 - **Fixed argv, never a shell.** No pipes, no redirection, no variable expansion, no
   `cwd` or `env` option: the working directory is the workspace and the environment is
   inherited. Compose with several calls and plain code. Runtime values go into the args
@@ -667,7 +685,9 @@ The analysis collects the `world.run` command set (`collectWorldRunCommands`, de
 and sorted) and `declaredArtifacts` (`[{id, kind}]`, deduplicated, sorted by id). Both are
 fixed at submit time because their values are literals; that is what lets the confirmation
 window show the commands before anything runs, and what lets the snippet tool ask only when
-a snippet runs a command. Neither set is carried into the run: the driver re-checks nothing.
+a snippet declares a command. The same command set travels with the compile product into
+the engine. The engine checks each `run` request against that set before dispatch
+("Running commands: `world.run`").
 
 ## The `/workflow` command and the skill
 
@@ -1406,7 +1426,11 @@ Permission is ordinary, like `Bash`: modes, rules and "always allow" apply. The 
 approval hook compiles the snippet and asks for confirmation only when it contains
 `world.run` commands; a read-only snippet, and a snippet that does not compile, proceed
 silently. The user reads the commands off the snippet's code, which the literal rule makes
-possible. The tool is marked not read-only with workspace side-effect scope.
+possible. Proceeding silently is safe only because the engine enforces the compile
+product's table ("Running commands: `world.run`"): a snippet that reaches the host bridge
+out-of-band cannot run a command the analyzer did not record. The approval hook does not
+try to detect such code, because no scan of arbitrary TypeScript can be complete. The tool
+is marked not read-only with workspace side-effect scope.
 
 The tool card in the chat: while running, "Running workflow snippet · N s" with the code
 expandable; when done, "Workflow snippet · N ms" with the return value expandable; on

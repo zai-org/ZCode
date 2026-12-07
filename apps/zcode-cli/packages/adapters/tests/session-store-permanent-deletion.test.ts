@@ -17,6 +17,7 @@ afterEach(async () => {
 
 describe("永久删除迁移兼容", () => {
   const migrationId = "0025_session_permanent_deletion";
+  const released = SQLITE_MIGRATIONS.filter((migration) => migration.id <= migrationId);
   // 固定已发布 SQL 的摘要，防止测试夹具随实现一起变化而漏掉旧库 checksum 不兼容。
   const publishedChecksum = "608f3ea3aad458679a4b377968413575749f2231c88133765a088564fc20691e";
 
@@ -53,7 +54,7 @@ describe("永久删除迁移兼容", () => {
       // 旧版 025 直接执行 SQL；夹具必须绕过新增 apply，真实模拟已升级的数据库。
       await sqliteMigrations.migrate(
         db,
-        SQLITE_MIGRATIONS.map((migration) =>
+        released.map((migration) =>
           migration.id === migrationId ? { ...migration, apply: undefined } : migration,
         ),
         options,
@@ -82,7 +83,7 @@ describe("永久删除迁移兼容", () => {
     try {
       const before = contentHashes(db);
       const journal = db.prepare("select * from schema_migration order by id").all();
-      expect((await sqliteMigrations.migrate(db, SQLITE_MIGRATIONS, options)).applied).toEqual([]);
+      expect((await sqliteMigrations.migrate(db, released, options)).applied).toEqual([]);
       expect(contentHashes(db)).toEqual(before);
       expect(db.prepare("select * from schema_migration order by id").all()).toEqual(journal);
     } finally {
@@ -128,7 +129,7 @@ describe("永久删除迁移兼容", () => {
         session_runtime_presence: emptyHash,
         ...contentHashes(db),
       };
-      expect((await sqliteMigrations.migrate(db, SQLITE_MIGRATIONS, options)).applied).toEqual([
+      expect((await sqliteMigrations.migrate(db, released, options)).applied).toEqual([
         migrationId,
       ]);
       expect(schema()).toEqual(expectedSchema);
@@ -148,8 +149,31 @@ describe("永久删除迁移兼容", () => {
         ),
       ).toThrow("session-data.deleting");
       const journal = db.prepare("select * from schema_migration order by id").all();
-      expect((await sqliteMigrations.migrate(db, SQLITE_MIGRATIONS, options)).applied).toEqual([]);
+      expect((await sqliteMigrations.migrate(db, released, options)).applied).toEqual([]);
       expect(db.prepare("select * from schema_migration order by id").all()).toEqual(journal);
+    } finally {
+      db.close();
+    }
+  });
+  it("升级旧删除凭据不猜测所有者或改写历史，再次启动不重复迁移", async () => {
+    const { db, options } = await legacyFixture();
+    try {
+      await sqliteMigrations.migrate(db, SQLITE_MIGRATIONS, options);
+      expect(
+        db.prepare("select title,owner_project_path from session where id='kept'").get(),
+      ).toEqual({ title: "保留会话", owner_project_path: null });
+      expect(
+        db
+          .prepare(
+            "select state,owner_project_path,retained_artifacts from session_purge where session_id='deleting'",
+          )
+          .get(),
+      ).toEqual({
+        state: "deleting",
+        owner_project_path: null,
+        retained_artifacts: '["artifact"]',
+      });
+      expect((await sqliteMigrations.migrate(db, SQLITE_MIGRATIONS, options)).applied).toEqual([]);
     } finally {
       db.close();
     }

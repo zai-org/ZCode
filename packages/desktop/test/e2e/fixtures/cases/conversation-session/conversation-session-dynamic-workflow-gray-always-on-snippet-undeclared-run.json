@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "caseName": "conversation-session-dynamic-workflow-gray-always-on-snippet-undeclared-run",
+  "spec": "./test/e2e/conversation-session/workflows/conversation-session-dynamic-workflow-gray-always-on-snippet-undeclared-run.test.ts",
+  "providerFixtures": [
+    "./test/e2e/fixtures/upstream/common.json",
+    "./test/e2e/fixtures/upstream/conversation-session/conversation-session-dynamic-workflow-gray-always-on-snippet-undeclared-run.json"
+  ],
+  "fileFixtures": [],
+  "requests": [
+    {
+      "id": "dwy-forge-title",
+      "description": "E2E_DWY_FORGE_ 各会话首发的 case-local 标题生成响应。",
+      "kind": "common",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "E2E_DWY_FORGE_ 各会话首发会触发默认 title sidecar；固定 case-local 标题响应，并用 marker 隔离跨 case 匹配。"
+    },
+    {
+      "id": "dwy-forge-skill-ab",
+      "description": "DWY-06：加载工作流 Skill。",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "片段工具只由模型的 Skill / EvalWorkflowSnippet 选择触发；回放只固定这些选择与收尾文本，真实 Skill 加载、技能门、片段编译、沙箱执行、world 读写、确认门与工具结果都走产品链路。"
+    },
+    {
+      "id": "dwy-forge-eval-global",
+      "description": "DWY-06：经 globalThis 上的宿主桥发 world.run。",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "片段工具只由模型的 Skill / EvalWorkflowSnippet 选择触发；回放只固定这些选择与收尾文本，真实 Skill 加载、技能门、片段编译、沙箱执行、world 读写、确认门与工具结果都走产品链路。"
+    },
+    {
+      "id": "dwy-forge-eval-param",
+      "description": "DWY-06：经 __host 形参发 world.run。",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "片段工具只由模型的 Skill / EvalWorkflowSnippet 选择触发；回放只固定这些选择与收尾文本，真实 Skill 加载、技能门、片段编译、沙箱执行、world 读写、确认门与工具结果都走产品链路。"
+    },
+    {
+      "id": "dwy-forge-final-ab",
+      "description": "E2E_DWY_FORGE_AB_START：工具结果回到模型后收尾。",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "片段工具只由模型的 Skill / EvalWorkflowSnippet 选择触发；回放只固定这些选择与收尾文本，真实 Skill 加载、技能门、片段编译、沙箱执行、world 读写、确认门与工具结果都走产品链路。"
+    },
+    {
+      "id": "dwy-forge-skill-c",
+      "description": "DWY-07：加载工作流 Skill。",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "片段工具只由模型的 Skill / EvalWorkflowSnippet 选择触发；回放只固定这些选择与收尾文本，真实 Skill 加载、技能门、片段编译、沙箱执行、world 读写、确认门与工具结果都走产品链路。"
+    },
+    {
+      "id": "dwy-forge-eval-declared",
+      "description": "DWY-07：片段声明一条 world.run，并借桥向未声明的站点 \"0\" 发一条命令为 sh 的请求。",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "片段工具只由模型的 Skill / EvalWorkflowSnippet 选择触发；回放只固定这些选择与收尾文本，真实 Skill 加载、技能门、片段编译、沙箱执行、world 读写、确认门与工具结果都走产品链路。"
+    },
+    {
+      "id": "dwy-forge-final-c",
+      "description": "E2E_DWY_FORGE_C_START：工具结果回到模型后收尾。",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "片段工具只由模型的 Skill / EvalWorkflowSnippet 选择触发；回放只固定这些选择与收尾文本，真实 Skill 加载、技能门、片段编译、沙箱执行、world 读写、确认门与工具结果都走产品链路。"
+    }
+  ]
+}

@@ -34,7 +34,7 @@ describe("ToolSearch 结果、纠错、提醒和 MCP 短名（真实 CLI / HTTP�
         expect(fixture.requests).toHaveLength(2);
         expect(fixture.requests.every(({ body }) => body.stream === true)).toBe(true);
         const body = fixture.requests[1]!.body;
-        expect(definitionsFor(body, "batch_one")).toEqual(["TaskOutput", "TodoRead"]);
+        expect(definitionsFor(body, "batch_one")).toEqual(["TaskStop", "TodoRead"]);
         expect(definitionsFor(body, "batch_two")).toEqual(["TodoRead"]);
         expect(contentText(resultFor(body, "batch_empty").content)).toContain("No matching");
         expect(resultFor(body, "batch_bad").is_error).toBe(true);
@@ -58,7 +58,7 @@ describe("ToolSearch 结果、纠错、提醒和 MCP 短名（真实 CLI / HTTP�
         await runFeedback(fixture, mode, "E2E_TOOLSEARCH_FEEDBACK_UNAVAILABLE", [
           "--resume",
           sessionId,
-          "--disallowedTools=TaskOutput,TodoRead",
+          "--disallowedTools=TaskStop,TodoRead",
         ]);
         const cold = fixture.requests[before]!.body;
         // Native 保留已交付定义与引用；禁用改变执行资格，不改写已经发出的历史。

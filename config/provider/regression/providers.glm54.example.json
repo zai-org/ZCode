@@ -1,0 +1,49 @@
+{
+  "builtinFile": "../zcode-builtin.json",
+  "providerRules": [
+    {
+      "providerId": "test-zai-api",
+      "templateId": "zai-api",
+      "config": {
+        "group": "standard-personal",
+        "access": {
+          "type": "api-key",
+          "apiKey": ""
+        }
+      }
+    },
+    {
+      "providerId": "test-zai-standard-api",
+      "templateId": "zai-standard-api",
+      "config": {
+        "group": "standard-personal",
+        "access": {
+          "type": "api-key",
+          "apiKey": ""
+        }
+      }
+    },
+    {
+      "providerId": "test-bigmodel-api",
+      "templateId": "bigmodel-api",
+      "config": {
+        "group": "standard-personal",
+        "access": {
+          "type": "api-key",
+          "apiKey": ""
+        }
+      }
+    },
+    {
+      "providerId": "test-bigmodel-standard-api",
+      "templateId": "bigmodel-standard-api",
+      "config": {
+        "group": "standard-personal",
+        "access": {
+          "type": "api-key",
+          "apiKey": ""
+        }
+      }
+    }
+  ]
+}

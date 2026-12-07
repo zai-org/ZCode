@@ -1,15 +1,23 @@
 // 受管 worktree 的 Git 操作（docs/git/worktree.md §3.4、§6.3、§6.5）。
-// 唯一事实源是 `git worktree list --porcelain` + 受管目录布局；本模块不缓存、不持久化任何副本。
+// 唯一事实源是受管根目录扫描 + `git worktree list --porcelain` + 受管目录布局；本模块不缓存、不持久化任何副本。
 // gitCliRepo 已超出行数上限，worktree 能力独立成模块，只复用同一个 GitCommandProvider。
 import { randomBytes } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
-import { copyFile, lstat, mkdir, realpath, rm, rmdir, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, join, relative, sep } from "node:path";
+import {
+  copyFile,
+  lstat,
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  rmdir,
+  writeFile,
+} from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type {
   CreateManagedWorktreeRequest,
   CreateManagedWorktreeResult,
-  ListManagedWorktreesRequest,
-  ListManagedWorktreesResult,
   ManagedWorktreeErrorCode,
   ManagedWorktreeInfo,
   ManagedWorktreeStartRefs,
@@ -19,6 +27,7 @@ import type {
 } from "@zcode/shared";
 import {
   MANAGED_WORKTREE_SPOTLIGHT_MARKER,
+  isManagedWorktreeBucket,
   isSamePath,
   managedWorktreeDirectoryName,
   parseManagedWorktreePath,
@@ -35,6 +44,15 @@ import type {
   GitCommandProvider,
 } from "../providers/gitCommandProvider.js";
 import type { GitWorktreeCreateOptions, GitWorktreeRepo } from "./contract.js";
+import {
+  errnoCode,
+  existence,
+  mapWithLimit,
+  parseWorktreeListPorcelain,
+  pathExists,
+  realpathOr,
+  type PorcelainWorktree,
+} from "./worktreeSupport.js";
 
 const log = createServiceLogger("git-worktree");
 
@@ -61,6 +79,9 @@ const COPY_MODE = fsConstants.COPYFILE_EXCL | fsConstants.COPYFILE_FICLONE;
 /** fork 带入改动时的临时补丁文件，写在 bucket 中（worktree 之外），应用后删除。 */
 const CARRY_STAGED_PATCH = ".zcode-carry-staged.patch";
 const CARRY_UNSTAGED_PATCH = ".zcode-carry-unstaged.patch";
+/** 设备扫描时同时检查的 worktree 数；每个 worktree 要跑 git status 与 git log。 */
+const SCAN_CONCURRENCY = 4;
+const GITDIR_POINTER = /^gitdir:\s*(.+)$/m;
 
 class WorktreeCopyError extends Error {
   constructor(
@@ -80,13 +101,18 @@ interface SourceRepository {
   relativeCwd: string;
 }
 
-interface PorcelainWorktree {
+interface ManagedDirectory {
   path: string;
-  head: string | null;
-  branchName: string | null;
-  prunable: boolean;
-  bare: boolean;
+  bucket: string;
+  name: string;
 }
+
+/** 受管目录的源仓库状态（§6.3）；null = 无法确定，不列出也不允许删除。 */
+type ManagedDirectoryKind =
+  | { state: "ok"; source: SourceRepository; createdAt: number | null }
+  | { state: "source-missing"; createdAt: number | null }
+  | { state: "removal-leftover" }
+  | null;
 
 function failure(code: ManagedWorktreeErrorCode, detail?: string) {
   return { ok: false as const, error: { code, ...(detail ? { detail } : {}) } };
@@ -94,51 +120,6 @@ function failure(code: ManagedWorktreeErrorCode, detail?: string) {
 
 function stderrDetail(result: GitCommandExecutionResult): string {
   return (result.stderr || result.stdout).trim().slice(0, STDERR_DETAIL_LIMIT);
-}
-
-async function pathExists(path: string): Promise<boolean> {
-  try {
-    await stat(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function realpathOr(path: string): Promise<string> {
-  try {
-    return await realpath(path);
-  } catch {
-    return path;
-  }
-}
-
-/** 解析 `git worktree list --porcelain -z`：字段以 NUL 分隔，记录之间多一个空字段。 */
-export function parseWorktreeListPorcelain(output: string): PorcelainWorktree[] {
-  const records: PorcelainWorktree[] = [];
-  let current: PorcelainWorktree | null = null;
-  for (const field of output.split("\0")) {
-    if (field === "") {
-      if (current) records.push(current);
-      current = null;
-      continue;
-    }
-    const spaceIndex = field.indexOf(" ");
-    const key = spaceIndex < 0 ? field : field.slice(0, spaceIndex);
-    const value = spaceIndex < 0 ? "" : field.slice(spaceIndex + 1);
-    if (key === "worktree") {
-      if (current) records.push(current);
-      current = { path: value, head: null, branchName: null, prunable: false, bare: false };
-      continue;
-    }
-    if (!current) continue;
-    if (key === "HEAD") current.head = value || null;
-    else if (key === "branch") current.branchName = value.replace(/^refs\/heads\//, "");
-    else if (key === "prunable") current.prunable = true;
-    else if (key === "bare") current.bare = true;
-  }
-  if (current) records.push(current);
-  return records;
 }
 
 export function createGitWorktreeRepo(options: {
@@ -332,32 +313,6 @@ export function createGitWorktreeRepo(options: {
     return parseWorktreeListPorcelain(result.stdout);
   }
 
-  async function toManagedInfo(
-    record: PorcelainWorktree,
-    sourceRoot: string,
-    realManagedRoot: string,
-  ): Promise<ManagedWorktreeInfo | null> {
-    if (record.bare) return null;
-    const exists = !record.prunable && (await pathExists(record.path));
-    const candidate = exists ? await realpathOr(record.path) : record.path;
-    const parts = parseManagedWorktreePath(realManagedRoot, candidate);
-    // 只认 <root>/<bucket>/<name> 根本身；用户自建 worktree 或更深的路径都不是受管条目。
-    if (!parts || parts.relativePath !== "") return null;
-    if (exists) {
-      const dotGit = await stat(join(candidate, GIT_DIRNAME)).catch(() => null);
-      if (!dotGit?.isFile()) return null;
-    }
-    return {
-      path: candidate,
-      bucket: parts.bucket,
-      sourceRoot,
-      head: exists ? record.head : null,
-      branchName: exists ? record.branchName : null,
-      state: exists ? "ok" : "missing",
-      dirty: exists ? await isDirty(candidate) : null,
-    };
-  }
-
   /** 与删除预检同一判定：有修改或未跟踪文件即为 dirty；读取失败按 null（未知）处理。 */
   async function isDirty(worktreeRoot: string): Promise<boolean | null> {
     const status = await run(worktreeRoot, [
@@ -369,19 +324,147 @@ export function createGitWorktreeRepo(options: {
     return status.exitCode === 0 ? status.stdout.length > 0 : null;
   }
 
-  async function list(request: ListManagedWorktreesRequest): Promise<ListManagedWorktreesResult> {
-    const source = await resolveSourceRepository(request.sourcePath);
-    if (!source) return { sourceRoot: null, worktrees: [] };
-    const root = managedRoot();
-    if (!(await pathExists(root))) return { sourceRoot: source.sourceRoot, worktrees: [] };
-    const realManagedRoot = await realpathOr(root);
-    const records = (await listPorcelain(source.sourceRoot)) ?? [];
-    const worktrees: ManagedWorktreeInfo[] = [];
-    for (const record of records) {
-      const info = await toManagedInfo(record, source.sourceRoot, realManagedRoot);
-      if (info) worktrees.push(info);
+  async function commitSubject(worktreeRoot: string): Promise<string | null> {
+    const result = await run(worktreeRoot, ["log", "-1", "--format=%s", "HEAD"]);
+    return result.exitCode === 0 ? result.stdout.trim() || null : null;
+  }
+
+  /** 受管根目录下的 `<bucket>/<name>` 目录；不跟随符号链接，bucket 名不合规的目录忽略。 */
+  async function listManagedDirectories(realManagedRoot: string): Promise<ManagedDirectory[]> {
+    const directories: ManagedDirectory[] = [];
+    const buckets = await readdir(realManagedRoot, { withFileTypes: true }).catch(() => []);
+    for (const bucket of buckets) {
+      if (!bucket.isDirectory() || !isManagedWorktreeBucket(bucket.name)) continue;
+      const bucketDir = join(realManagedRoot, bucket.name);
+      const entries = await readdir(bucketDir, { withFileTypes: true }).catch(() => []);
+      for (const entry of entries)
+        if (entry.isDirectory())
+          directories.push({
+            path: join(bucketDir, entry.name),
+            bucket: bucket.name,
+            name: entry.name,
+          });
     }
-    return { sourceRoot: source.sourceRoot, worktrees };
+    return directories;
+  }
+
+  /**
+   * 受管目录的源仓库状态（§6.3）。`.git` 不存在是 removal-leftover：受管目录由 `git worktree add` 先写入 `.git`，
+   * 没有它说明 git 删到一半（§3.11）。`.git` 指针指向的登记目录不存在是 source-missing。其他情况（`.git` 是目录、
+   * 指针无法解析、git 校验失败、权限错误）返回 null：不能把仍有源仓库的 worktree 当作残留目录整体删除。
+   * 修复原因：`.git` 不存在曾也判为 source-missing；git worktree remove 删不掉目录本身时（Windows 上目录被占用）
+   * 已删掉内容与登记，条目变成"源仓库不存在 + 有任务使用"，删除被拒绝，记录卡死、目录残留。
+   */
+  async function classifyManagedDirectory(path: string): Promise<ManagedDirectoryKind> {
+    const dotGitPath = join(path, GIT_DIRNAME);
+    let dotGit;
+    try {
+      dotGit = await lstat(dotGitPath);
+    } catch (error) {
+      return errnoCode(error) === "ENOENT" ? { state: "removal-leftover" } : null;
+    }
+    if (!dotGit.isFile()) return null;
+    const createdAt = dotGit.mtimeMs;
+    const pointer = GITDIR_POINTER.exec(await readFile(dotGitPath, "utf8").catch(() => ""))?.[1];
+    if (!pointer?.trim()) return null;
+    const adminDir = isAbsolute(pointer.trim()) ? pointer.trim() : resolve(path, pointer.trim());
+    const admin = await existence(adminDir);
+    if (admin === "missing") return { state: "source-missing", createdAt };
+    if (admin === "unknown") return null;
+    const source = await resolveSourceRepository(path);
+    if (!source || !isSamePath(source.checkoutRoot, path)) return null;
+    return { state: "ok", source, createdAt };
+  }
+
+  /**
+   * 设备扫描（docs/git/worktree.md §3.10、§6.3）：受管根目录下的全部 `<bucket>/<name>`，
+   * 加上各源仓库登记中目录已缺失（prunable）的受管条目。源仓库 = 目录指向的仓库 ∪ sourcePaths 所在仓库。
+   */
+  async function scan(request: { sourcePaths: readonly string[] }): Promise<ManagedWorktreeInfo[]> {
+    const realManagedRoot = await realpathOr(managedRoot());
+    const directories = await listManagedDirectories(realManagedRoot);
+    const kinds = await mapWithLimit(directories, SCAN_CONCURRENCY, (directory) =>
+      classifyManagedDirectory(directory.path),
+    );
+    const sourceRoots = new Set<string>();
+    for (const kind of kinds) if (kind?.state === "ok") sourceRoots.add(kind.source.sourceRoot);
+    const extraSources = await mapWithLimit(request.sourcePaths, SCAN_CONCURRENCY, async (path) =>
+      (await pathExists(path)) ? await resolveSourceRepository(path) : null,
+    );
+    for (const source of extraSources) if (source) sourceRoots.add(source.sourceRoot);
+    // 每个源仓库的登记只读一次：提供 HEAD 与分支，并发现目录已缺失的条目。
+    const registrations = new Map<string, Array<PorcelainWorktree & { realPath: string }>>();
+    for (const sourceRoot of sourceRoots) {
+      const records = (await listPorcelain(sourceRoot)) ?? [];
+      registrations.set(
+        sourceRoot,
+        await Promise.all(
+          records.map(async (record) => ({ ...record, realPath: await realpathOr(record.path) })),
+        ),
+      );
+    }
+
+    const entries = await mapWithLimit(
+      directories,
+      SCAN_CONCURRENCY,
+      async (directory, index): Promise<ManagedWorktreeInfo | null> => {
+        const kind = kinds[index];
+        if (!kind) return null;
+        const base = { path: directory.path, bucket: directory.bucket, name: directory.name };
+        if (kind.state !== "ok")
+          return {
+            ...base,
+            sourceRoot: null,
+            state: kind.state,
+            head: null,
+            branchName: null,
+            commitSubject: null,
+            dirty: null,
+            createdAt: kind.state === "source-missing" ? kind.createdAt : null,
+          };
+        const record = registrations
+          .get(kind.source.sourceRoot)
+          ?.find((item) => isSamePath(item.realPath, directory.path));
+        if (!record) return null;
+        const [dirty, subject] = await Promise.all([
+          isDirty(directory.path),
+          commitSubject(directory.path),
+        ]);
+        return {
+          ...base,
+          sourceRoot: kind.source.sourceRoot,
+          state: "ok",
+          head: record.head,
+          branchName: record.branchName,
+          commitSubject: subject,
+          dirty,
+          createdAt: kind.createdAt,
+        };
+      },
+    );
+    const worktrees = entries.filter((entry): entry is ManagedWorktreeInfo => entry !== null);
+    for (const [sourceRoot, records] of registrations) {
+      for (const record of records) {
+        if (record.bare || !record.prunable) continue;
+        // 只认 <root>/<bucket>/<name> 根本身；用户自建 worktree 或更深的路径都不是受管条目。
+        const parts = parseManagedWorktreePath(realManagedRoot, record.realPath);
+        if (!parts || parts.relativePath !== "") continue;
+        if (worktrees.some((entry) => isSamePath(entry.path, parts.worktreeRoot))) continue;
+        worktrees.push({
+          path: parts.worktreeRoot,
+          bucket: parts.bucket,
+          name: parts.name,
+          sourceRoot,
+          state: "missing",
+          head: null,
+          branchName: null,
+          commitSubject: null,
+          dirty: null,
+          createdAt: null,
+        });
+      }
+    }
+    return worktrees;
   }
 
   async function ensureManagedRoot(): Promise<string> {
@@ -426,8 +509,60 @@ export function createGitWorktreeRepo(options: {
       "--end-of-options",
       `${startRef}^{commit}`,
     ]);
-    const commit = resolved.stdout.trim();
-    if (resolved.exitCode !== 0 || !commit) return failure("invalid-start-ref", startRef);
+    let commit = resolved.stdout.trim();
+    if (resolved.exitCode !== 0 || !commit) {
+      if (startRef !== HEAD_REF || source.relativeCwd)
+        return failure("invalid-start-ref", startRef);
+      const branch = (
+        await run(source.checkoutRoot, ["symbolic-ref", "--quiet", HEAD_REF])
+      ).stdout.trim();
+      const refs = await run(source.checkoutRoot, [
+        "for-each-ref",
+        "--count=1",
+        "--format=%(refname)",
+      ]);
+      if (!branch.startsWith("refs/heads/") || refs.exitCode !== 0 || refs.stdout.trim())
+        return failure("invalid-start-ref", startRef);
+      if (request.initializeBranch !== branch)
+        return { ok: false, error: { code: "unborn-head", unbornBranch: branch } };
+      // Build an empty root tree without touching the index. Compare-and-set the named
+      // ref: a concurrent first commit must never be overwritten or gain an empty child.
+      const tree = await run(source.checkoutRoot, ["mktree"]);
+      if (tree.exitCode !== 0) return failure("git-failed", stderrDetail(tree));
+      // Keep explicitly supplied identities (config or environment), not a guess based on
+      // the OS account. Only this one child process gets a fallback, independently per role.
+      const configuredOnly = ["-c", "user.useConfigOnly=true"];
+      const env: NodeJS.ProcessEnv = {};
+      for (const role of ["AUTHOR", "COMMITTER"] as const) {
+        const ident = await run(source.checkoutRoot, [
+          ...configuredOnly,
+          "var",
+          `GIT_${role}_IDENT`,
+        ]);
+        if (ident.exitCode === 0) continue;
+        if (ident.exitCode !== 128 || ident.timedOut)
+          return failure("git-failed", stderrDetail(ident));
+        env[`GIT_${role}_NAME`] = "ZCode";
+        env[`GIT_${role}_EMAIL`] = "zcode@users.invalid";
+      }
+      const root = await commandProvider.run({
+        cwd: source.checkoutRoot,
+        args: [...configuredOnly, "commit-tree", tree.stdout.trim(), "-m", "Initial commit"],
+        env,
+      });
+      if (root.exitCode !== 0) return failure("git-failed", stderrDetail(root));
+      commit = root.stdout.trim();
+      const update = await run(source.checkoutRoot, [
+        "update-ref",
+        "-m",
+        "Initial commit",
+        branch,
+        commit,
+        "",
+      ]);
+      if (update.exitCode !== 0) return failure("git-failed", stderrDetail(update));
+      emit("[info] Created empty initial commit\n");
+    }
 
     if (source.relativeCwd) {
       // 项目主目录是仓库子目录时，起点 commit 中必须存在该子目录，否则任务 cwd 无从建立。
@@ -511,9 +646,6 @@ export function createGitWorktreeRepo(options: {
         bucket: basename(bucketDir),
         sourceRoot: source.sourceRoot,
         head: commit,
-        branchName: null,
-        state: "ok",
-        dirty: false,
       },
       cwd: source.relativeCwd ? join(realWorktreeRoot, source.relativeCwd) : realWorktreeRoot,
     };
@@ -536,11 +668,49 @@ export function createGitWorktreeRepo(options: {
     return { worktreeRoot: parts.worktreeRoot, sourceRoot: source.sourceRoot };
   }
 
+  /**
+   * 只能按目录删除的受管目录（源仓库不存在或删除未完成，§3.11、§6.3）：路径本身不是符号链接，realpath 后仍是
+   * 受管根目录下的 `<bucket>/<name>`，且重新分类仍是这两种之一。删除前调用，不信任之前的扫描结果。
+   */
+  async function resolveOrphanWorktree(
+    path: string,
+  ): Promise<{ worktreeRoot: string; state: "source-missing" | "removal-leftover" } | null> {
+    const info = await lstat(path).catch(() => null);
+    if (!info?.isDirectory()) return null;
+    const parts = parseManagedWorktreePath(await realpathOr(managedRoot()), await realpathOr(path));
+    if (!parts || parts.relativePath !== "") return null;
+    const kind = await classifyManagedDirectory(parts.worktreeRoot);
+    return kind && kind.state !== "ok"
+      ? { worktreeRoot: parts.worktreeRoot, state: kind.state }
+      : null;
+  }
+
+  async function removeOrphan(
+    request: RemoveManagedWorktreeRequest,
+  ): Promise<RemoveManagedWorktreeResult> {
+    const target = await resolveOrphanWorktree(request.path);
+    if (!target) return failure("not-managed");
+    try {
+      await rm(target.worktreeRoot, { recursive: true, force: true });
+    } catch (error) {
+      return failure("remove-failed", error instanceof Error ? error.message : String(error));
+    }
+    await rmdir(dirname(target.worktreeRoot)).catch(() => undefined);
+    log.info(undefined, `${target.state} managed worktree removed path=${target.worktreeRoot}`);
+    return { ok: true };
+  }
+
   async function remove(
     request: RemoveManagedWorktreeRequest,
   ): Promise<RemoveManagedWorktreeResult> {
     const managed = await resolveManagedWorktree(request.path);
-    if (!managed || !isSamePath(managed.worktreeRoot, await realpathOr(request.path))) {
+    // 源仓库不存在或删除未完成时没有 git 可用：只删除确认仍是受管布局的目录（任务检查在编排层，§8.3）。
+    if (!managed)
+      return request.expectedSourceMissing === false
+        ? failure("not-managed")
+        : await removeOrphan(request);
+    if (request.expectedSourceMissing === true) return failure("not-managed");
+    if (!isSamePath(managed.worktreeRoot, await realpathOr(request.path))) {
       return failure("not-managed");
     }
     if (!request.force) {
@@ -555,7 +725,7 @@ export function createGitWorktreeRepo(options: {
       if (status.stdout.length > 0) return failure("worktree-dirty");
     }
 
-    // force 只由编排层在"没有任务使用"时传入（§3.11），用于清理中断留下的残留。
+    // force 经编排层检查用户的丢弃确认、关联任务与实际占用（§3.11）。
     const removed = await run(
       managed.sourceRoot,
       ["worktree", "remove", ...(request.force ? ["--force"] : []), managed.worktreeRoot],
@@ -616,5 +786,14 @@ export function createGitWorktreeRepo(options: {
     };
   }
 
-  return { list, create, remove, prune, resolveManagedWorktree, listStartRefs, isDirty };
+  return {
+    scan,
+    create,
+    remove,
+    prune,
+    resolveManagedWorktree,
+    resolveOrphanWorktree,
+    listStartRefs,
+    isDirty,
+  };
 }

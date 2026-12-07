@@ -154,7 +154,14 @@ async function resolveRemoteDescriptor(
       releaseBases,
     };
   }
-  throw new Error("Unable to resolve Source Server release descriptor", { cause: lastError });
+  const error = new Error("Unable to resolve Source Server release descriptor", {
+    cause: lastError,
+  });
+  // Bug 原因：发布清单的 DNS 失败被通用错误归类当成 SSH 主机找不到，向导误指向 SSH 配置。
+  if (normalizeRemoteConnectionError(lastError).code === "remote-host-not-found") {
+    throw Object.assign(error, { code: "source-server-release-dns-failed" });
+  }
+  throw error;
 }
 
 /** 本机下载进度：消息格式与上传进度一致，最多每 500 毫秒写一次，下载结束补 100%。 */

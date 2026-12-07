@@ -28,7 +28,9 @@ commit/tag
    release:upload:* (RELEASE_ARTIFACT_MODE=publish)
           |
           v
-   CDN preload -> gray publish -> stable publish
+   CDN preload 提交 -> gray publish -> stable publish
+          |
+          +--> CDN preload 异步监控 -> 飞书通知（不阻塞发布）
 ```
 
 `release:approve` 之前不会调用正式 OSS 上传或 release API。安装包保存在 CI runner 共享目录，approve 放行后先执行 validate，校验通过后才由 upload job 读取。

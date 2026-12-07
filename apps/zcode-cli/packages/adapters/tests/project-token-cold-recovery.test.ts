@@ -35,7 +35,6 @@ function fixture(
     create?: boolean;
     creationFailure?: boolean;
     metadataFailure?: boolean;
-    businessFailure?: boolean;
   } = {},
 ) {
   let issues = 0;
@@ -43,11 +42,7 @@ function fixture(
   const observe = vi.fn();
   const request = vi.fn(async (input: HttpClientRequest) => {
     let reply: Reply;
-    if (input.url.endsWith("/api/auth/z/login")) {
-      reply = options.businessFailure
-        ? httpFailure(503)
-        : { status: 200, data: { access_token: "business-jwt", expires_in: 3600 } };
-    } else if (input.url.endsWith("getCustomerInfo")) {
+    if (input.url.endsWith("getCustomerInfo")) {
       reply = options.metadataFailure
         ? httpFailure(503)
         : {
@@ -192,23 +187,14 @@ describe("PAT 签发有界恢复", () => {
     "invalid",
     "business",
     "unknown",
-    "expired",
     "disabled",
   ] as const)("%s 不进入签发重试", async (failure) => {
+    // 「expiresAt 早于本机时间」不再视为过期（ZCT-2124785841883095040，本机时钟偏差）；
+    // 签发耗时超过 expiresIn 的拒绝由 project-token-clock-skew.test.ts 覆盖。
     const f = fixture(() => {
       if (failure === "cancelled" || failure === "egress_blocked")
         throw createHttpClientError({ code: failure, message: "private-message" });
       if (failure === "unknown") throw new Error("timeout");
-      if (failure === "expired")
-        return {
-          status: 200,
-          data: {
-            accessToken: "expired",
-            tokenType: "Bearer",
-            expiresIn: 600,
-            expiresAt: Date.now() / 1000 - 1,
-          },
-        };
       if (failure === "disabled") return { status: 200, data: { enable: false } };
       if (failure === "invalid") return { status: 200, data: null };
       if (failure === "business") return { status: 200, data: { code: 503, msg: "denied" } };
@@ -228,19 +214,15 @@ describe("PAT 签发有界恢复", () => {
     expect(f.issues()).toBe(0);
   });
 
-  it.each(["metadataFailure", "businessFailure"] as const)(
-    "%s 不被签发重试扩大",
-    async (failure) => {
-      const f = fixture(() => success(), { [failure]: true });
-      await expect(f.resolver.resolve({ ...input, family: "zai" })).rejects.toThrow();
-      expect(f.issues()).toBe(0);
-      expect(
-        f.request.mock.calls.filter(([r]) =>
-          r.url.endsWith(failure === "metadataFailure" ? "getCustomerInfo" : "/api/auth/z/login"),
-        ),
-      ).toHaveLength(1);
-    },
-  );
+  it("客户信息查询失败不进入 PAT 签发重试", async () => {
+    const f = fixture(() => success(), { metadataFailure: true });
+    await expect(f.resolver.resolve({ ...input, family: "zai" })).rejects.toThrow(
+      "project_token_http_503",
+    );
+    expect(f.issues()).toBe(0);
+    expect(f.request).toHaveBeenCalledTimes(1);
+    expect(f.request.mock.calls[0]?.[0].url).toMatch(/getCustomerInfo$/);
+  });
 
   it("第一次失败迟到于 clear 时不启动旧账号重试", async () => {
     const entered = deferred();

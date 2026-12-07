@@ -1,0 +1,64 @@
+diff --git a/esm/index.js b/esm/index.js
+index 1c80a40ce79329e991b60fd6c70d1d797600d8d7..70c715ab73c76a5fe17e58ccbefc82d4393b3954 100644
+--- a/esm/index.js
++++ b/esm/index.js
+@@ -479,6 +479,14 @@ export class FSWatcher extends EventEmitter {
+         if (awf && (event === EV.ADD || event === EV.CHANGE) && this._readyEmitted) {
+             const awfEmit = (err, stats) => {
+                 if (err) {
++                    // 修复（2026-11-23）：这个回调由定时器触发，绕过了 _emit 入口的 closed 检查。
++                    // 已关闭就不发；没有 error 监听者时发事件会同步抛出，改为丢弃错误并清掉该路径的待定写入。
++                    if (this.closed)
++                        return;
++                    if (this.listenerCount(EV.ERROR) === 0) {
++                        this._pendingWrites.delete(path);
++                        return;
++                    }
+                     event = EV.ERROR;
+                     args[0] = err;
+                     this.emitWithAll(event, args);
+@@ -527,7 +535,12 @@ export class FSWatcher extends EventEmitter {
+      */
+     _handleError(error) {
+         const code = error && error.code;
++        // 修复（2026-11-23）：close() 会移除全部监听，而已经在途的 stat 仍可能迟到报错。
++        // 没有监听者的 error 事件按 Node 语义抛出，会成为进程级未处理拒绝。
++        // 所以只在未关闭、且有 error 监听者时才发事件。
+         if (error &&
++            !this.closed &&
++            this.listenerCount(EV.ERROR) > 0 &&
+             code !== 'ENOENT' &&
+             code !== 'ENOTDIR' &&
+             (!this.options.ignorePermissionErrors || (code !== 'EPERM' && code !== 'EACCES'))) {
+diff --git a/index.js b/index.js
+index 79370ee8cae7847e8d1ba16a0f988691f11b1f33..50885e8f1b100b16ea0e4e4cbdc3d6eea18b5643 100644
+--- a/index.js
++++ b/index.js
+@@ -484,6 +484,14 @@ class FSWatcher extends events_1.EventEmitter {
+         if (awf && (event === handler_js_1.EVENTS.ADD || event === handler_js_1.EVENTS.CHANGE) && this._readyEmitted) {
+             const awfEmit = (err, stats) => {
+                 if (err) {
++                    // 修复（2026-11-23）：这个回调由定时器触发，绕过了 _emit 入口的 closed 检查。
++                    // 已关闭就不发；没有 error 监听者时发事件会同步抛出，改为丢弃错误并清掉该路径的待定写入。
++                    if (this.closed)
++                        return;
++                    if (this.listenerCount(handler_js_1.EVENTS.ERROR) === 0) {
++                        this._pendingWrites.delete(path);
++                        return;
++                    }
+                     event = handler_js_1.EVENTS.ERROR;
+                     args[0] = err;
+                     this.emitWithAll(event, args);
+@@ -532,7 +540,12 @@ class FSWatcher extends events_1.EventEmitter {
+      */
+     _handleError(error) {
+         const code = error && error.code;
++        // 修复（2026-11-23）：close() 会移除全部监听，而已经在途的 stat 仍可能迟到报错。
++        // 没有监听者的 error 事件按 Node 语义抛出，会成为进程级未处理拒绝。
++        // 所以只在未关闭、且有 error 监听者时才发事件。
+         if (error &&
++            !this.closed &&
++            this.listenerCount(handler_js_1.EVENTS.ERROR) > 0 &&
+             code !== 'ENOENT' &&
+             code !== 'ENOTDIR' &&
+             (!this.options.ignorePermissionErrors || (code !== 'EPERM' && code !== 'EACCES'))) {

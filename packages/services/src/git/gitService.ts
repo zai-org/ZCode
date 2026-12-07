@@ -1,17 +1,26 @@
 import { resolve } from "node:path";
-import type { GitBranchComparison, GitFileChange, GitChangeSectionId } from "@zcode/shared";
+import type {
+  GitBranchComparison,
+  GitBranchComparisonFailure,
+  GitFileChange,
+  GitChangeSectionId,
+} from "@zcode/shared";
 import { isPathInWorkspaceScope, normalizeGitPath, toWorkspaceRelativeGitPath } from "./config.js";
+import { createServiceLogger } from "#src/logger/serviceLogger.js";
 import { filterCommitMessageFilesByCurrentSession } from "./commitMessageFileScope.js";
 import type { IGitService } from "./git.js";
 import type { GitCommitMessageGenerator } from "./gitCommitMessageGenerator.js";
 import {
   createGitCliRepo,
+  GitBranchComparisonError,
   type GitBranchComparisonChange,
   type GitBranchComparisonSnapshot,
   type GitCliRepo,
   type GitStatusEntry,
   type GitStatusSnapshot,
 } from "./repo/gitCliRepo.js";
+
+const log = createServiceLogger("git-service");
 
 function toAbsolutePath(repoRoot: string, repoRelativePath: string): string {
   return resolve(repoRoot, ...normalizeGitPath(repoRelativePath).split("/"));
@@ -86,7 +95,9 @@ function toChangeForSource(
   }
 
   if (entry.isConflicted) {
-    return buildFileChange(snapshot, entry, "conflicted", 0, 0);
+    // 原来固定 0/0；现在与冲突文件预览一样按 HEAD → 工作目录统计。
+    const stat = snapshot.conflictedStats.get(entry.path) ?? { added: 0, removed: 0 };
+    return buildFileChange(snapshot, entry, "conflicted", stat.added, stat.removed);
   }
 
   if (entry.isUntracked) {
@@ -143,6 +154,25 @@ function toBranchComparisonChange(
     isUntracked: false,
     isConflicted: false,
   };
+}
+
+function toBranchComparison(snapshot: GitBranchComparisonSnapshot): GitBranchComparison {
+  return {
+    baseRef: snapshot.baseRef,
+    headRef: snapshot.headRef,
+    comparisonLabel: snapshot.comparisonLabel,
+    changes: snapshot.changes
+      .map((change) => toBranchComparisonChange(snapshot, change))
+      .filter((change): change is GitFileChange => Boolean(change)),
+    truncation: snapshot.truncation,
+  };
+}
+
+function toBranchComparisonFailure(error: unknown): GitBranchComparisonFailure {
+  if (error instanceof GitBranchComparisonError) {
+    return error.failure;
+  }
+  return { code: "failed", message: error instanceof Error ? error.message : String(error) };
 }
 
 const COMMIT_MESSAGE_DIFF_FILE_LIMIT = 8;
@@ -228,15 +258,7 @@ export function createGitService(options?: {
     },
 
     async getBranchComparison(params): Promise<GitBranchComparison> {
-      const comparison = await repo.getBranchComparison(params.workspacePath);
-      return {
-        baseRef: comparison.baseRef,
-        headRef: comparison.headRef,
-        comparisonLabel: comparison.comparisonLabel,
-        changes: comparison.changes
-          .map((change) => toBranchComparisonChange(comparison, change))
-          .filter((change): change is GitFileChange => Boolean(change)),
-      };
+      return toBranchComparison(await repo.getBranchComparison(params.workspacePath));
     },
 
     async stagePaths(params) {
@@ -323,24 +345,36 @@ export function createGitService(options?: {
       const identityPromise = params.includeIdentity
         ? repo.getIdentity(params.workspacePath)
         : Promise.resolve(null);
-      const branchComparisonPromise = params.includeBranchComparison
-        ? repo.getBranchComparison(params.workspacePath)
+      // 分支对比依赖 upstream、merge-base 等额外条件，失败概率高于 status。原来它和 status
+      // 一起 Promise.all，一处失败就让未暂存/已暂存也显示“无法加载 Git 改动”。
+      // 这里把错误收进同一份快照，只让分支来源显示错误；status 失败仍使整体失败。
+      const branchComparisonPromise: Promise<
+        { snapshot: GitBranchComparisonSnapshot } | { error: GitBranchComparisonFailure } | null
+      > = params.includeBranchComparison
+        ? repo.getBranchComparison(params.workspacePath).then(
+            (snapshot) => ({ snapshot }),
+            (error: unknown) => {
+              const failure = toBranchComparisonFailure(error);
+              // no-common-history 是用户仓库的持续状态（例如上游选错），界面已显示原因；
+              // 每次 refresh 都会重复命中，只在开发环境记录，避免生产日志随刷新次数增长。
+              const line = `branch comparison failed; isolated from refresh snapshot workspace=${params.workspacePath} code=${failure.code} error=${error instanceof Error ? error.message : String(error)}`;
+              // ServiceLogger 第一个参数是 traceId；TraceId 是 string，直接传日志文本也能编译，
+              // 但会把整句当成 trace id 拼进前缀、正文为空，所以这里显式传 undefined。
+              if (failure.code === "no-common-history") log.debug(undefined, line);
+              else log.warn(undefined, line);
+              return { error: failure };
+            },
+          )
         : Promise.resolve(null);
-      const [status, identity, branchComparisonSnapshot] = await Promise.all([
+      const [status, identity, branchComparisonResult] = await Promise.all([
         statusPromise,
         identityPromise,
         branchComparisonPromise,
       ]);
-      const branchComparison: GitBranchComparison | null = branchComparisonSnapshot
-        ? {
-            baseRef: branchComparisonSnapshot.baseRef,
-            headRef: branchComparisonSnapshot.headRef,
-            comparisonLabel: branchComparisonSnapshot.comparisonLabel,
-            changes: branchComparisonSnapshot.changes
-              .map((change) => toBranchComparisonChange(branchComparisonSnapshot, change))
-              .filter((change): change is GitFileChange => Boolean(change)),
-          }
-        : null;
+      const branchComparison =
+        branchComparisonResult && "snapshot" in branchComparisonResult
+          ? toBranchComparison(branchComparisonResult.snapshot)
+          : null;
 
       // UI 的自动刷新原本会并发调用 summary、unstaged、staged 三个 RPC，
       // 每个 RPC 都重新执行一次 git status。agent 批量写文件时这会把 renderer 卡在
@@ -351,6 +385,10 @@ export function createGitService(options?: {
         unstagedChanges: getChangesForSource(status, "unstaged"),
         stagedChanges: getChangesForSource(status, "staged"),
         branchComparison,
+        branchComparisonError:
+          branchComparisonResult && "error" in branchComparisonResult
+            ? branchComparisonResult.error
+            : null,
       };
     },
   };

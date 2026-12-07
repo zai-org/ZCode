@@ -1,12 +1,12 @@
 import { type CollaborationMode, type PermissionRuleset } from "@zcode/contracts";
 
+import { resolveContainedMemoryFilePath } from "../../memory/memory-file-path.js";
 import type { PermissionDecisionResult, PermissionContext } from "../../permission/service.js";
 import type {
   ExecutableToolCall,
   ToolEntry,
   ToolRuntimePermissionCapabilityContext,
 } from "../types.js";
-import { applyMemoryFilePermission, targetsMemoryFile } from "./memory-file-permission.js";
 import { resolveRuntimePermissionCapability } from "./permission-capability.js";
 import type { ToolExecutorDeps } from "./types.js";
 
@@ -45,20 +45,14 @@ export function recheckPermissionHookModifiedInput(input: {
     input.modifiedInput,
     runtimePermissionContext,
   );
-  let decision = input.deps.permissionService.checkPermission(
+  // 修复原因：移除对 memory 目录的按路径自动放行，但保留下方 targetsMemoryFile 重判，
+  // 防止 PermissionRequest hook 把普通写操作通过 updatedInput 改写进 memory 目录后绕过确认。
+  const decision = input.deps.permissionService.checkPermission(
     permissionContext,
     resolveRuntimePermissionCapability(input.entry, input.modifiedInput, runtimePermissionContext),
     input.projectRules,
     rulePolicy,
   );
-  decision = applyMemoryFilePermission({
-    decision,
-    executionInput: input.modifiedInput,
-    memoryRoot: input.deps.getMemoryRoot?.(),
-    toolName: input.toolCall.name,
-    workingDirectory,
-    workspaceRoot,
-  });
 
   if (decision.decision === "deny") {
     return {
@@ -81,4 +75,27 @@ export function recheckPermissionHookModifiedInput(input: {
 
   // 仅返回旧模式需要保留的策略事实；请求登记/发布/终态全部由 executor 统一处理。
   return { permissionDecision: decision };
+}
+
+function targetsMemoryFile(input: {
+  executionInput: unknown;
+  memoryRoot?: string;
+  toolName: string;
+  workingDirectory: string;
+  workspaceRoot: string;
+}): boolean {
+  if (input.toolName !== "Write" && input.toolName !== "Edit") return false;
+  if (!input.memoryRoot || !input.executionInput || typeof input.executionInput !== "object") {
+    return false;
+  }
+  const filePath = (input.executionInput as Record<string, unknown>).file_path;
+  if (typeof filePath !== "string" || filePath.length === 0) return false;
+  return (
+    resolveContainedMemoryFilePath({
+      filePath,
+      rootDir: input.memoryRoot,
+      workingDirectory: input.workingDirectory,
+      workspaceRoot: input.workspaceRoot,
+    }) !== undefined
+  );
 }

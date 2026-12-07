@@ -15,24 +15,59 @@
   ],
   "requests": [
     {
+      "id": "atc-other-write",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "固定第二会话的独立文件与 patch，验证 Last turn 跨会话隔离。"
+    },
+    {
+      "id": "atc-other-final",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "固定第二会话的独立文件与 patch，验证 Last turn 跨会话隔离。"
+    },
+    {
+      "id": "atc-next-write",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "真实 provider 不保证稳定选择单次 Write；固定两行内容用于精确断言 +2/-0。"
+    },
+    {
+      "id": "atc-next-final",
+      "kind": "main",
+      "timingPolicy": "controlled-stream",
+      "source": "synthetic",
+      "syntheticReason": "固定最终 marker，避免模型文本波动干扰冷启动摘要断言。"
+    },
+    {
+      "id": "atc-no-changes",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "固定无工具响应验证轮次保留"
+    },
+    {
       "id": "file-summary-cold-start-title",
       "kind": "common",
-      "source": "synthetic",
       "timingPolicy": "fast-text",
+      "source": "synthetic",
       "syntheticReason": "标题不参与冷物化语义，只用 marker 隔离标题请求。"
     },
     {
       "id": "file-summary-cold-start-write",
       "kind": "main",
-      "source": "synthetic",
       "timingPolicy": "fast-text",
+      "source": "synthetic",
       "syntheticReason": "真实 provider 不保证稳定选择单次 Write；固定两行内容用于精确断言 +2/-0。"
     },
     {
       "id": "file-summary-cold-start-final",
       "kind": "main",
+      "timingPolicy": "controlled-stream",
       "source": "synthetic",
-      "timingPolicy": "fast-text",
       "syntheticReason": "固定最终 marker，避免模型文本波动干扰冷启动摘要断言。"
     }
   ]

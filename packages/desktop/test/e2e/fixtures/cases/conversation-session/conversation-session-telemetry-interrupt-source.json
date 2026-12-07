@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "caseName": "conversation-session-telemetry-interrupt-source",
+  "spec": "./test/e2e/conversation-session/telemetry/conversation-session-telemetry-interrupt-source.test.ts",
+  "providerFixtures": [
+    "./test/e2e/fixtures/upstream/common.json",
+    "./test/e2e/fixtures/upstream/conversation-session/conversation-session-telemetry-interrupt-source.json"
+  ],
+  "fileFixtures": [],
+  "requests": [
+    {
+      "id": "intr-src-title",
+      "description": "E2E_INTR_SRC_SLOW 首发的 case-local 标题生成响应。",
+      "kind": "common",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "E2E_INTR_SRC_SLOW 首发会触发默认 title sidecar；固定 case-local 标题响应，并用首发 marker 隔离跨 case 匹配。"
+    },
+    {
+      "id": "intr-src-slow-turn",
+      "description": "被打断的慢流首轮：先出一段文字，45 秒后才收尾，留足时间点停止或「立即」。",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "controlled-stream",
+      "syntheticReason": "中断来源需要一轮稳定处于 running 的对话，供停止按钮、Esc 与队列项「立即」打断。"
+    },
+    {
+      "id": "intr-src-queue-now",
+      "description": "队列项被「立即」执行后的快速回复。",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "队列项「立即」抢占后需要可断言的回复哨兵。"
+    }
+  ]
+}

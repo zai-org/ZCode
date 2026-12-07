@@ -370,7 +370,8 @@ export class HighspeedCardService implements IHighspeedCardService {
   }
 
   private authScope(auth: HighspeedInferenceAuth): string {
-    // 仅保存在 Host 内存；包含会话 revision 的 accountScope 使同账号同 JWT 重登也可区分。
+    // 仅保存在 Host 内存；accountScope 区分账号、套餐与登录（JWT），codingPlanAuthorization
+    // 随关联 token 轮换变化，二者共同决定卡状态何时失效。
     return JSON.stringify([
       auth.accountScope,
       auth.zcodeJwt,

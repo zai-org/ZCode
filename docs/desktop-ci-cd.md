@@ -26,35 +26,36 @@ Desktop CI 不承载远控静态资源部署；测试与生产手机页面均通
 - `approve`：全部构建完成且 infra 编辑完六个平台日志后出现的人工门禁；人工确认后自动进入完整性检查
 - `validate`：approve 放行后自动校验六个平台 `latest.yml` 的版本、日志、引用文件与 size/sha512，以及版本根 `source-server-release.json` 的版本、四个 target、文件名、size/sha256、相对 URL 与真实 `zcode-server-*.tar.gz`；发现基线时代残留的 `manifest-*.json` / `components/` 或未被 descriptor 引用的 archive 直接失败；upload 只能在本阶段成功后执行
 - `upload`：上传当前纳入正式发布的 macOS / Windows / Linux 版本化构建产物，以及 Source Server descriptor/archive 到 OSS；Electron 产物写入 `<version>/<platform>-<arch>/`，例如 `v3.3.3/macos-arm64/`，本阶段解析更新元数据生成 `release-meta-*.json`，但不覆盖 stable feed。
-- `preload`：`release:preload:cdn` 在 upload 成功后自动预热版本化平台/架构产物和 Source Server descriptor/archive；该阶段必须成功后才允许进入 publish，避免服务端 manifest 发布后客户端拉到尚未预热的安装包或 blockmap。
-- `publish`：`release:publish:gray` 在预热成功后自动执行。job 先直接调用后端灰度控制接口 `https://zcode-api.z.ai/api-admin/v1/releases/gray`（可由 `ROLLOUT_API_URL` 或 `ZCODE_RELEASE_GRAY_API_URL` 覆盖）并携带 `Authorization: Bearer $ROLLOUT_ADMIN_TOKEN`，将灰度开关重置为关闭且比例归零；重置成功后才调用后端 release API 写入 `status=3`，避免新版本继承上一轮灰度策略。`release:publish:stable` 位于同一 stage，通过 `needs` 等待 gray，人工触发后复用同一批 `release-meta-*.json` 写入 `status=1`；`ci*` 分支默认只允许自动验证到 gray，脚本会阻止它默认写正式 stable 状态。
+- `preload`：`release:preload:cdn` 在 upload 成功后自动提交版本化平台/架构产物和 Source Server descriptor/archive 的 CDN 预热，并写出任务清单 `cdn-preload-tasks.txt`。预热不阻塞发布：`release:publish:gray` 只等待预热提交完成，不等待预热任务完成。`release:preload:cdn:monitor` 读取任务清单后持续轮询，直到全部任务到达终态或达到 job 超时（6 小时），结束时发送飞书卡片（见「CDN 预热监控卡片」）。监控 job `allow_failure: true`，没有下游 job 依赖它。
+- `publish`：`release:publish:gray` 在预热提交后自动执行，与预热监控并行。job 先直接调用后端灰度控制接口 `https://zcode-api.z.ai/api-admin/v1/releases/gray`（可由 `ROLLOUT_API_URL` 或 `ZCODE_RELEASE_GRAY_API_URL` 覆盖）并携带 `Authorization: Bearer $ROLLOUT_ADMIN_TOKEN`，将灰度开关重置为关闭且比例归零；重置成功后才调用后端 release API 写入 `status=3`，避免新版本继承上一轮灰度策略。`release:publish:stable` 位于同一 stage，通过 `needs` 等待 gray，人工触发后复用同一批 `release-meta-*.json` 写入 `status=1`；`ci*` 分支默认只允许自动验证到 gray，脚本会阻止它默认写正式 stable 状态。
 - `release-notify`：手动读取共享目录 `macos-arm64/latest.yml` 中由 infra 编辑的 `releaseNotes`，发送飞书发版成功通知
 
 Linux 桌面构建与 `notify:feishu:linux:*` 已启用；正式 tag 的 macOS、Windows、Linux x64/arm64 都进入主 upload、preload、publish 链路。sandbox/test-tag 验证链路仍维持现有 macOS arm64 上传范围。远程 runtime 由 `build:remote:assets` 统一产出 descriptor/archive。
 
 ## Release Job 命名
 
-| job                                  | 触发                       | 职责                                                                                                                                |
-| ------------------------------------ | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `release:approve`                    | 全部构建完成后手动         | 确认 infra 已完成六个平台日志编辑并放行完整性检查                                                                                   |
-| `release:validate`                   | approve 后自动             | 校验共享目录中六个平台安装包、更新清单、日志和 Source Server descriptor/archive，失败时不开放 upload                                |
-| `release:upload:<platform>:<arch>`   | 自动                       | 上传版本化安装包、Source Server descriptor/archive，生成 `release-meta-*.json` 和版本化 CDN 预热清单                                |
-| `release:upload:sandbox:macos:arm64` | sandbox 手动流水线自动运行 | 验证 sandbox 上传链路，不触达正式发布路径                                                                                           |
-| `release:preload:cdn`                | approve 后自动             | 预热版本化平台/架构安装包、更新清单、blockmap 和 Source Server CDN URL                                                              |
-| `release:preload:cdn:sandbox`        | 手动                       | 预热 sandbox 版本化产物 CDN URL                                                                                                     |
-| `release:publish:gray`               | approve 后自动             | 等 `release:preload:cdn` 成功后，先关闭灰度开关并把比例重置为 `0`，再调后端 release API 发布灰度状态 `status=3`                     |
-| `release:publish:stable`             | 灰度确认后手动             | 复用 upload 元数据调后端 release API 发布全量状态 `status=1`，不上传 stable feed；`ci*` 分支默认被脚本拦截，避免验证包写正式 stable |
-| `release:notify:feishu`              | 手动                       | 发送正式发版飞书通知                                                                                                                |
+| job                                  | 触发                       | 职责                                                                                                                                    |
+| ------------------------------------ | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `release:approve`                    | 全部构建完成后手动         | 确认 infra 已完成六个平台日志编辑并放行完整性检查                                                                                       |
+| `release:validate`                   | approve 后自动             | 校验共享目录中六个平台安装包、更新清单、日志和 Source Server descriptor/archive，失败时不开放 upload                                    |
+| `release:upload:<platform>:<arch>`   | 自动                       | 上传版本化安装包、Source Server descriptor/archive，生成 `release-meta-*.json` 和版本化 CDN 预热清单                                    |
+| `release:upload:sandbox:macos:arm64` | sandbox 手动流水线自动运行 | 验证 sandbox 上传链路，不触达正式发布路径                                                                                               |
+| `release:preload:cdn`                | approve 后自动             | 提交版本化平台/架构安装包、更新清单、blockmap 和 Source Server CDN URL 的预热任务，产出任务清单 `cdn-preload-tasks.txt`                 |
+| `release:preload:cdn:monitor`        | 预热提交后自动，允许失败   | 轮询预热任务直到全部到达终态或 job 超时（6 小时），结束时发送飞书卡片；不阻塞 publish                                                   |
+| `release:preload:cdn:sandbox`        | 手动                       | 提交并同步轮询 sandbox 版本化产物 CDN URL，不发通知                                                                                     |
+| `release:publish:gray`               | approve 后自动             | 等 `release:preload:cdn` 提交完成后（不等预热任务完成），先关闭灰度开关并把比例重置为 `0`，再调后端 release API 发布灰度状态 `status=3` |
+| `release:publish:stable`             | 灰度确认后手动             | 复用 upload 元数据调后端 release API 发布全量状态 `status=1`，不上传 stable feed；`ci*` 分支默认被脚本拦截，避免验证包写正式 stable     |
+| `release:notify:feishu`              | 手动                       | 发送正式发版飞书通知                                                                                                                    |
 
 ## MR 手动 Job 命名
 
-| job                                          | 触发           | 职责                                                                                                                                                   |
-| -------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `approve:merge-request`                      | 手动、blocking | 放行当前 MR 的 production 验收包 DAG                                                                                                                   |
-| `build:preview`                              | 手动、optional | 启动同一 MR commit 的 Preview child pipeline；不继承 parent 默认变量，只显式传递 Preview 控制变量，固定 `ZCODE_ENV=test`，不阻塞 production 验收包 DAG |
-| `test:e2e:conversation-session:auto`         | 手动、optional | 在共享 `macos + e2e` Runner 上单 job 执行正式 conversation/plugin/workspace-file-tree replay 集合                                                      |
-| `test:e2e:conversation-session:auto:windows` | 手动、optional | trigger 子流水线：十个按历史耗时加权的 shard（每个约 40 个 spec）调度到 `windows-e2e + e2e` Runner 池，结束后由 Linux 汇总 job 合并发送结果            |
-| `test:e2e:conversation-session:auto:mac`     | 手动、optional | 只生成一个 job，并调度到专用标签的 darwin/arm64 Runner                                                                                                 |
+| job                                  | 触发           | 职责                                                                                                                                                   |
+| ------------------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `approve:merge-request`              | 手动、blocking | 放行当前 MR 的 production 验收包 DAG                                                                                                                   |
+| `build:preview`                      | 手动、optional | 启动同一 MR commit 的 Preview child pipeline；不继承 parent 默认变量，只显式传递 Preview 控制变量，固定 `ZCODE_ENV=test`，不阻塞 production 验收包 DAG |
+| `test:e2e:conversation-session:auto` | 手动、optional | 在共享 `macos + e2e` Runner 上单 job 执行正式 conversation/plugin/workspace-file-tree replay 集合                                                      |
+| `test:e2e:full:win`                  | 手动、optional | trigger 子流水线：十个按历史耗时加权的 shard（每个约 40 个 spec）调度到 `windows-e2e + e2e` Runner 池，结束后由 Linux 汇总 job 合并发送结果            |
+| `test:e2e:full:mac`                  | 手动、optional | 只生成一个 job，并调度到专用标签的 darwin/arm64 Runner                                                                                                 |
 
 ## 发布链路修改前后对比
 
@@ -62,7 +63,7 @@ Linux 桌面构建与 `notify:feishu:linux:*` 已启用；正式 tag 的 macOS�
 | --------------------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | update metadata       | 构建与日志注入发生在同一阶段，修改日志可能要求重新打包                                      | 构建只产出基础 `latest.yml`，infra 在共享目录编辑日志，approve 后由 validate 校验，不生成独立 locale 文件              |
 | `upload`              | 上传版本化产物时会一并覆盖 stable feed，客户端可能在后端 release API 前看到新 `latest*.yml` | 只上传版本化产物和 Source Server descriptor/archive，只产出 `release-meta-*.json` 与版本化预热 URL，不覆盖 stable feed |
-| `release:preload:cdn` | upload 后预热版本化产物，后续发布 job 需要等待它完成                                        | 独立 `preload` stage；approve 放行并 upload 成功后自动预热版本化平台/架构产物，必须成功后才允许 publish                |
+| `release:preload:cdn` | upload 后预热版本化产物，后续发布 job 需要等待它完成                                        | 独立 `preload` stage；approve 放行并 upload 成功后自动提交预热，异步监控 job 负责通知结果，publish 不等待预热任务完成  |
 | `release:publish:*`   | 非手动或可能跟随前置阶段自动进入；stable feed 覆盖职责不明确                                | 灰度和全量阶段都只调用后端 release API，stable / preview 可见性由服务端 manifest 控制，不再上传 stable feed            |
 | `release-notify`      | publish 成功后可能自动通知                                                                  | 全量 publish 成功后提供手动通知 job                                                                                    |
 | macOS 公证与产物通知  | `notarize:macos:*` 独立 stage/job 负责公证，并在 after_script 里发送 macOS 产物通知         | `build:macos:*` 在构建阶段完成签名、收集与公证；`notify:feishu:macos:*` 在 notify 阶段单独发送 macOS 产物通知          |
@@ -78,12 +79,12 @@ Linux 桌面构建与 `notify:feishu:linux:*` 已启用；正式 tag 的 macOS�
 - 源分支为 `staging` 或 `chore/ci` 的 MR：允许跑 CI
 - GitLab Web UI / Pipeline Trigger API / 普通 API 手动触发：production 产物目录为 `@electron/dev/$CI_COMMIT_REF_NAME/`，显式传入 `ZCODE_ENV=test` 时使用 Preview 路径。Trigger API 可以传 `ZCODE_BUILD_PLATFORMS=macos-arm64,windows-x64` 只自动打指定平台；未选平台保留非阻塞手动 job。
 - CUA Helper 双架构 job 跟随对应 macOS 平台选择规则；未传 `ZCODE_BUILD_PLATFORMS` 时双架构自动运行，传入列表后未选架构保留非阻塞手动入口。
-- MR 与 GitLab Web UI 手动触发的 pipeline 会展示 `test:e2e:conversation-session:auto`、`test:e2e:conversation-session:auto:windows` 和 `test:e2e:conversation-session:auto:mac` 三个手动 optional E2E 入口；未点击或执行失败都不阻塞 `build:*`。tag 和 `ci*` release 验证链路不创建这些 job。
+- MR 与 GitLab Web UI 手动触发的 pipeline 会展示 `test:e2e:conversation-session:auto`、`test:e2e:full:win` 和 `test:e2e:full:mac` 三个手动 optional E2E 入口；未点击或执行失败都不阻塞 `build:*`。tag 和 `ci*` release 验证链路不创建这些 job。
 
 专用 macOS Runner 的分片与调度关系：
 
 ```text
-manual test:e2e:conversation-session:auto:mac
+manual test:e2e:full:mac
   `-- one GitLab job --> tags: <专用 macOS runner 标签> --> one dedicated shell runner instance
 ```
 
@@ -190,8 +191,8 @@ sockets are minted as random `broker-<hex>.sock` files; do not hard-code
 
 - `build:desktop:app` 需要带 `macos` tag 的 shell runner，产出 `packages/desktop/out/` artifacts 供平台打包 job 复用
 - `test:e2e:conversation-session:auto` 需要带 `macos` tag 的 shell runner，使用普通 fixture replay，不访问真实模型上游，也不启动 Docker，job 超时上限为 `timeout: 4h`（`:mac` 继承）；默认只跑已稳定的 conversation replay 子集，长时序 stop/compact held queue case 需要单独 replay 稳定后再进入自动门禁。
-- `test:e2e:conversation-session:auto:windows` 是 trigger job；子流水线中的 `test:e2e:conversation-session:auto:windows:shard` 需要同时带 `windows-e2e` 与 `e2e` tag 的 PowerShell runner pool，并通过 `parallel: 10` 将同一正式 replay 集合按历史 spec 耗时（`scripts/ci/select-e2e-weighted-shard.mjs`）切成十个 LPT 子集，每个约 40 个 spec；每个 shard job 的超时上限为 `timeout: 4h`。分桶前按与默认全量相同的环境准入（`packages/desktop/scripts/e2e-formal-spec-selection.mjs`）过滤：远端队列 spec 需要 `ZCODE_E2E_SSH_CONTAINER` 等远端 harness，未入队的 ssh-remote spec 需要 SSH 凭据；缺少时不进入任何分桶。分桶结果以显式文件交给 WDIO，WDIO 会把它当成定向运行而不再做这层门禁，所以准入必须在分桶脚本里完成。
-- `test:e2e:conversation-session:auto:mac` 只匹配专用 macOS runner 的 tag（标签名见 `.gitlab/ci/20-test.yml`），复用 macOS Bash replay 合同并生成一个 job；它不会落到共享 `macos` runner，也不会参与构建/发布 job。
+- `test:e2e:full:win` 是 trigger job；子流水线中的 `test:e2e:full:win:shard` 需要同时带 `windows-e2e` 与 `e2e` tag 的 PowerShell runner pool，并通过 `parallel: 10` 将同一正式 replay 集合按历史 spec 耗时（`scripts/ci/select-e2e-weighted-shard.mjs`）切成十个 LPT 子集，每个约 40 个 spec；每个 shard job 的超时上限为 `timeout: 4h`。分桶前按与默认全量相同的环境准入（`packages/desktop/scripts/e2e-formal-spec-selection.mjs`）过滤：远端队列 spec 需要 `ZCODE_E2E_SSH_CONTAINER` 等远端 harness，未入队的 ssh-remote spec 需要 SSH 凭据；缺少时不进入任何分桶。分桶结果以显式文件交给 WDIO，WDIO 会把它当成定向运行而不再做这层门禁，所以准入必须在分桶脚本里完成。
+- `test:e2e:full:mac` 只匹配专用 macOS runner 的 tag（标签名见 `.gitlab/ci/20-test.yml`），复用 macOS Bash replay 合同并生成一个 job；它不会落到共享 `macos` runner，也不会参与构建/发布 job。
 - `build:macos:*` 需要带 `macos` tag 的 Apple Silicon shell runner，并预装 Node.js、corepack、pnpm、Xcode Command Line Tools、系统 `make` / `curl` / `tar` 与 Rosetta 2；arm64/x64 job 通常下载对应 native-search 预编译 sidecar，受信任流水线在共享 deps 缺少自产归档时才复用同一 runner 现场构建并发布 `bfs` / `ugrep`。自产 sidecar 固定 `MACOSX_DEPLOYMENT_TARGET=12.0`，Microsoft rg 可以使用更低 deployment target，但任何 sidecar 都不得高于 12.0；通过 Mach-O 依赖校验后再分别签名、打包并完成 DMG 公证
 - `build:remote:assets` 同样运行在 `macos` runner；其产物写入共享目录供 `release:upload:macos:arm64` 复用
 - `build:linux:x64` / `build:linux:arm64` 分别要求同时带有 `linux` + `linux-x64`、`linux` +
@@ -276,7 +277,7 @@ rpm Requires 在 electron-builder 默认集（gtk3、nss、libnotify、libXScrnS
   - upload job 会同时输出 `release-meta-*.json`（由 `RELEASE_META_OUT` 指定），供 publish 阶段聚合；正式发布主链路默认会有 `darwin-aarch64`、`darwin-x86_64`、`windows-x86_64`、`windows-aarch64`、`linux-x86_64`、`linux-aarch64`。
   - Linux upload 手动执行时必须存在有效的 `latest.yml`，并基于其中的 AppImage `path` / `sha512` 生成发版元数据。
   - 通过 `EXTRA_UPLOAD_SOURCE_DIR` 与 `EXTRA_UPLOAD_FILES` 附带上传 `source-server-release.json` 与 `zcode-server-*.tar.gz`，并写入 `CDN_URLS_OUT` 参与预热
-- `scripts/cdn-preload.sh`：对上传后的 CDN URL 执行预热。`upload-oss.sh` 会保留第一组 CDN URL 用于 release metadata，同时按 `CDN_DOMAIN` 目标列表把所有域名写入 `cdn-urls-*.txt`；`release:preload:cdn` 消费版本化平台/架构产物和 Source Server URL 并执行预热。脚本默认处理清单中所有带有效 size 的 URL，不再按体积跳过小文件；`PRELOAD_MIN_BYTES` 仅作为人工调试开关，显式设置为大于 0 时才按记录的文件大小筛选。阿里云 OpenAPI region 与 CDN 预热范围由 aliyun profile 和域名自身配置管理，脚本不显式传 `--region` 或 `--Area`。
+- `scripts/cdn-preload.sh`：对上传后的 CDN URL 执行预热，分提交和监控两个阶段。不带参数是提交阶段：`release:preload:cdn` 消费版本化平台/架构产物和 Source Server URL，调用阿里云提交预热后把结果写入 `cdn-preload-tasks.txt`（每行 `kind<TAB>target_index<TAB>task_id<TAB>url`，`kind` 取 `task`、`submit-failed`、`maybe-submitted`）并退出，不轮询。提交按 aliyun profile（域名账号）分组，组内每 `CDN_PRELOAD_BATCH_SIZE`（默认 1000）个 URL 合并成一批：`ObjectPath` 换行分隔多个 URL，一次提交返回一个任务 ID，提交与轮询的 API 调用次数从 URL 数降到批次数；整批重试耗尽后降级为逐条提交，单 URL 批不降级。`cdn-preload.sh monitor` 是监控阶段：只读取任务清单，按（`target_index`，任务 ID）去重后用该账号的 profile 轮询（任务 ID 只保证在一个账号内唯一；一次 `DescribeRefreshTaskById` 覆盖一批），聚合返回的多行任务状态——全部 `Complete` 才算完成，任一 `Failed` 整批 URL 记为失败；每轮把计数快照整体重写到 `cdn-preload-result.json`，计数统一按 URL 维度。脚本默认处理清单中所有带有效 size 的 URL，不再按体积跳过小文件；`PRELOAD_MIN_BYTES` 仅作为人工调试开关，显式设置为大于 0 时才按记录的文件大小筛选。阿里云 OpenAPI region 与 CDN 预热范围由 aliyun profile 和域名自身配置管理，脚本不显式传 `--region` 或 `--Area`。`upload-oss.sh` 会保留第一组 CDN URL 用于 release metadata，同时按 `CDN_DOMAIN` 目标列表把所有域名写入 `cdn-urls-*.txt`。
 - `scripts/publish-release.sh`：读取 `release-meta-*.json` 组装 `{ releases: [...] }` 请求体并调用后端 release API。灰度 job 发送 `status=3`，全量 job 发送 `status=1`；配置 `RELEASE_API_URL_TEST` 时同步双写测试 release API。脚本不执行任何 OSS feed 上传。
 - `scripts/notify-release-feishu.js`：读取共享目录 `macos-arm64/latest.yml` 中的 `releaseNotes`，校验清单版本与通知版本一致后，用专用飞书应用直接调用飞书 OpenAPI（tenant_access_token + im/v1/messages）发送 Card 2.0 交互卡片（无凭据时回退 Zara）；Tag pipeline 使用 `CI_COMMIT_TAG`，非 Tag release 演练必须显式设置 `ZARA_RELEASE_NOTIFY_VERSION`。支持逗号分隔的多群接收配置、接收方级稳定 `uuid`、失败群继续发送及 `RELEASE_NOTIFY_RETRY_RECEIVE_ID`（旧名 `ZARA_RELEASE_NOTIFY_RETRY_RECEIVE_ID`）精确补发。`RELEASE_NOTIFY_DRY_RUN=1`（旧名 `ZARA_RELEASE_NOTIFY_DRY_RUN`）只输出卡片 JSON 和 payload 大小，不调用飞书 API
 - `scripts/notify-feishu.mjs`：构建阶段产物通知，发送自组装的 Feishu Card 2.0；标题展示构建状态、环境、架构和分支，正文展示提交人及提交信息，底部按钮打开产物或失败 Job 地址，卡片失败由 CI 包装脚本吞掉，不阻断主流水线
@@ -284,7 +285,8 @@ rpm Requires 在 electron-builder 默认集（gtk3、nss、libnotify、libXScrnS
 ## CDN 与自动更新清单缓存
 
 - 唯一的 `latest.yml` 更新清单进入版本化平台/架构目录并包含 `releaseNotesByLocale`；同一版本目录应按不可变资产处理。当前 CI 不生成 locale 或旧 generic stable feed 副本。
-- 服务端 manifest 发布后若 CDN 对新版本目录尚未完成预热，客户端可能短时间下载失败，因此 `publish` 必须等待 `release:preload:cdn` 成功。
+- CDN 预热是发布加速步骤，不阻塞发布：`publish` 只等待 `release:preload:cdn` 提交预热，不等待预热任务完成。未预热的 URL 首次访问由 CDN 回源，预热结果通过下面的监控卡片同步。
+- CDN 预热监控卡片：`release:preload:cdn:monitor` 在 `after_script` 中运行 `node scripts/notify-feishu-ci.mjs --cdn-preload-result <路径>`，读取 `cdn-preload-result.json` 并经 `notifyCiResult` 发送。全部任务 `Complete` 时标题为「CDN 预热完成」；提交失败、任务失败、查询失败、到 job 超时仍未完成，或结果文件缺失/损坏时标题为「CDN 预热失败」，正文列出各类计数和最多 10 条未完成 URL。job 超时或被取消时 `after_script` 用最后一轮快照样发卡片。`release:preload:cdn` 提交 job 本身失败时，监控 job 因 `needs` 上游失败被跳过，改由提交 job 的 `after_script` 复用 `.ci:notify-job:macos` 发通用失败卡片（只在 job 失败时发，取消不发）；监控 job 不加 `when: always`，避免 upload 失败时把上游失败误报成预热失败。通知失败不改变 job 结果；sandbox 与 test tag 不发送。
 
 ## 排障重点
 

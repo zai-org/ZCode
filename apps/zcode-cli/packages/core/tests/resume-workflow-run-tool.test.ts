@@ -104,8 +104,8 @@ describe("ResumeWorkflowRun handler — success", () => {
     });
   });
 
-  // 异步引导（照 CreateWorkflow 的 backgrounded 文案）：模型拿到输出后不得立刻 TaskOutput
-  // 阻塞等待或轮询——桌面实测过它会把异步 run 变成同步等待。钉关键词，不钉逐字。
+  // 异步引导（照 CreateWorkflow 的 backgrounded 文案）：模型拿到输出后不得立刻阻塞等待或轮询——
+  // 桌面实测过它会把异步 run 变成同步等待。main 没有 TaskOutput，用户要等时结束本轮。钉关键词，不钉逐字。
   it("steers the model away from polling and towards the completion notification", async () => {
     const output = await call(
       "dwfrun-1",
@@ -116,8 +116,9 @@ describe("ResumeWorkflowRun handler — success", () => {
     expect(response).toContain("dwfrun-1");
     expect(response).toMatch(/background/i);
     expect(response).toMatch(/notified/i);
-    expect(response).toMatch(/do not wait/i);
-    expect(response).toContain("TaskOutput");
+    expect(response).toMatch(/do not poll/i);
+    expect(response).toMatch(/end your turn/i);
+    expect(response).not.toContain("TaskOutput");
   });
 });
 
@@ -249,8 +250,9 @@ describe("ResumeWorkflowRun declaration", () => {
     expect(description).toMatch(/cancel/i);
     expect(description).toContain("interrupted");
     expect(description).toMatch(/errored/);
-    expect(description).toMatch(/do not wait|do not poll/i);
-    expect(description).toContain("TaskOutput");
+    expect(description).toMatch(/do not poll/i);
+    expect(description).toMatch(/end your turn/i);
+    expect(description).not.toContain("TaskOutput");
     expect(description).toContain("GetWorkflowRun");
   });
 

@@ -15,9 +15,11 @@ import type {
 } from "@zcode/contracts";
 import { SkillNotFoundError } from "@zcode/contracts";
 import { resolveDefaultSkillRoots, type SkillRootResolutionOptions } from "./roots.js";
-import { scanSkillFilesUnderRoot } from "./scan.js";
+import { scanSkillFilesUnderRoot, type ScanSkillFilesOptions } from "./scan.js";
 
 const MAX_DESCRIPTION_LENGTH = 1024;
+const HIGH_SURROGATE_MIN = 0xd800;
+const HIGH_SURROGATE_MAX = 0xdbff;
 const SAFE_FRONTMATTER_KEYS = new Set([
   "name",
   "description",
@@ -114,7 +116,28 @@ export class NodeSkillAdapter implements SkillPort {
     diagnostics: SkillDiagnostic[],
   ): Promise<string[]> {
     try {
-      return await scanSkillRoot(skillRoot);
+      // 修复前（2026-11-23）：非插件根下有一个读不出来的条目，整个根返回空，同根其他技能全部不可用。
+      // 现在这样的条目只影响自己，并逐条发以条目路径为 path 的诊断。
+      // 插件根不传回调，保持原有的整根失败：本次只放开非插件根。
+      return await scanSkillRoot(skillRoot, {
+        onEntryError:
+          skillRoot.source === "plugin"
+            ? undefined
+            : (path, error) => {
+                // 条目不是目录而报 ENOTDIR（例如指向普通文件的链接）说明它不是技能，是常态缺失：
+                // 与 ENOENT 一样跳过，不报诊断。Windows 上同样的链接报 ENOENT，行为一致。
+                if ((error as NodeJS.ErrnoException).code === "ENOTDIR") return;
+                diagnostics.push({
+                  code: "skill_scan_failed",
+                  severity: "warning",
+                  message:
+                    error instanceof Error
+                      ? error.message
+                      : `Failed to scan skill directory: ${path}`,
+                  path,
+                });
+              },
+      });
     } catch (error) {
       if (isNotFoundError(error)) {
         return [];
@@ -176,16 +199,19 @@ export class NodeSkillAdapter implements SkillPort {
       });
       return null;
     }
-    const description = rawDescription ?? "";
+    let description = rawDescription ?? "";
     if (description.length > MAX_DESCRIPTION_LENGTH) {
+      // 修复原因：部分第三方/社区 skill 的 frontmatter description 超过 1024 字符，
+      // 此前直接返回 null 会丢弃整个 skill 导致不可发现与不可调用。
+      // 改为截断至上限并继续加载，同时将诊断降级为 warning 提示已截断。
+      description = truncateDescription(description, MAX_DESCRIPTION_LENGTH);
       diagnostics.push({
         code: "skill_description_too_long",
-        severity: "error",
-        message: `Skill description is too long: ${name}`,
+        severity: "warning",
+        message: `Skill description exceeds ${MAX_DESCRIPTION_LENGTH} characters and was truncated: ${name}`,
         path,
         skillName: name,
       });
-      return null;
     }
 
     // 第三方/旧版 skill 常带 version、homepage 等扩展字段。
@@ -283,10 +309,14 @@ export function createNodeSkillAdapter(options: NodeSkillAdapterOptions = {}): N
  * 信任边界：plugin-scope 内容不可信，不跟随符号链接（目录级与文件级逃逸
  * 一并拒绝）；用户级根保持跟随，symlink 技能导入能力不变。
  */
-export function scanSkillRoot(root: Pick<SkillRoot, "path" | "source">): Promise<string[]> {
+export function scanSkillRoot(
+  root: Pick<SkillRoot, "path" | "source">,
+  options: Pick<ScanSkillFilesOptions, "onEntryError"> = {},
+): Promise<string[]> {
   return scanSkillFilesUnderRoot(root.path, {
     followSymbolicLinks: root.source !== "plugin",
     stopAtSkill: root.source === "plugin",
+    ...options,
   });
 }
 
@@ -447,6 +477,17 @@ function parseScalar(value: string | undefined): string | undefined {
     return trimmed.slice(1, -1).trim();
   }
   return trimmed;
+}
+
+function truncateDescription(value: string, maxLength: number): string {
+  if (value.length <= maxLength) return value;
+  let end = maxLength;
+  // 避免在 UTF-16 代理对中间切断，防止截出孤立高代理项。
+  const lastCode = end > 0 ? value.charCodeAt(end - 1) : 0;
+  if (lastCode >= HIGH_SURROGATE_MIN && lastCode <= HIGH_SURROGATE_MAX) {
+    end -= 1;
+  }
+  return value.slice(0, end);
 }
 
 export function matchesSkillRequest(skill: SkillMetadata, requestName: string): boolean {

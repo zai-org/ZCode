@@ -138,6 +138,11 @@ export interface SubagentTaskSnapshot {
   output?: AgentOutput;
   outputFile?: string;
   notified?: boolean;
+  /**
+   * 后台启动的子代理这一轮已结束、还有自己的后台工作在运行（07-subagent.md「子代理自己的后台工作」）。
+   * 任务仍是 running；child runtime 开始新的一轮时去掉，进入终态时去掉。
+   */
+  parked?: boolean;
 }
 
 export interface SubagentPort {

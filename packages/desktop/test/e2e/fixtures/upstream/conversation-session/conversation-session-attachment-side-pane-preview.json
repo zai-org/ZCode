@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "caseName": "conversation-session-attachment-side-pane-preview",
+  "spec": "./test/e2e/conversation-session/attachments/conversation-session-attachment-side-pane-preview.test.ts",
+  "fixtures": [
+    {
+      "id": "attachment-side-pane-preview-send",
+      "description": "ASP01：md/json/html/pdf/mp4/png/docx/xlsx 附件与发送标记到达 provider，回复固定完成标记。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "本用例只验证附件点击后的右侧面板落点，回复正文无语义要求，用固定标记确认发送完成。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_ATTACHMENT_SIDE_PANE_SEND"],
+        "bodyExcludes": [
+          "Generate a concise title",
+          "CRITICAL: Respond with TEXT ONLY",
+          "E2E_ATTACHMENT_SIDE_PANE_DISK_SEND"
+        ]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "attachment-side-pane-preview-send",
+          "inputTokens": 80,
+          "outputTokens": 8,
+          "text": "E2E_ATTACHMENT_SIDE_PANE_OK"
+        }
+      }
+    },
+    {
+      "id": "attachment-side-pane-preview-disk-send",
+      "description": "ASP01：磁盘 pptx/md/html 附件与第二条发送标记到达 provider，回复固定完成标记。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "本用例只验证附件点击后的右侧面板落点，回复正文无语义要求，用固定标记确认发送完成。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_ATTACHMENT_SIDE_PANE_DISK_SEND"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "attachment-side-pane-preview-disk-send",
+          "inputTokens": 80,
+          "outputTokens": 8,
+          "text": "E2E_ATTACHMENT_SIDE_PANE_DISK_OK"
+        }
+      }
+    }
+  ]
+}

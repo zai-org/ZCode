@@ -697,3 +697,99 @@ Composer PDF 使用独立的 `TurnAttachment.type = "pdf"` 和 shared
 omit PDF data 并保留 `[PDF: source: <path>]`，切回支持模型时从同一 artifact 恢复。Composer 和
 已发送 row 维持文档卡片形态，但统一使用 PdfViewer 与精确 row/part 授权的 attachment range
 read；relay/main 不保存 PDF bytes 或 session 业务状态。
+
+## PDF 附件的页数上限（2026-11-23）
+
+问题：PDF 附件入口只按 20MiB 边界和 `%PDF` magic 判断，超过
+`READ_PDF_NATIVE_MAX_PAGES`（10 页）的 PDF 也整份进入请求。同一个文件由 Read 工具整读时会被
+拒绝（见 [Read](tool/01-read.md)），两处规则不一致。
+
+### 解析时取页数
+
+- 解析 PDF 附件时取一次页数，来源是 `PdfDocumentPort.getPageCount`（`pdfinfo`），与 Read 工具相同。
+  本地路径和 artifact URI（Web 上传、粘贴）两种形态都取。artifact 形态先用
+  `ensureMediaAttachmentPath` 物化派生路径，再对派生路径取页数。
+- 页数写入附件 `metadata.pageCount`，随 FilePart 持久化。冷恢复时从 `metadata.pageCount` 还原到
+  PDF 块的 `source.pageCount`，热态请求和冷恢复后的请求按同一页数投影。
+- 首轮和 turn 进行中 steer 进来的输入都在解析附件时取页数，随各自请求的取消信号一起取消。
+- 页数取不到时不记录该字段，行为与此前相同：整份发送。取不到的情形包括未配置
+  `PdfDocumentPort`、`pdfinfo` 缺失或失败（未安装 Poppler、加密或损坏的 PDF）、artifact 派生路径
+  无法物化，以及升级前持久化的旧附件。页数未知时不按文件体积估算。
+- 配置了 `PdfDocumentPort` 却没取到页数时（`getPageCount` 抛错或返回空、派生路径物化不出来），
+  记一条 warn 日志再按页数未知继续。artifact store 没有物化能力是配置形态，不留日志。页数上限是
+  附加约束，不能让此前可发送的 PDF 附件因此失败。
+  取消按取消上抛，判定与 Read 工具相同：错误是 `PdfDocumentPortError` 时只看 code 是否为
+  `cancelled`（runtime 关闭时端口可以返回 cancelled，而不中止调用方的信号）；其他错误看
+  `abortSignal` 是否已中止。
+- PDF 数据仍按既有规则写入 artifact。已发送消息的预览读取它，页数规则调整后也不需要重新发送。
+
+### 请求前投影
+
+每次模型请求前，在媒体能力投影（`projectMessagesForInputFormat`）中处理，只修改当前请求副本，
+不修改 session message：
+
+- `supportsPdf === true` 且 `supportsImage !== false` 时（Read 工具提供 `pages`，页面能渲染成
+  图片），`source.pageCount > READ_PDF_NATIVE_MAX_PAGES` 的 PDF 块换成引用文字，不发 PDF 数据。
+  PDF 块的位置是引用文字，路径写在文字里，这个 PDF 不再追加 `[PDF: source: <path>]` 路径行。
+  同一消息里其他媒体的路径行不变。
+- `supportsPdf` 不为 `true` 时（`false` 或未声明），仍使用既有的能力省略文本和路径行，不计入页数
+  上限。
+- `supportsImage === false` 时模型不能按页读，PDF 块保持整份发送。
+- 引用文字将要写的路径存在时，它必须以 `.pdf` 结尾（大小写不敏感），否则不替换：照常整份发送，
+  路径行照旧保留。附件是不是 PDF 由发送方声明的 kind 或 MIME 决定，Read 只按路径后缀进 PDF 分支
+  （`isPdfPath`）。路径不以 `.pdf` 结尾时换成引用文字，模型照文字调用 Read 却读不到任何页面，而
+  这之前它至少能整份读到。
+- 没有页数信息的 PDF 块不受影响，包括旧附件、Read 工具返回的 PDF 块和 MCP 结果里的 PDF 块。
+- 投影只看模型能力、页数和引用路径的后缀，不看这一轮 Read 工具是否可用。Read 不在模型可用的
+  工具里，或被 `permission.disallowedTools`、hook 拒绝时，模型收到引用文字却读不到 PDF 内容。
+- compact、目标完成验证和记忆代理共用这一投影，但不做路径投影。artifact 形态的 PDF（Web 上传、
+  粘贴）和带 artifact 的冷恢复 PDF 在这三类请求里没有路径，引用文字只写附件文件名，Read 读不回。
+  compact 的提示词要求只回文本，摘要回复里的工具调用不会被执行；目标完成验证不带工具；记忆代理
+  允许 Read，模型照文字读取会失败，读不到这份 PDF 的内容。这是已知限制，不另做处理。
+
+引用文字是一个文本块，内容逐字固定：
+
+```
+PDF file: <path> (<N> pages, <size>). This PDF is too large to read all at once. You MUST use the Read tool with the pages parameter to read specific page ranges (e.g., pages: "1-5"). Do NOT call Read without the pages parameter or it will fail. Start by reading the first few pages to understand the structure, then read more as needed. Maximum 20 pages per request.
+```
+
+- `<path>` 是可读取的路径，只做转义：`<`、`>` 写成 `&lt;`、`&gt;`，控制字符和行分隔符写成
+  `&#<码点>;`。普通 turn 里它就是路径投影解析出的路径：本地路径形态是发送时的路径，artifact
+  形态是物化出的派生路径，冷恢复后是 artifact 派生路径。没有路径时退回附件文件名，这时读不回
+  （见上）。本地路径形态的路径不以 `.pdf` 结尾时，同一进程里整份发送，不生成引用文字；冷恢复后
+  路径投影给出以 `.pdf` 结尾的 artifact 派生路径，这时才换成引用文字。
+- `<N> pages` 是页数，单位固定用复数（页数一定超过 10）。
+- `<size>` 是 PDF 数据的字节数，写成 `n bytes`、`x.xKB`、`x.xMB` 或 `x.xGB`；保留一位小数，整数
+  值不带 `.0`。
+- 其余措辞不随模型、语言或页数变化。末句的 20 是 `READ_PDF_MAX_PAGES_PER_REQUEST`，示例里的
+  `1-5` 是固定写法。
+
+阈值与每次页数上限复用 Read 工具的常量，不新增配置项或环境变量。请求投影用
+`modelReadsPdfPages` 判断模型能否按页读，用 `canReadPdfPageLimitReference` 排除引用路径不是 Read
+认的 PDF 路径的块。请求投影与 Read 工具共用的规则有两处：`rejectsPdfPagesForImages`，以及路径
+判断 `isPdfPath`（Read 的 `pages` 校验和 PDF 分支也用它）；`supportsPdf` 的判断两处各有一份。
+普通 turn、compact、目标完成验证和记忆代理的模型请求共用这一投影；后三类请求不做路径投影。
+
+### 观测
+
+- `turn.attachments.resolved`（debug）为每个附件记录 `pageCount`。只有首轮入口记这条，steer 进来
+  的输入不记。
+- `turn.attachment.pdf_page_limit_exceeded`（info）：解析到页数超过上限的 PDF 附件时，每个附件记
+  一条，带附件序号、`pageCount` 和上限 `limit`。首轮和 steer 进来的输入都记。
+- `turn.attachment.pdf_page_count_unavailable`（warn）：配置了端口却没取到页数，带 `stage` 和附件
+  序号，出错时带错误原因 `error`。日志用 `kind` 和附件序号定位附件，不主动带附件的路径或
+  artifact URI；`error` 是错误原因原文，artifact 故障时会包含 artifact URI。
+- `model.request.media_capability_projection`（debug）增加 `omittedPdfPageLimitCount`。
+
+### 验收
+
+- 本地 PDF 23 页：解析后 `metadata.pageCount` 和 `source.pageCount` 都是 23。`supportsPdf=true`
+  的请求里没有 PDF 数据，PDF 块的位置是引用文字，文字里有路径、`23 pages` 和文件大小，没有这个
+  PDF 的路径行。
+- artifact 形态的 PDF 得到相同结果，文字里的路径是 artifact 派生路径。
+- 恰好 10 页：照常整份发送。
+- 发送方声明为 PDF、本地路径不以 `.pdf` 结尾（例如 `report.bin`）、页数超过上限：同一进程里整份
+  发送，保留路径行，没有引用文字。冷恢复后换成引用文字，路径是 artifact 派生路径。
+- 没有页数信息的 PDF 块（旧附件、`getPageCount` 返回空）：照常整份发送。
+- 除路径不以 `.pdf` 结尾的那一条外，冷恢复后引用文字的页数、大小和省略结果与热态相同；路径按
+  既有规则换成 artifact 派生路径。

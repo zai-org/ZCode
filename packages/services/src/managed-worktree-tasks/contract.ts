@@ -2,19 +2,12 @@ import type { Event } from "@zcode/rpc";
 import type {
   ManagedWorktreeCreation,
   ManagedWorktreeCreationSettlement,
-  ManagedWorktreeEntry,
   ManagedWorktreeError,
   ManagedWorktreeStartRefs,
-  RemoveManagedWorktreeResult,
 } from "@zcode/shared";
 import { ServiceChannels } from "@zcode/shared";
 import type { CommandEnvelope } from "@zcode/shared/zcode-protocol-v4";
 import { createServiceDescriptor } from "#src/descriptors.js";
-
-export interface ManagedWorktreeGroup {
-  sourceRoot: string;
-  worktrees: ManagedWorktreeEntry[];
-}
 
 export interface ManagedWorktreeWorkspace {
   /** 任务所属 workspace（项目主目录）。 */
@@ -28,9 +21,10 @@ export type StartManagedWorktreeCreationResult =
   | { ok: false; error: ManagedWorktreeError };
 
 /**
- * 受管 worktree 的唯一管理者（docs/git/worktree.md §5.1）。仅本地桌面 Host。
- * worktree 事实 = git worktree list + 受管布局；任务归属 = tasks-index worktree_root；
- * 正在进行的创建 = 本服务内存中的创建记录。
+ * 受管 worktree 的创建编排（docs/git/worktree.md §5.1）。由 worktree 所在设备的 Host 运行；
+ * 本机 Window Host 在 base attachment 上用同一接口的 router 代替（§6.1）：按 workspaceIdentity
+ * 转发到所在设备，合并各设备的创建记录。
+ * 正在进行的创建 = 所在设备服务内存中的创建记录；任务归属 = tasks-index worktree_root。
  */
 export interface IManagedWorktreeService {
   /**
@@ -49,7 +43,7 @@ export interface IManagedWorktreeService {
     params: ManagedWorktreeWorkspace & { envelope: CommandEnvelope },
   ): Promise<StartManagedWorktreeCreationResult>;
   /** 失败后重试：worktree 已建好时只重做会话创建，否则重新创建 worktree。 */
-  retryCreation(params: { creationId: string }): Promise<void>;
+  retryCreation(params: { creationId: string; initializeBranch?: string }): Promise<void>;
   /** 失败后改在项目主目录创建会话并发送首条消息（只用于新建任务）。 */
   continueWithoutWorktree(params: { creationId: string }): Promise<void>;
   /** 失败后放弃：删除残留 worktree 与记录；新建任务的首条消息经 settlement 交还给草稿。 */
@@ -59,23 +53,23 @@ export interface IManagedWorktreeService {
   onDidChangeCreations: Event<ManagedWorktreeCreation[]>;
   /** 一次创建结束（会话已启动或已放弃）。 */
   onDidSettleCreation: Event<ManagedWorktreeCreationSettlement>;
-
-  listWorktrees(params: { projectId: string }): Promise<{ groups: ManagedWorktreeGroup[] }>;
-  /** 占用检查通过后删除；force 只允许用于没有任务使用的残留 worktree（§3.11）。 */
-  removeWorktree(params: {
+  /**
+   * worktree 模式下分支胶囊的候选（项目主目录所在仓库），不执行 fetch。
+   * workspaceIdentity 只给本机 router 选设备（§6.1）；所在设备的 Host 忽略它。
+   */
+  listStartRefs(params: {
     projectId: string;
-    path: string;
-    force?: boolean;
-  }): Promise<RemoveManagedWorktreeResult>;
-  /** 清理目录已被手动删除的登记。 */
-  pruneWorktrees(params: { projectId: string; sourceRoot: string }): Promise<void>;
-  /** worktree 模式下分支胶囊的候选（项目主目录所在仓库），不执行 fetch。 */
-  listStartRefs(params: { projectId: string }): Promise<ManagedWorktreeStartRefs | null>;
+    workspaceIdentity?: string;
+  }): Promise<ManagedWorktreeStartRefs | null>;
   /**
    * 任务的 worktree 是否仍可用（目录存在且仍是受管 worktree）。删除后任务按
    * "工作区目录失效"规则只读（§3.12）；判断依据是任务的 worktree，不是 workspace。
+   * workspaceIdentity 只给本机 router 选设备。
    */
-  isWorktreeAvailable(params: { worktreeRoot: string }): Promise<boolean>;
+  isWorktreeAvailable(params: {
+    worktreeRoot: string;
+    workspaceIdentity?: string;
+  }): Promise<boolean>;
   /** workspace 的 CLI 是否支持会话 cwd 与 workspace 不同；不支持时 UI 禁用入口。 */
   supportsWorktreeCwd(params: ManagedWorktreeWorkspace): Promise<boolean>;
 }
@@ -83,3 +77,5 @@ export interface IManagedWorktreeService {
 export const IManagedWorktreeService = createServiceDescriptor<IManagedWorktreeService>(
   ServiceChannels.ManagedWorktrees,
 );
+
+export * from "./inventory-contract.js";

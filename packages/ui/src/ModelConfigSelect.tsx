@@ -101,6 +101,8 @@ export interface ModelSelectGroup {
 export interface ModelSelectFooterAction {
   key: string;
   label: string;
+  /** 悬停气泡：选项名保持简短，行为细节只在悬停或键盘聚焦到该项时给出。 */
+  tooltip?: string;
   selected?: boolean;
   onSelect?: () => void;
 }
@@ -289,6 +291,13 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
   const selectedThoughtLabel = hasSelectedModel
     ? composerOptions?.levels.find((level) => level.value === composerOptions.value)?.label
     : undefined;
+  // 已选模型但档位为空（档位列表已知）时，按钮只显示图标；无障碍名称补上与 Effort 标题相同的
+  // 占位文案，否则读屏只读到模型名，听不出需要选择档位。
+  const thoughtAriaLabel =
+    selectedThoughtLabel ??
+    (hasSelectedModel && composerOptions && composerOptions.levels.length > 0
+      ? composerOptions.effortPlaceholderLabel
+      : undefined);
   const lastOpenRequestKeyRef = useRef(openRequestKey);
   const hasSelectableModel = modelGroups.length > 0;
   // 闲时任务白名单只有一层模型值；只要存在 group 就强制展示 provider 层的话，
@@ -696,9 +705,7 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
         data-chat-toolbar-popover-trigger="true"
         data-testid={triggerTestId}
         data-model-current-value={normalizedValue}
-        aria-label={
-          selectedThoughtLabel ? `${triggerAriaLabel} ${selectedThoughtLabel}` : triggerAriaLabel
-        }
+        aria-label={thoughtAriaLabel ? `${triggerAriaLabel} ${thoughtAriaLabel}` : triggerAriaLabel}
         data-composer-combined-model={composerOptions ? "true" : undefined}
         data-composer-collapse-priority={composerOptions ? "3" : undefined}
         className={cn(
@@ -905,21 +912,45 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
           {renderedFooterActions.length > 0 ? (
             <div className="sticky bottom-0 z-10 bg-menu after:absolute after:left-0 after:top-full after:h-1 after:w-full after:bg-menu after:content-['']">
               {hasSelectableModel ? <DropdownMenuSeparator /> : null}
-              {renderedFooterActions.map((action) => (
-                <DropdownMenuItem
-                  key={action.key}
-                  className="min-h-8 gap-2 px-2"
-                  data-model-footer-action={action.key}
-                  data-model-footer-action-selected={action.selected ? "true" : undefined}
-                  onSelect={() => {
-                    handlePopoverOpenChange(false);
-                    action.onSelect?.();
-                  }}
-                >
-                  <span className="min-w-0 flex-1 truncate">{action.label}</span>
-                  {action.selected ? <CheckIcon className="size-4 text-foreground-subtle" /> : null}
-                </DropdownMenuItem>
-              ))}
+              {renderedFooterActions.map((action) => {
+                const item = (
+                  <DropdownMenuItem
+                    key={action.key}
+                    className="min-h-8 gap-2 px-2"
+                    data-model-footer-action={action.key}
+                    data-model-footer-action-selected={action.selected ? "true" : undefined}
+                    onSelect={() => {
+                      handlePopoverOpenChange(false);
+                      action.onSelect?.();
+                    }}
+                  >
+                    <span className="min-w-0 flex-1 truncate">{action.label}</span>
+                    {action.selected ? (
+                      <CheckIcon className="size-4 text-foreground-subtle" />
+                    ) : null}
+                  </DropdownMenuItem>
+                );
+                return action.tooltip ? (
+                  <TooltipProvider key={action.key}>
+                    <Tooltip>
+                      <TooltipTrigger asChild>{item}</TooltipTrigger>
+                      <TooltipContent
+                        side="left"
+                        align="center"
+                        sideOffset={8}
+                        className="max-w-64"
+                        // 气泡是菜单之上的最上层，Radix 只让最上层处理 Escape：
+                        // 不在这里连同菜单一起关，第一次 Escape 只会关气泡，菜单还开着并挡住页面点击。
+                        onEscapeKeyDown={() => handlePopoverOpenChange(false)}
+                      >
+                        {action.tooltip}
+                      </TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
+                ) : (
+                  item
+                );
+              })}
             </div>
           ) : null}
         </PickerContent>

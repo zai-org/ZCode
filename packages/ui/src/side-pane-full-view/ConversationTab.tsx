@@ -22,7 +22,7 @@ export function SidePaneFullViewConversationTab({
         data-state={isActive ? "active" : "inactive"}
         className={cn(
           "group relative inline-flex shrink-0 items-center gap-1.5",
-          "!h-7 max-w-60 justify-start overflow-hidden rounded-lg border px-1.5 pr-2 text-ui-base font-medium whitespace-nowrap transition-all focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring",
+          "!h-7 max-w-60 justify-start overflow-hidden !rounded-lg [corner-shape:superellipse(1.5)] border px-1.5 pr-2 text-ui-base font-medium whitespace-nowrap transition-all focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring",
           "!border-transparent !bg-transparent text-foreground-subtle hover:text-foreground",
           !isActive && "hover:!bg-hover",
           "data-active:!bg-selected data-active:text-foreground",
@@ -33,7 +33,10 @@ export function SidePaneFullViewConversationTab({
         )}
       >
         <MessageCircleIcon className="size-4 shrink-0" aria-hidden="true" />
-        <span className="min-w-0 truncate">{title}</span>
+        {/* 末尾留出渐隐区，短标题不被遮罩削淡；溢出的文字直接淡出而非省略号。 */}
+        <span className="-mr-2 min-w-0 overflow-hidden whitespace-nowrap pr-6 [mask-image:linear-gradient(to_right,black_calc(100%_-_24px),transparent)]">
+          {title}
+        </span>
       </div>
     </TabsTrigger>
   );

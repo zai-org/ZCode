@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "caseName": "conversation-session-telemetry-failure-attribution",
+  "spec": "./test/e2e/conversation-session/telemetry/conversation-session-telemetry-failure-attribution.test.ts",
+  "fixtures": [
+    {
+      "id": "telemetry-failure-attribution-before-first-token",
+      "description": "首轮请求在任何 assistant SSE token 前返回 non-retryable 400，响应体带业务 code。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fault-stream",
+        "source": "synthetic",
+        "syntheticReason": "稳定制造 provider 首 token 前带业务 code 的 HTTP 400，验证 message_completion 带上失败原因、状态码与供应商码。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_TELEMETRY_FAILURE_ATTRIBUTION"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 400,
+        "statusMessage": "Bad Request",
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": "{\"error\":{\"message\":\"synthetic failure before first assistant token\",\"type\":\"invalid_request_error\",\"code\":\"e2e_before_first_token\"}}"
+      }
+    }
+  ]
+}

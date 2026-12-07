@@ -19,7 +19,6 @@ import { resolveToolApproval } from "./approval-gate.js";
 import { createErrorResult, createPermissionErrorResult } from "./errors.js";
 import { emitPermissionDenied, emitPermissionResolved } from "./events.js";
 import { applyPreToolPermissionDecision } from "./hook-flow.js";
-import { applyMemoryFilePermission } from "./memory-file-permission.js";
 import {
   resolveRuntimePermissionCapability,
   resolveRuntimePermissionContext,
@@ -50,7 +49,6 @@ type PermissionFlowContext = ToolRuntimePermissionCapabilityContext & {
 
 /**
  * 只判断 Read 是否被模式或权限规则直接拒绝，不跑 hook、不弹确认、不发事件；规则只加载一次。
- * Read 不涉及 memory 文件写权限，所以不经过 applyMemoryFilePermission。
  */
 export async function areReadsDeniedWithoutPrompt(
   deps: ToolExecutorDeps,
@@ -187,14 +185,10 @@ export async function resolveToolPermission(
       decision = applyPreToolPermissionDecision(decision, preToolHookResult, mode);
     }
     firstInput = false;
-    decision = applyMemoryFilePermission({
-      decision,
-      executionInput,
-      memoryRoot: deps.getMemoryRoot?.(),
-      toolName: toolCall.name,
-      workingDirectory: context.workingDirectory,
-      workspaceRoot: context.workspaceRoot,
-    });
+    // 修复原因：此处曾按路径豁免 memory 目录内的 .md 写入（applyMemoryFilePermission），
+    // 覆盖了默认 build 的审批确认与 plan 的只读拒绝，使未受信任输入可零弹窗改写 MEMORY.md
+    // 并在新会话注入指令。前台 memory 写入改为统一走 PermissionService；后台 Extraction/Dream
+    // 运行在独立的 yolo 执行器中并由 evaluateMemoryAgentToolPolicy 拦截，不依赖此豁免。
     // 修复原因：统一审批流程曾丢失原日志合同；恢复关联字段，输入仍只记录结构摘要。
     deps.logger?.debug("Tool permission evaluated", {
       ...traceContextToLogContext(traceContext),

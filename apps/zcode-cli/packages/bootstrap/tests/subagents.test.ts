@@ -279,6 +279,7 @@ description: 用户级运行 agent
       await writeFile(
         join(storageRoot, "v2", "agents-state.json"),
         JSON.stringify({
+          builtInModelDefaultsRevision: 1,
           builtInModelSelectionOverrides: {
             Explore: {
               providerId: "custom-openai",

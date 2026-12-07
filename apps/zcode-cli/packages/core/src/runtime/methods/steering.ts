@@ -1376,6 +1376,7 @@ export async function emitModeChanged(
 export async function drainPendingInput(
   this: AgentRuntimeInternal,
   options: {
+    abortSignal: AbortSignal;
     activeTurn: ActiveTurnSteeringState;
     events: SessionEvent[];
     traceContext: TraceContext;
@@ -1432,10 +1433,14 @@ async function drainPendingInputUnlocked(
     const delivery = pendingInput.delivery ?? "queue";
     // 每条输入记自己的 query；一起取出时不能都归到最后一条。
     const inputTraceContext = withQueryId(options.traceContext, pendingInput.queryId);
+    // 与首轮同一个取消信号：读附件、取 PDF 页数都能随本轮一起取消。
     const resolvedAttachments = await resolveTurnAttachments(pendingInput.attachments, {
+      abortSignal: options.abortSignal,
       artifactStore: this.artifactStore,
       fileSystemPort: this.fileSystemPort,
       imageProcessorPort: this.imageProcessorPort,
+      logger: this.logger,
+      pdfDocumentPort: this.pdfDocumentPort,
       sessionId: this.sessionId,
       traceContext: inputTraceContext,
       turnId: options.activeTurn.turnId,

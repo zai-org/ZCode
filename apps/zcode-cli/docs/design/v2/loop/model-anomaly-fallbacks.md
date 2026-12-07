@@ -2,7 +2,7 @@
 
 ## 文档定位
 
-本文记录 agent loop 面向模型异常行为的兜底策略，作为后续实现依据。重点覆盖 tool call 过多、重复工具调用、provider 异常结束、流式请求失败、上下文溢出和 malformed tool call 等场景。
+本文记录 agent loop 面向模型异常行为的兜底策略，作为后续实现依据。重点覆盖 tool call 过多、重复工具调用（含「相同调用拿到相同结果」）、单轮回复陷入重复循环、provider 异常结束、流式请求失败、上下文溢出和 malformed tool call 等场景。
 
 核心原则：**ZCode 面向长程任务，tool call 数量不设硬停止条件，也不默认设置 100 次之类的全局上限**。硬停止只用于明确的资源或安全边界，例如用户取消、权限拒绝、工具超时、输出截断、进程终止、provider retry 上限、上下文不可恢复溢出等。
 
@@ -57,6 +57,18 @@ interface ModelAnomalyGuardConfig {
    * 默认 3。
    */
   maxBudgetWarningsPerTurn?: number;
+
+  /**
+   * 相同 tool name + stable JSON input 在最近 10 个工具批次内拿到完全相同的结果、
+   * 累计出现多少次时提醒模型（§4.3）。默认 2，即第一次重复就提醒；0 关闭。
+   */
+  repeatedToolResultWarningThreshold?: number;
+
+  /**
+   * 单轮回复陷入重复循环时（§5），同一个模型请求最多中断并重发几次。
+   * 默认 2；0 关闭检测。
+   */
+  repetitionLoopMaxResends?: number;
 }
 ```
 
@@ -72,7 +84,13 @@ tool call 总数超过某个数字时，不改变 tools 列表、不注入禁止
 
 ```typescript
 interface ModelAnomalyWarningPayload {
-  category: 'tool_call_budget' | 'repeated_tool_call' | 'provider_finish_mismatch' | 'malformed_tool_call';
+  category:
+    | 'tool_call_budget'
+    | 'repeated_tool_call'
+    | 'repeated_tool_result'
+    | 'repetition_loop'
+    | 'provider_finish_mismatch'
+    | 'malformed_tool_call';
   severity: 'info' | 'warning';
   observedCount?: number;
   threshold?: number;
@@ -123,12 +141,59 @@ runtime 维护一个按单个 turn 生命周期存在的 repeated-tool-call stre
 
 ---
 
-## 五、其他模型异常兜底清单
+### 4.3 相同调用拿到相同结果：第一次重复就提醒
+
+§4.1 的连续 streak 只看调用本身，不看结果；它在第 3 次连续相同调用时提醒，覆盖「参数相同、结果在变」的轮询类重复。实践中更常见、也更明确的卡住信号是：**同一个调用拿到了和之前完全一样的结果**——这时再调一次不会带来任何新信息。评测与线上样本显示，这类重复常常不是连续的（中间夹着读文件、改代码），等连续 3 次才提醒往往已经浪费了好几轮。因此单独定义一条结果感知的规则：
+
+- 比较键是 `toolName + stableJson(input)` 加上该次调用模型可见结果的内容摘要（结果文本的 SHA-256）。
+- 窗口是本 turn 内最近 10 个已结算的工具批次（包括当前批次）；同一批次内的同一个键只计一次。
+- 当前批次中某个调用的键在窗口内累计出现次数**首次达到** `repeatedToolResultWarningThreshold`（默认 2，即第一次重复）时触发；继续重复不再为同一个键重复提醒，§4.1 的连续 streak 规则照常工作。
+- 轮询、任务类工具不参与：`TaskOutput`（及其别名）、`TaskStop`、`TodoRead`、`TodoWrite`、`CronList`、`OffPeakList`、`GetWorkflowRun`、`ListWorkflowRuns`、`WaitForMcpServers`。重复调用这些工具本来就是它们的用法。
+- 提醒在工具结果结算之后、下一次模型请求之前，以 `<system-reminder>` 形式注入（与 §4.2 相同的 `model_anomaly` 来源，不持久化）；文案说明「相同参数、相同结果，重复不会改变结果；有意等待状态变化可以继续，否则换思路」，只包含工具名，不回显 input。
+- 与 §4.2 共用 `maxBudgetWarningsPerTurn` 的注入上限；达到上限后仍发事件，`warningInjected=false`。
+- 事件 `category = "repeated_tool_result"`，`observedCount` 为窗口内出现次数，`threshold` 为配置阈值。
+- 携带该提醒的下一次模型请求带 header `x-zcode-anomaly-guard: repeated_tool_result_reminder`，供线上统计识别（见 `../model/README.md`）。
+
+---
+
+## 五、单轮回复陷入重复循环：流式检测、中断并原样重发
+
+### 5.1 现象与取舍
+
+模型的一次回复有时会在结尾陷入循环：思考、正文或某个工具参数（最常见是 `Write` 的文件内容）里反复写同一段话，例如「Go. Emit. Now.」「hmm, hmm, …」，一直写到输出上限才停。这一轮的输出全部作废，用户还要等它写满（128k 输出需要十几到二十几分钟），之后才由 output-token continuation 续写。
+
+评测与线上样本对处理方式的比较结论是：**原样重发同一个请求**最有效——进入重复是小概率的随机事件，重发后再次重复的比例只有 2%～4%；而从重复开始之前接着写，仍有约三分之一会再次陷入重复，因为重复之前的内容往往已经跑偏。因此本策略在检测到重复时丢弃这次回复，复用 stream recovery 的「丢弃未提交 tail、从 provider-safe anchor 重开」机制重发；客户端（TUI、App）看到的是一次被丢弃的流式输出，不追加续写提示。
+
+### 5.2 检测规则
+
+- 每一路输出单独检测：`reasoning_delta`、`text_delta` 各一路，每个工具调用的参数增量（`tool_input_delta`，按 toolCallId）各一路。
+- 每一路累计满 4,000 个字符后，每新增 256 个字符检查一次：用 zlib（deflate，等级 6）压缩最近 4,000 个字符的 UTF-8 字节，压缩后长度 ÷ 原长度 < 0.08 即判为重复。正常文字约 0.4～0.5，规整的表格约 0.15，逐字循环约 0.01。
+- 同一次回复中出现 5 个以上名称与 stable JSON input 完全相同的工具调用，也判为重复。
+- 阈值在评测与线上样本上调定：线上 300 个重复会话识别 298 个，3,642 条正常样本无真实误报；约 30 万次评测回复中正常结束却触发的比例不超过万分之一。
+
+### 5.3 运行时行为
+
+- 检测器挂在 turn 的 model step 上，按模型请求创建；检测到重复时，在流式回调里抛出 `ModelRepetitionLoopError`（`code = "model_repetition_loop"`，`retryable = true`），结束对上游流的读取。
+- model step 的错误处理把它交给 `streamingToolCoordinator.recoverFromModelFailure`：没有已接受的工具调用时丢弃 partial assistant（reasoning、正文与工具参数增量都计入 discarded 字节）并从上一个 anchor 重开；已有工具调用被接受时按既有规则结算已完成的工具结果，再从最新提交的 tool result anchor 重开。它不参与执行 Selection 的降级判断。
+- 同一个模型请求链最多因重复重发 `repetitionLoopMaxResends`（默认 2）次；用完后不再为该请求启用检测，回复按原样走完（必要时由 output-token continuation 处理）。一次模型请求正常结束后计数清零。该计数与 stream recovery 的 10 次预算相互独立，但每次重发仍占用一次 stream recovery 预算。
+- 每次检测发 `ModelAnomalyWarning` 事件：`category = "repetition_loop"`、`severity = "warning"`、`warningInjected = false`，并记录检测到的输出路（reasoning / text / tool input）、压缩比与已生成字符数到日志（重复片段截断到 80 个字符）。
+- 重发的请求带 header `x-zcode-anomaly-guard: repetition_loop_resend`，并沿用 stream recovery 的 `recoveredFromRequestId`，供线上统计识别。
+
+### 5.4 关闭与未来修改
+
+- `modelAnomalyGuard.repetitionLoopMaxResends = 0` 关闭检测；`repeatedToolResultWarningThreshold = 0` 关闭 §4.3。两者默认开启。
+- 阈值（窗口 4,000、步长 256、压缩比 0.08、相同调用 5 个）是在 GLM-5.x 系列上调定的；更换模型族或客户端输出格式（例如工具参数改为分块编码）时，需要用新样本重新评估召回与误报。
+
+---
+
+## 六、其他模型异常兜底清单
 
 | 场景 | 兜底策略 | 是否硬停止 |
 |------|----------|------------|
 | tool calls 很多 | 只记录 telemetry/trace；可选非阻塞 warning | 否 |
 | 连续重复相同 tool call | 注入模型 warning，发事件；有副作用时走权限策略 | 否 |
+| 相同调用拿到相同结果 | 第一次重复即注入模型 warning（§4.3），发事件 | 否 |
+| 单轮回复陷入重复循环 | 流式检测，丢弃该回复并原样重发，最多 2 次（§5） | 否 |
 | provider `stop` 但带 tool calls | 优先处理 tool calls，并记录 provider mismatch | 否 |
 | malformed tool arguments | 转成模型可见 tool/function error，让模型修正 | 否，除非 schema/adapter 无法构造回灌 |
 | empty non-stop model result | 转成 `model_error`，发 `turn_error` 并在 TUI transcript 展示错误 | 是 |
@@ -141,7 +206,7 @@ runtime 维护一个按单个 turn 生命周期存在的 repeated-tool-call stre
 
 ---
 
-## 六、后续实现任务
+## 七、后续实现任务
 
 1. 更新 contracts：新增 `ModelAnomalyWarning` 事件和 payload schema。
 2. 更新 runtime config：移除 core runtime 的 `maxToolCalls` 读取路径。
@@ -157,7 +222,7 @@ runtime 维护一个按单个 turn 生命周期存在的 repeated-tool-call stre
 
 ---
 
-## 七、当前实现差异
+## 八、当前实现差异
 
 当前实现目标：`packages/core/src/runtime.ts` 不再使用 `maxToolCalls` 作为硬限制，tool call 计数只用于日志和结果统计。
 

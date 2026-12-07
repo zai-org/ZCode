@@ -29,7 +29,7 @@ import type {
   MoveGroupNode,
   TaskGroupColor,
 } from "@/project-sidebar/contract.js";
-import { groupTaskRef } from "@/project-sidebar/grouped-view.js";
+import { groupTaskRef, taskGroupKey } from "@/project-sidebar/grouped-view.js";
 import {
   readGroupedTaskCollapsedGroupIds,
   persistGroupedTaskCollapsedGroupIds,
@@ -120,6 +120,17 @@ export function TaskGroupedView({
         ?.taskGroupId
     : currentDraftGroupId;
   const [collapsed, setCollapsed] = useState(readGroupedTaskCollapsedGroupIds);
+  const reveal = presentation.revealTask;
+  const revealGroupId =
+    reveal && !reveal.pinned ? organization.parents.get(taskGroupKey(reveal)) : undefined;
+  useLayoutEffect(() => {
+    if (!revealGroupId || !collapsed.has(revealGroupId)) return;
+    setCollapsed((current) => {
+      const next = new Set(current);
+      next.delete(revealGroupId);
+      return next;
+    });
+  }, [revealGroupId, collapsed]);
   const changeCollapsed = useCallback<Dispatch<SetStateAction<Set<string>>>>((update) => {
     setCollapsed((current) => (typeof update === "function" ? update(current) : update));
   }, []);

@@ -1,4 +1,6 @@
-import { mkdir, rename, rm, readFile, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdir, open, readdir, rename, rm, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect } from "expect-webdriverio";
@@ -9,6 +11,7 @@ import {
 } from "#e2e/helpers/desktop-app";
 import { prepareV4ConversationE2E } from "#e2e/helpers/v4-conversation";
 import { reloadE2EElectronServiceBridge } from "#e2e/helpers/e2e-electron-service-lifecycle";
+import { reloadElectronSessionPreservingBrowserProfile } from "#e2e/helpers/e2e-electron-reload";
 
 // GLOBALDB-02/08/11：真实 DB 写锁作为屏障，不用伪造 renderer migrationReady。
 describe("global database migration startup gate", () => {
@@ -246,6 +249,106 @@ describe("global database migration startup gate", () => {
     }
   });
 
+  for (const boundary of ["before-commit", "after-commit"] as const) {
+    it(`GLOBALDB-29: cold Desktop admission after SIGKILL of a tasks-index fixture writer (${boundary})`, async function () {
+      this.timeout(180_000);
+      await prepareV4ConversationE2E({ skipProvider: true });
+      const paths = getE2EAppDataPaths();
+      const databasePath = join(paths.appDataDir, "tasks-index.sqlite");
+      const taskId = `E2E_GLOBALDB_29_${boundary}`;
+      await reloadElectronSessionPreservingBrowserProfile(browser, {
+        afterElectronProcessExit: () =>
+          killTasksIndexWalWriter(databasePath, paths.workspace, taskId, boundary),
+      });
+
+      // 不先打开或清理数据库；让真实 Desktop/Host 冷启动先处理崩溃留下的 WAL。
+      await $('[contenteditable="true"]').waitForDisplayed({ timeout: 60_000 });
+      await expect($('[data-testid="database-startup-status"]')).not.toExist();
+      const db = new DatabaseSync(databasePath, { readOnly: true });
+      try {
+        const row = db.prepare("SELECT title FROM tasks WHERE task_id = ?").get(taskId);
+        if (boundary === "before-commit") {
+          expect(row).toBeUndefined();
+        } else {
+          expect(row?.title).toBe(taskId);
+        }
+      } finally {
+        db.close();
+      }
+    });
+  }
+
+  it("GLOBALDB-30: cold startup repairs only the known secondary index and preserves task records", async function () {
+    this.timeout(180_000);
+    await prepareV4ConversationE2E({ skipProvider: true });
+    const paths = getE2EAppDataPaths();
+    const databasePath = join(paths.appDataDir, "tasks-index.sqlite");
+    const walTaskId = "E2E_GLOBALDB_30_WAL";
+    let filesBefore: string[] = [];
+    let mainInode: { dev: bigint; ino: bigint } | undefined;
+    await reloadElectronSessionPreservingBrowserProfile(browser, {
+      afterElectronProcessExit: async () => {
+        await seedTasksIndexAndCorruptPage(databasePath, paths.workspace, repairableTaskIndex);
+        const db = new DatabaseSync(databasePath, { readOnly: true });
+        try {
+          expect(db.prepare("PRAGMA quick_check").get()?.quick_check).toBe("ok");
+          const diagnostics = db
+            .prepare("PRAGMA integrity_check")
+            .all()
+            .map((row) => row.integrity_check);
+          const missing = new RegExp(`^row \\d+ missing from index ${repairableTaskIndex}$`);
+          expect(
+            diagnostics.some((entry) => typeof entry === "string" && missing.test(entry)),
+          ).toBe(true);
+          // SQLite 版本不同，缺项也可能再报告一次索引总数错误。
+          expect(
+            diagnostics.every(
+              (entry) =>
+                typeof entry === "string" &&
+                (missing.test(entry) ||
+                  entry === `wrong # of entries in index ${repairableTaskIndex}`),
+            ),
+          ).toBe(true);
+          expect(readRecoveryFixtureTasks(db)).toEqual([recoveryFixtureTask]);
+        } finally {
+          db.close();
+        }
+        filesBefore = await listRecoveryFixtureFiles(paths);
+        const { dev, ino } = await stat(databasePath, { bigint: true });
+        mainInode = { dev, ino };
+        // 真实独立写者提交后在退出屏障被终止，留下非空 WAL；此后测试不再开库，避免先行检查点。
+        await killTasksIndexWalWriter(databasePath, paths.workspace, walTaskId, "after-commit");
+      },
+    });
+
+    await $('[contenteditable="true"]').waitForDisplayed({ timeout: 60_000 });
+    await expect($('[data-testid="database-startup-status"]')).not.toExist();
+    await expect($('[role="dialog"]')).not.toExist();
+    const db = new DatabaseSync(databasePath, { readOnly: true });
+    try {
+      expect(db.prepare("PRAGMA integrity_check").all()).toEqual([{ integrity_check: "ok" }]);
+      expect(readRecoveryFixtureTasks(db)).toEqual([
+        recoveryFixtureTask,
+        {
+          task_id: walTaskId,
+          title: walTaskId,
+          meta_json: JSON.stringify({ fixture: "x".repeat(256 * 1024) }),
+        },
+      ]);
+      expect(
+        db
+          .prepare(`SELECT task_id FROM tasks INDEXED BY ${repairableTaskIndex}
+          WHERE workspace_key = ? AND deleted = 0`)
+          .get(recoveryFixtureTask.task_id)?.task_id,
+      ).toBe(recoveryFixtureTask.task_id);
+    } finally {
+      db.close();
+    }
+    const { dev, ino } = await stat(databasePath, { bigint: true });
+    expect({ dev, ino }).toEqual(mainInode);
+    expect(await listRecoveryFixtureFiles(paths)).toEqual(filesBefore);
+  });
+
   it("GLOBALDB-28：历史项目父目录变成文件，不阻断默认数据库准备", async function () {
     this.timeout(180_000);
     await prepareV4ConversationE2E();
@@ -276,4 +379,196 @@ describe("global database migration startup gate", () => {
       await rm(caseRoot, { recursive: true, force: true });
     }
   });
+
+  it("GLOBALDB-30: cold startup diagnoses main-table b-tree damage without replacing or backing up the database", async function () {
+    this.timeout(180_000);
+    // 上一用例退出了 Electron；重开后再用真实进程退出屏障注入损坏。此用例最后执行，不复用坏库。
+    await browser.reloadSession();
+    await reloadE2EElectronServiceBridge(browser);
+    await prepareV4ConversationE2E({ skipProvider: true });
+    const paths = getE2EAppDataPaths();
+    const databasePath = join(paths.appDataDir, "tasks-index.sqlite");
+    let snapshot: { bytes: Buffer; dev: bigint; ino: bigint; files: string[] } | undefined;
+    await reloadElectronSessionPreservingBrowserProfile(browser, {
+      afterElectronProcessExit: async () => {
+        await seedTasksIndexAndCorruptPage(databasePath, paths.workspace, "tasks");
+        const db = new DatabaseSync(databasePath, { readOnly: true });
+        try {
+          expect(() => readRecoveryFixtureTasks(db)).toThrow(/malformed/);
+        } finally {
+          db.close();
+        }
+        const { dev, ino } = await stat(databasePath, { bigint: true });
+        snapshot = {
+          dev,
+          ino,
+          bytes: await readFile(databasePath),
+          files: await listRecoveryFixtureFiles(paths),
+        };
+      },
+    });
+
+    const diagnosis = await $('[data-testid="database-startup-status"][data-phase="failed"]');
+    await diagnosis.waitForDisplayed({ timeout: 60_000 });
+    await expect(diagnosis).toHaveAttribute("data-error-code", "corrupt");
+    await expect($('[contenteditable="true"]')).not.toBeDisplayed();
+    await expect($('[data-testid="database-startup-export-logs"]')).toBeDisplayed();
+    await expect($('[data-testid="database-startup-retry"]')).not.toExist();
+    const { dev, ino } = await stat(databasePath, { bigint: true });
+    expect({
+      dev,
+      ino,
+      bytes: await readFile(databasePath),
+      files: await listRecoveryFixtureFiles(paths),
+    }).toEqual(snapshot);
+  });
 });
+
+const repairableTaskIndex = "idx_tasks_workspace_archived_updated";
+const recoveryFixtureTask = {
+  task_id: "E2E_GLOBALDB_30_MAIN",
+  title: "fixture from authoritative task table",
+  meta_json: JSON.stringify({ fixture: "preserve these bytes" }),
+};
+
+function readRecoveryFixtureTasks(db: DatabaseSync) {
+  return db
+    .prepare(
+      "SELECT task_id, title, meta_json FROM tasks NOT INDEXED WHERE task_id GLOB 'E2E_GLOBALDB_30_*' ORDER BY task_id",
+    )
+    .all();
+}
+
+async function seedTasksIndexAndCorruptPage(
+  path: string,
+  workspace: string,
+  objectName: string,
+): Promise<void> {
+  const db = new DatabaseSync(path);
+  let pageOffset: number;
+  let pageSize: number;
+  const taskId = objectName === "tasks" ? "E2E_GLOBALDB_30_BAD_MAIN" : recoveryFixtureTask.task_id;
+  try {
+    db.prepare(`INSERT INTO tasks(workspace_key,workspace_path,task_id,title,host_id,created_at,updated_at,meta_json)
+      VALUES(?,?,?,?, 'local', 1, 1, ?)`).run(
+      taskId,
+      workspace,
+      taskId,
+      recoveryFixtureTask.title,
+      recoveryFixtureTask.meta_json,
+    );
+    const root = db.prepare("SELECT rootpage FROM sqlite_schema WHERE name = ?").get(objectName);
+    pageSize = Number(db.prepare("PRAGMA page_size").get()?.page_size);
+    expect(Number(root?.rootpage)).toBeGreaterThan(1);
+    expect(pageSize).toBeGreaterThan(0);
+    pageOffset = (Number(root?.rootpage) - 1) * pageSize;
+    expect(db.prepare("PRAGMA integrity_check").all()).toEqual([{ integrity_check: "ok" }]);
+    expect(db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get()?.busy).toBe(0);
+  } finally {
+    db.close();
+  }
+  const file = await open(path, "r+");
+  try {
+    const header = Buffer.alloc(8);
+    expect((await file.read(header, 0, header.length, pageOffset)).bytesRead).toBe(header.length);
+    expect(header.readUInt16BE(3)).toBeGreaterThan(0);
+    if (objectName === "tasks") {
+      expect([0x05, 0x0d]).toContain(header[0]);
+      header[0] = 0; // 非法主表页类型，SQLite 必须拒绝读取业务记录。
+    } else {
+      expect(header[0]).toBe(0x0a);
+      // 写入合法的空索引叶，不动主表页；SQLite 只能报索引记录及计数不一致。
+      header.fill(0, 1);
+      // 页大小为 65536 时，该字段按 SQLite 格式编码为 0。
+      header.writeUInt16BE(pageSize % 65536, 5);
+    }
+    expect((await file.write(header, 0, header.length, pageOffset)).bytesWritten).toBe(
+      header.length,
+    );
+  } finally {
+    await file.close();
+  }
+}
+
+async function listRecoveryFixtureFiles(paths: ReturnType<typeof getE2EAppDataPaths>) {
+  const databaseFiles = (await readdir(paths.appDataDir)).filter(
+    (name) =>
+      /tasks-index|recover|quarantine|backup/i.test(name) &&
+      !/^tasks-index\.sqlite-(wal|shm)$/.test(name),
+  );
+  const backupFiles = await readdir(join(paths.storageRoot, "backup"), { recursive: true }).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    },
+  );
+  return [
+    ...databaseFiles.map((name) => `v2/${name}`),
+    ...backupFiles.map((name) => `backup/${name}`),
+  ].sort();
+}
+
+const tasksIndexWalWriter = String.raw`
+  const { DatabaseSync } = require('node:sqlite');
+  const [databasePath, workspace, taskId, boundary] = process.argv.slice(1);
+  const db = new DatabaseSync(databasePath);
+  if (db.prepare('PRAGMA journal_mode').get().journal_mode !== 'wal') {
+    throw new Error('Expected the Host tasks-index to use WAL');
+  }
+  db.exec('PRAGMA wal_autocheckpoint=0; PRAGMA cache_size=3; PRAGMA cache_spill=ON; BEGIN IMMEDIATE');
+  db.prepare('INSERT INTO tasks(workspace_key,workspace_path,task_id,title,created_at,updated_at,meta_json) VALUES(?,?,?,?,1,1,?)')
+    .run(taskId, workspace, taskId, taskId, JSON.stringify({ fixture: 'x'.repeat(256 * 1024) }));
+  if (boundary === 'after-commit') db.exec('COMMIT');
+  process.on('disconnect', () => process.exit(1));
+  process.send({ boundary, inTransaction: db.isTransaction });
+`;
+
+async function killTasksIndexWalWriter(
+  databasePath: string,
+  workspace: string,
+  taskId: string,
+  boundary: "before-commit" | "after-commit",
+): Promise<void> {
+  const walPath = `${databasePath}-wal`;
+  const walSizeBefore = await stat(walPath).then(
+    (wal) => wal.size,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return 0;
+      throw error;
+    },
+  );
+  const child = spawn(
+    process.execPath,
+    [
+      "--input-type=commonjs",
+      "-e",
+      tasksIndexWalWriter,
+      "--",
+      databasePath,
+      workspace,
+      taskId,
+      boundary,
+    ],
+    { stdio: ["ignore", "ignore", "inherit", "ipc"] },
+  );
+  const exited = once(child, "exit");
+  try {
+    const ready = once(child, "message", { signal: AbortSignal.timeout(15_000) });
+    const [message] = await Promise.race([
+      ready,
+      exited.then(([code, signal]) => {
+        throw new Error(`GLOBALDB-29 fixture writer exited before its barrier: ${code}/${signal}`);
+      }),
+    ]);
+    expect(message).toEqual({ boundary, inTransaction: boundary === "before-commit" });
+    // 小缓存迫使未提交记录也写出 WAL frame，避免仅测试进程内存里的事务回滚。
+    const walSize = (await stat(walPath)).size;
+    expect(walSize).toBeGreaterThan(Math.max(32, walSizeBefore));
+    expect(child.kill("SIGKILL")).toBe(true);
+    expect(await exited).toEqual([null, "SIGKILL"]);
+    expect((await stat(walPath)).size).toBe(walSize);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    await exited;
+  }
+}

@@ -1,4 +1,4 @@
-import { registerSessionSelectionCases } from "./session-selection-cases.mjs";
+import { registerSidebarNavigationCases } from "./task-reveal-cases.mjs";
 import assert from "node:assert/strict";
 import { before, after, test } from "node:test";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -167,7 +167,7 @@ after(async () => {
   await server?.close();
 });
 
-registerSessionSelectionCases({
+registerSidebarNavigationCases({
   getBrowser: () => browser,
   getOrigin: () => origin,
   artifacts,

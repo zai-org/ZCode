@@ -423,8 +423,8 @@ export function useComposerEditMode(params: {
           sessionId,
           { kind: "userQuery", rowId: row.rowId, entityId },
           {
-            inputKind: "sendText",
-            text: body,
+            inputKind: row.inputKind ?? "sendText",
+            text: v4QueuedCommandText(row.inputKind ?? "sendText", body),
             attachments: row.attachments ?? [],
             conversationQuotes: row.conversationQuotes,
             // 载入该消息提交时的配置；编辑态里可再改，提交时随 editUserQuery 携带。

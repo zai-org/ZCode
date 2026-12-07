@@ -208,6 +208,129 @@ describe("ProductProjection cold hydration subagent materialization", () => {
     projection.completeHydrationReplay();
   });
 
+  it("marks a running background agent as parked and clears the mark when it starts a new turn", () => {
+    const projection = new ProductProjection("cold-hydration-session", "epoch-live");
+    const task = {
+      taskId: "agent-1",
+      taskKind: "subagent",
+      childSessionId: "child-session-1",
+      description: "检查代码",
+      status: "running",
+    };
+    projection.applyEvent(
+      sessionEvent(1, SessionEventType.SubagentSpawned, {
+        agentId: "agent-1",
+        agentType: "Explore",
+        taskId: "agent-1",
+        executionId: "execution-1",
+        childSessionId: "child-session-1",
+        description: "检查代码",
+        status: "running",
+      }),
+    );
+    projection.applyEvent(
+      sessionEvent(2, SessionEventType.BackgroundTaskStarted, { ...task, parked: false }),
+    );
+    projection.applyEvent(
+      sessionEvent(3, SessionEventType.BackgroundTaskUpdated, { ...task, parked: true }),
+    );
+    // parked 不是新的 status 值（旧桌面会拒收整帧），而是可选字段：旧桌面丢掉它、照常显示 running。
+    expect(projection.getSnapshot().subagents?.running).toEqual([
+      expect.objectContaining({
+        childSessionId: "child-session-1",
+        status: "running",
+        parked: true,
+        stopControl: { taskId: "agent-1", executionId: "execution-1" },
+      }),
+    ]);
+    expect(projection.getSnapshot().backgroundWorks).toEqual([
+      expect.objectContaining({ workId: "agent-1", status: "running", parked: true }),
+    ]);
+
+    projection.applyEvent(
+      sessionEvent(4, SessionEventType.BackgroundTaskUpdated, { ...task, parked: false }),
+    );
+    expect(projection.getSnapshot().subagents?.running).toEqual([
+      expect.objectContaining({ childSessionId: "child-session-1", status: "running" }),
+    ]);
+    expect(projection.getSnapshot().subagents?.running?.[0]).not.toHaveProperty("parked");
+    expect(projection.getSnapshot().backgroundWorks[0]).not.toHaveProperty("parked");
+  });
+
+  it("keeps parked from backgroundWorks when the cold seed replaces the running subagents", () => {
+    const projection = new ProductProjection("cold-hydration-session", "epoch-live");
+    const task = {
+      taskId: "agent-1",
+      taskKind: "subagent",
+      childSessionId: "child-session-1",
+      description: "检查代码",
+      status: "running",
+    };
+    projection.applyEvent(
+      sessionEvent(1, SessionEventType.SubagentSpawned, {
+        agentId: "agent-1",
+        agentType: "Explore",
+        taskId: "agent-1",
+        executionId: "execution-1",
+        childSessionId: "child-session-1",
+        description: "检查代码",
+        status: "running",
+      }),
+    );
+    projection.applyEvent(
+      sessionEvent(2, SessionEventType.BackgroundTaskStarted, { ...task, parked: false }),
+    );
+    projection.applyEvent(
+      sessionEvent(3, SessionEventType.BackgroundTaskUpdated, { ...task, parked: true }),
+    );
+    // 冷启动种子来自 strict 的旧版子代理查询，没有 parked（07-subagent.md「子代理自己的后台工作」）。
+    const seedItem = {
+      agentId: "agent-1",
+      childSessionId: "child-session-1",
+      subagentType: "Explore",
+      title: "检查代码",
+    };
+    projection.seedSubagents({
+      revision: 2,
+      childSessionIds: ["child-session-1", "child-session-2"],
+      running: [
+        { ...seedItem, status: "running" },
+        { ...seedItem, agentId: "agent-2", childSessionId: "child-session-2", status: "running" },
+      ],
+    });
+    expect(projection.getSnapshot().subagents?.running).toEqual([
+      expect.objectContaining({
+        childSessionId: "child-session-1",
+        status: "running",
+        parked: true,
+      }),
+      expect.objectContaining({ childSessionId: "child-session-2", status: "running" }),
+    ]);
+    expect(projection.getSnapshot().subagents?.running?.[1]).not.toHaveProperty("parked");
+
+    // status 不是 running 的项（waiting、blocked）不显示 parked，与 live 路径一致；这里用 waiting。
+    projection.seedSubagents({
+      revision: 3,
+      childSessionIds: ["child-session-1"],
+      running: [{ ...seedItem, status: "waiting" }],
+    });
+    expect(projection.getSnapshot().subagents?.running?.[0]).not.toHaveProperty("parked");
+
+    projection.seedSubagents({
+      revision: 4,
+      childSessionIds: ["child-session-1"],
+      running: [{ ...seedItem, status: "running" }],
+    });
+    expect(projection.getSnapshot().subagents?.running?.[0]).toMatchObject({ parked: true });
+    projection.applyEvent(
+      sessionEvent(4, SessionEventType.BackgroundTaskUpdated, { ...task, parked: false }),
+    );
+    expect(projection.getSnapshot().subagents?.running).toEqual([
+      expect.objectContaining({ childSessionId: "child-session-1", status: "running" }),
+    ]);
+    expect(projection.getSnapshot().subagents?.running?.[0]).not.toHaveProperty("parked");
+  });
+
   it("cold batch 与 strict replay 在 subagent 更新、等待和 rewind 后得到相同快照", () => {
     const firstTurnId = "turn-subagent-first";
     const secondTurnId = "turn-subagent-rewind";

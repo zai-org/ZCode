@@ -180,6 +180,7 @@ export const SessionEventType = {
   MicrocompactBoundary: "microcompact_boundary",
   RewindTriggered: "rewind_triggered",
   CheckpointCreated: "checkpoint_created",
+  WorkspaceFileChangeSummary: "workspace_file_change_summary",
   TargetChanged: "target_changed",
   TargetCompletionVerification: "target_completion_verification",
   SubagentSpawned: "subagent_spawned",
@@ -373,6 +374,11 @@ export interface BackgroundResultOriginMeta {
     /** 生成提醒时的执行；同一 agentId 经 SendMessage 恢复成新执行后，旧提醒丢弃。 */
     executionId?: string;
   };
+  /**
+   * 后台 Agent 进入 parked 时发的中间通知（不是这次运行的结果，07-subagent.md「子代理自己的后台工作」）。
+   * 与 subagentStall 相同：App 的 schema 会剥掉它；CLI 用它把中间通知排除在「消费了后台 Agent 结果」的埋点之外。
+   */
+  subagentInterim?: true;
 }
 
 /**
@@ -850,6 +856,8 @@ export type ModelNetworkStatusPayload = ModelNetworkStatusEvent;
 export type ModelAnomalyWarningCategory =
   | "tool_call_budget"
   | "repeated_tool_call"
+  | "repeated_tool_result"
+  | "repetition_loop"
   | "provider_finish_mismatch"
   | "malformed_tool_call";
 
@@ -911,6 +919,9 @@ export interface ModelCompletePayload {
 }
 
 export interface TurnFileChangeSummary {
+  messageId?: string;
+  discontinuous?: boolean;
+  version?: number;
   additions: number;
   deletions: number;
   files: number;
@@ -918,6 +929,8 @@ export interface TurnFileChangeSummary {
 }
 
 export interface TurnFileChangeSummaryItem {
+  checkpointMissing?: boolean;
+  discontinuous?: boolean;
   additions: number;
   deletions: number;
   path: string;
@@ -1031,6 +1044,8 @@ export interface BackgroundTaskPayloadBase {
   childSessionId?: SessionId | string;
   blocked?: boolean;
   blockedReason?: "interactive_prompt_detected" | "no_output_progress" | string;
+  /** 后台子代理 parked：这一轮已结束，在等它自己的后台工作；任务仍是 running。 */
+  parked?: boolean;
   cancellable?: boolean;
   cancelRequestedAt?: Date;
   command?: string;

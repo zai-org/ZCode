@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { ManagedWorktreeActivity } from "#src/git.js";
 import type { RemoteTarget } from "#src/remoteTarget.js";
 import { publicZCodeErrorCodeSchema } from "./errorCodes.js";
 import { REMOTE_ASSET_INSTALL_MODES } from "../remoteAssetInstallMode.js";
@@ -303,13 +304,29 @@ export const sourceServerConnectionStateSchema = z.enum([
 export type SourceServerConnectionState = z.infer<typeof sourceServerConnectionStateSchema>;
 
 /** 远端任务 owner 的活动投影；身份用于隔离，实际路径仅用于展示。 */
-export const sourceServerRunningTaskSchema = z
+const sourceServerRunningSessionSchema = z
   .object({
     sessionId: nonEmptyStringSchema,
     workspacePath: nonEmptyStringSchema,
     workspaceIdentity: nonEmptyStringSchema.optional(),
   })
   .strict();
+
+/**
+ * 正在创建或后台删除的受管 worktree（docs/git/worktree.md §6.4）：停止或更新远端服务会中断其中的 git 操作，
+ * 所以与运行中的会话列在同一份清单里，运行中数量取清单长度。
+ */
+const sourceServerWorktreeActivitySchema = z
+  .object({
+    kind: z.enum(["worktree-creating", "worktree-removing"]),
+    path: nonEmptyStringSchema,
+  })
+  .strict() satisfies z.ZodType<ManagedWorktreeActivity>;
+
+export const sourceServerRunningTaskSchema = z.union([
+  sourceServerRunningSessionSchema,
+  sourceServerWorktreeActivitySchema,
+]);
 export type SourceServerRunningTask = z.infer<typeof sourceServerRunningTaskSchema>;
 export const sourceServerRunningTasksSchema = z.array(sourceServerRunningTaskSchema);
 

@@ -1,3 +1,8 @@
+// 直接从 contracts 再导出，不经过 ../deps.js。Bug 根因：deps 会引入工具注册表，而 Read 工具又经
+// attachment-video 依赖本文件；经 deps 再导出会形成循环，内置工具表在循环里提前求值时，
+// Read 等工具条目会是 undefined。
+export { base64PayloadByteLength } from "@zcode/contracts";
+
 export function parseDataUrlHeader(dataUrl: string): { mediaType: string } | undefined {
   const commaIndex = dataUrl.indexOf(",");
   if (dataUrl.slice(0, "data:".length).toLowerCase() !== "data:" || commaIndex < 0) {
@@ -5,13 +10,6 @@ export function parseDataUrlHeader(dataUrl: string): { mediaType: string } | und
   }
   const mediaType = dataUrl.slice("data:".length, commaIndex).split(";", 1)[0]?.trim();
   return mediaType ? { mediaType: mediaType.toLowerCase() } : undefined;
-}
-
-/** base64 正文对应的原始字节数（无需解码）。 */
-export function base64PayloadByteLength(payload: string): number {
-  // base64 末尾的 padding 不代表内容字节；扣除它，避免上限处的合法媒体被多算 1–2 字节。
-  const paddingBytes = payload.endsWith("==") ? 2 : payload.endsWith("=") ? 1 : 0;
-  return Math.floor((payload.length * 3) / 4) - paddingBytes;
 }
 
 export function isStrictBase64Payload(payload: string): boolean {

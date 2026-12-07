@@ -40,16 +40,15 @@ const ERROR_CHILD_RELEASE_FILE = join(E2E_ROOT, "release-error-child");
 const CONTINUED_WORK_FILE = join(E2E_ROOT, "continued-work.txt");
 const PARENT_AGENT_TOOL_CALL_ID = "toolu_e2e_subagent_response_agent";
 const RESPOND_TO_COORDINATOR_TOOL_CALL_ID = "toolu_e2e_subagent_respond_to_coordinator";
-const TASK_OUTPUT_TOOL_CALL_ID = "toolu_e2e_task_output_card";
 const ERROR_AGENT_TOOL_CALL_ID = "toolu_e2e_error_agent";
 const ERROR_RESPOND_TO_COORDINATOR_TOOL_CALL_ID = "toolu_e2e_error_respond_to_coordinator";
-const ERROR_TASK_OUTPUT_TOOL_CALL_ID = "toolu_e2e_error_task_output";
-const MISSING_TASK_ID = "task_e2e_missing";
-// Bug 原因：工具执行失败已经统一使用通用生命周期文案；旧断言仍期待 TaskOutput / RespondToCoordinator
+// Bug 原因：工具执行失败已经统一使用通用生命周期文案；旧断言仍期待 RespondToCoordinator
 // 的专属失败文案，导致产品正确显示“执行失败”时 E2E 误报。中英文都按共享状态文案校验。
 const TOOL_EXECUTION_FAILURE_LABELS = ["执行失败", "Failed"] as const;
 
-describe("会话区 BG25/O18/O19 coordinator 与 TaskOutput 专属卡片 E2E", () => {
+// O18 与 O19 的 TaskOutput 部分已剪枝：main 没有 TaskOutput（07-subagent.md「ZCode 当前实现」），
+// 父会话调用它只得到未知工具错误，专属卡片在父会话里不再可达。
+describe("会话区 BG25/O19 coordinator 专属卡片 E2E", () => {
   before(async function () {
     this.timeout(E2E_TIMEOUT_MS);
     await prepareV4ConversationE2E();
@@ -83,7 +82,7 @@ describe("会话区 BG25/O18/O19 coordinator 与 TaskOutput 专属卡片 E2E", (
   });
 
   for (const { label, mcs } of INCOMING_MESSAGE_MODES) {
-    it(`${label} 渲染 child coordinator 回复与 completed TaskOutput，同时保持父子可见性边界`, async function () {
+    it(`${label} 渲染 child coordinator 回复，同时保持父子可见性边界`, async function () {
       this.timeout(E2E_TIMEOUT_MS);
 
       await prepareIncomingMessageCapability(mcs);
@@ -235,7 +234,6 @@ describe("会话区 BG25/O18/O19 coordinator 与 TaskOutput 专属卡片 E2E", (
         90_000,
       );
 
-      await assertTaskOutputCard();
       await assertRespondToCoordinatorCard();
 
       // 修复原因：BG25 不覆盖 compact；若 spec 误回 manual-review，小窗口配置会插入无关 divider。
@@ -248,7 +246,7 @@ describe("会话区 BG25/O18/O19 coordinator 与 TaskOutput 专属卡片 E2E", (
     });
   }
 
-  it("组合渲染 TaskOutput 未知 ID 与 child RespondToCoordinator 输入错误", async function () {
+  it("渲染 child RespondToCoordinator 输入错误", async function () {
     this.timeout(E2E_TIMEOUT_MS);
 
     // Bug 原因：beforeEach 的全局新建会按当前导航决定 cwd。单独运行时它分配独立目录，
@@ -314,70 +312,10 @@ describe("会话区 BG25/O18/O19 coordinator 与 TaskOutput 专属卡片 E2E", (
     expect(
       await getToolCallBlockByToolCallId(ERROR_RESPOND_TO_COORDINATOR_TOOL_CALL_ID),
     ).toBeNull();
-    await assertTaskOutputErrorCard();
     await assertRespondToCoordinatorErrorCard();
   });
   registerIncomingMessageActiveCases();
 });
-
-async function assertTaskOutputCard(): Promise<void> {
-  const requestCountBefore = await getUpstreamRequestRecordCount();
-  await sendV4Prompt(
-    "E2E_TASK_OUTPUT_TOOL_CARD: Call TaskOutput with block=false and timeout=0 for the completed background agent, then report E2E_TASK_OUTPUT_TOOL_CARD_DONE.",
-  );
-
-  await waitForFirstRequestIndex(
-    {
-      includes: [
-        "toolu_e2e_task_output_card",
-        "<retrieval_status>success</retrieval_status>",
-        "<task_id>agent_",
-        "<status>completed</status>",
-        "E2E_SUBAGENT_FINAL_RESULT",
-      ],
-    },
-    requestCountBefore,
-    "TaskOutput completed result 没有进入 parent provider request",
-  );
-  await waitForV4TimelineContaining("E2E_TASK_OUTPUT_TOOL_CARD_DONE", 60_000);
-  await waitForV4Pane(
-    (snapshot) => !snapshot.canStop,
-    "TaskOutput tool turn 没有回到 idle",
-    60_000,
-  );
-
-  const collapsed = await waitForToolCallBlockByToolCallId(TASK_OUTPUT_TOOL_CALL_ID, 30_000);
-  expect(collapsed.status).toBe("completed");
-  expect(collapsed.text).toMatch(/agent_[A-Za-z0-9_-]+/u);
-  expect(["已获取", "Output retrieved"].some((label) => collapsed.text.includes(label))).toBe(true);
-  expect(collapsed.text).not.toContain("E2E_SUBAGENT_FINAL_RESULT");
-  assertTaskOutputProviderFieldsHidden(collapsed.text);
-
-  const collapsedState = await readToolCardState(collapsed.testId);
-  expect(collapsedState.ariaExpanded).toBe("false");
-  expect(collapsedState.hasCollapsibleContent).toBe(true);
-  await browser.execute(
-    (blockTestId, summaryTriggerPrefix) => {
-      const block = document.querySelector<HTMLElement>(`[data-testid="${blockTestId}"]`);
-      block?.querySelector<HTMLElement>(`[data-testid^="${summaryTriggerPrefix}-"]`)?.click();
-    },
-    collapsed.testId,
-    TID_TOOL_SUMMARY_TRIGGER,
-  );
-
-  await browser.waitUntil(
-    async () => {
-      const state = await readToolCardState(collapsed.testId);
-      return state.ariaExpanded === "true" && state.text.includes("E2E_SUBAGENT_FINAL_RESULT");
-    },
-    {
-      timeout: 10_000,
-      timeoutMsg: "TaskOutput 卡片展开后没有显示 task output",
-    },
-  );
-  const expandedState = await readToolCardState(collapsed.testId);
-  assertTaskOutputProviderFieldsHidden(expandedState.text);
-}
 
 async function assertRespondToCoordinatorCard(): Promise<void> {
   await openSubagentSidePane(PARENT_AGENT_TOOL_CALL_ID);
@@ -397,40 +335,6 @@ async function assertRespondToCoordinatorCard(): Promise<void> {
   const responseCardState = await readToolCardState(responseCard.testId);
   expect(responseCardState.ariaExpanded).toBeNull();
   expect(responseCardState.hasCollapsibleContent).toBe(false);
-}
-
-async function assertTaskOutputErrorCard(): Promise<void> {
-  const requestCountBefore = await getUpstreamRequestRecordCount();
-  await sendV4Prompt(
-    `E2E_TASK_OUTPUT_ERROR_CARD: Call TaskOutput for ${MISSING_TASK_ID}, then report E2E_TASK_OUTPUT_ERROR_DONE.`,
-  );
-  await waitForFirstRequestIndex(
-    {
-      includes: [
-        ERROR_TASK_OUTPUT_TOOL_CALL_ID,
-        `<tool_use_error>No task found with ID: ${MISSING_TASK_ID}</tool_use_error>`,
-      ],
-      lastUserMessageIncludes: [`No task found with ID: ${MISSING_TASK_ID}`],
-    },
-    requestCountBefore,
-    "TaskOutput 未知 ID 错误没有进入 parent provider continuation",
-  );
-  await waitForV4TimelineContaining("E2E_TASK_OUTPUT_ERROR_DONE", 60_000);
-  await waitForV4Pane(
-    (snapshot) => !snapshot.canStop,
-    "TaskOutput 错误 turn 没有回到 idle",
-    60_000,
-  );
-
-  const card = await waitForToolCallBlockByToolCallId(ERROR_TASK_OUTPUT_TOOL_CALL_ID, 30_000);
-  expect(card.status).toBe("failed");
-  expect(card.text).toContain(MISSING_TASK_ID);
-  expect(TOOL_EXECUTION_FAILURE_LABELS.some((label) => card.text.includes(label))).toBe(true);
-  expect(card.text).not.toContain("No task found with ID");
-  expect(card.text).not.toContain("<tool_use_error>");
-  const state = await readToolCardState(card.testId);
-  expect(state.ariaExpanded).toBeNull();
-  expect(state.hasCollapsibleContent).toBe(false);
 }
 
 async function assertRespondToCoordinatorErrorCard(): Promise<void> {
@@ -508,18 +412,6 @@ async function openSubagentSidePane(parentAgentToolCallId: string): Promise<void
       }
     }
   }
-}
-
-function assertTaskOutputProviderFieldsHidden(text: string): void {
-  expect(text).not.toContain("<retrieval_status>");
-  expect(text).not.toContain("<task_id>");
-  expect(text).not.toContain("<task_type>");
-  expect(text).not.toContain("<status>");
-  expect(text).not.toContain("<exit_code>");
-  expect(text).not.toContain("<output>");
-  expect(text).not.toContain("<error>");
-  expect(text).not.toContain("<persisted-output>");
-  expect(text).not.toContain("E2E RespondToCoordinator background child");
 }
 
 function readToolCardState(blockTestId: string): Promise<{

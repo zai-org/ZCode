@@ -54,10 +54,12 @@ export async function loadPersistentCommandFacts(
     child: new Map(),
     discarded: new Map(),
   };
+  const timelineMessageIds = new Map<string, MessageWithParts["info"]["id"]>();
 
   for (const message of messages as MessageWithParts[]) {
     for (const part of message.parts) {
       if (part.type !== "timeline" || !part.sourceCommandId) continue;
+      timelineMessageIds.set(part.sourceCommandId, message.info.id);
       facts.timeline.set(part.sourceCommandId, {
         commandId: part.sourceCommandId,
         status: "accepted",
@@ -86,6 +88,31 @@ export async function loadPersistentCommandFacts(
   }
 
   for (const record of discardedInputs) {
+    const sourceCommandId = discardedSourceCommandId(record);
+    // A compact timeline/terminal fact is the authority, not the absence of a user bubble.
+    // On cold resume only truly unexecuted inputs become discarded.
+    if (
+      record.kind === "compact" &&
+      record.status === "admitted" &&
+      sourceCommandId &&
+      facts.timeline.has(sourceCommandId)
+    ) {
+      const promotedMessageID = timelineMessageIds.get(sourceCommandId);
+      if (promotedMessageID)
+        await store.markSessionInputPromoted?.({
+          id: record.id,
+          sessionID: sessionId,
+          promotedMessageID,
+        });
+      else
+        await store.settleSessionInput?.({
+          id: record.id,
+          sessionID: sessionId,
+          status: "failed",
+          reason: "compact_terminal_without_marker",
+        });
+      continue;
+    }
     let terminalStatus = record.status;
     let terminalReason = record.statusReason;
     if (record.status === "admitted" && options.discardAdmittedOnLoad) {
@@ -101,7 +128,6 @@ export async function loadPersistentCommandFacts(
     if (terminalStatus !== "discarded" && terminalStatus !== "cancelled") {
       continue;
     }
-    const sourceCommandId = discardedSourceCommandId(record);
     if (!sourceCommandId) continue;
     const discardedOnRestart =
       terminalStatus === "discarded" && terminalReason === "session_resumed";
@@ -134,6 +160,40 @@ export async function loadPersistentCommandFacts(
   return Object.fromEntries(
     Object.entries(facts).map(([source, values]) => [source, [...values.values()]]),
   ) as Partial<Record<PersistentCommandFactSource, CommandAck[]>>;
+}
+
+/** The stored timeline is the promotion target for a maintenance input. */
+export async function settleCompactCommandInput(
+  store: SessionStorePort,
+  sessionId: SessionId,
+  inputId: string,
+  commandId: string,
+): Promise<void> {
+  const input = await store.getSessionInputById?.(inputId);
+  if (
+    !input ||
+    input.sessionID !== sessionId ||
+    input.kind !== "compact" ||
+    input.status !== "admitted"
+  )
+    return;
+  const messages = await store.messages({ sessionID: sessionId });
+  const marker = messages.findLast((message) =>
+    message.parts.some((part) => part.type === "timeline" && part.sourceCommandId === commandId),
+  );
+  if (marker)
+    await store.markSessionInputPromoted?.({
+      id: inputId,
+      sessionID: sessionId,
+      promotedMessageID: marker.info.id,
+    });
+  else
+    await store.settleSessionInput?.({
+      id: inputId,
+      sessionID: sessionId,
+      status: "failed",
+      reason: "compact_terminal_without_marker",
+    });
 }
 
 export async function savePersistentCommandFact(

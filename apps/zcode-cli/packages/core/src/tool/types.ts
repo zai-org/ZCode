@@ -171,8 +171,25 @@ export interface InputPreemptionSlot extends InputPreemptionControl {
  *   带来的，自己没有命令入口，本会话的工具面不会再变。
  */
 export type DynamicWorkflowToolSurfaceDeferral = "none" | "session" | "subagent";
+export interface FileMutationRecord {
+  /** 正文相同但字节格式变化也属于文件副作用；仅供 runtime 登记使用。 */
+  formatChanged?: boolean;
+  /** IO 报错且无法读回确认结果时，仅作为不可回退的未决记录。 */
+  checkpointMissing?: boolean;
+  beforeEncoding?: import("@zcode/contracts").FileSystemTextEncoding;
+  beforeLineEndings?: import("@zcode/contracts").FileSystemLineEndings;
+  path: string;
+  beforeContent: string | null;
+  afterContent: string | null;
+  existedBefore: boolean;
+  structuredPatch: import("@zcode/contracts").DiffHunk[];
+}
 
 export interface ToolExecutionContext {
+  /** 在 IO 开始前登记在途工作；取消返回前等待它确认结束。 */
+  trackFileMutation?: <T>(operation: () => Promise<T>) => Promise<T>;
+  /** 已完成的文件副作用；即使后续失败，executor 也必须把记录交给 runtime 持久化。 */
+  recordFileMutation?: (mutation: FileMutationRecord) => void;
   toolSearch?: ToolSearchExecutionContext;
   toolCallId: string;
   /**
@@ -580,6 +597,7 @@ export interface ToolBatchNotice {
 }
 
 export interface ToolExecutionResult {
+  fileMutations?: FileMutationRecord[];
   toolCallId: string;
   toolName: string;
   success: boolean;

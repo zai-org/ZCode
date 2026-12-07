@@ -12,11 +12,11 @@ import type { ConversationShareFailureIssue } from "@/conversation-share-interac
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import {
-  formatConversationShareAllowedArtifacts,
-  formatConversationShareArtifactType,
+  formatConversationShareIssueValues,
   resolveConversationShareIssueMessageId,
   resolveConversationShareWarningMessageId,
 } from "@/lib/conversationShareError.js";
+import { ConversationShareWarningGroups } from "@/conversation-share-interaction/ConversationShareWarningGroups.js";
 
 // 修复原因：memo 组件的默认对象每次创建会破坏引用稳定性；idle 默认值仅供读取。
 const DEFAULT_PREFLIGHT: ConversationSharePreflightState = {
@@ -40,10 +40,7 @@ function ConversationSharePreflightStatusImpl({
     : blockingIssues.length > 0
       ? intl.formatMessage({ id: "conversationShare.partial.preflightBlocked" })
       : skippableWarnings.length > 0
-        ? intl.formatMessage(
-            { id: "conversationShare.partial.preflightSkipped" },
-            { count: skippableWarnings.length },
-          )
+        ? intl.formatMessage({ id: "conversationShare.warning.popoverTitle" })
         : deferredIssues.length > 0
           ? intl.formatMessage({
               id: "conversationShare.partial.preflightDeferred",
@@ -57,26 +54,44 @@ function ConversationSharePreflightStatusImpl({
           ? "conversationShare.preflight.reviewSkipped"
           : "conversationShare.preflight.reviewDeferred",
   });
-  const formatValue = (value: number | undefined, code: string): string => {
-    if (value === undefined) return "—";
-    if (code.includes("size") || code === "payload_size_limit") {
-      if (value >= 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} MB`;
-      if (value >= 1024) return `${Math.round(value / 1024)} KB`;
-      return `${value} B`;
-    }
-    return String(value);
-  };
-  const formatIssueValues = (issue: ConversationShareFailureIssue) => ({
-    turnOrdinal: issue.turnOrdinal ?? "—",
-    artifactDisplayName: issue.artifactDisplayName ?? "—",
-    artifactType: formatConversationShareArtifactType(issue, locale),
-    extension: issue.extension ?? "—",
-    mimeType: issue.mimeType ?? "—",
-    allowedFormats: formatConversationShareAllowedArtifacts(issue, locale),
-    actual: formatValue(issue.actual, issue.code),
-    limit: formatValue(issue.limit, issue.code),
-    phase: issue.phase ?? "—",
-  });
+  const renderIssues = (issues: readonly ConversationShareFailureIssue[], blocking: boolean) =>
+    issues.length > 0 ? (
+      <ul className="grid gap-2 text-ui-base">
+        {issues.map((issue, index) => (
+          <li key={`${issue.code}-${issue.rowId ?? "global"}-${index}`} className="grid gap-1">
+            <span>
+              {intl.formatMessage(
+                {
+                  id: blocking
+                    ? resolveConversationShareIssueMessageId(issue)
+                    : resolveConversationShareWarningMessageId(issue),
+                },
+                formatConversationShareIssueValues(issue, locale),
+              )}
+            </span>
+            {blocking && issue.productTurnId !== undefined && onDeselectTurn ? (
+              <button
+                type="button"
+                className="w-fit text-ui-sm font-medium text-foreground underline underline-offset-2"
+                onClick={() => onDeselectTurn(issue.productTurnId!)}
+              >
+                {intl.formatMessage({ id: "conversationShare.issue.deselectTurn" })}
+              </button>
+            ) : null}
+            {blocking && issue.scope === "transport" && onRetryPreflight ? (
+              <button
+                type="button"
+                data-testid="conversation-share-preflight-retry"
+                className="w-fit text-ui-sm font-medium text-foreground underline underline-offset-2"
+                onClick={onRetryPreflight}
+              >
+                {intl.formatMessage({ id: "conversationShare.issue.retryPreflight" })}
+              </button>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    ) : null;
 
   // 浮窗的检查态由范围按钮承载，此处只保留可操作的诊断，避免多占一行。
   if (checking || statusCount === 0) return null;
@@ -115,54 +130,14 @@ function ConversationSharePreflightStatusImpl({
           className="w-96 max-w-[calc(100vw-1.5rem)] gap-2 p-3"
         >
           <PopoverTitle className="text-ui-base font-medium">{statusLabel}</PopoverTitle>
-          <ul className="grid max-h-56 gap-2 overflow-y-auto text-ui-base">
-            {[...blockingIssues, ...skippableWarnings, ...deferredIssues]
-              .slice(0, 5)
-              .map((issue, index) => (
-                <li
-                  key={`${issue.code}-${issue.rowId ?? "global"}-${index}`}
-                  className="grid gap-1"
-                >
-                  <span>
-                    {intl.formatMessage(
-                      {
-                        id: blockingIssues.includes(issue)
-                          ? resolveConversationShareIssueMessageId(issue)
-                          : resolveConversationShareWarningMessageId(issue),
-                      },
-                      formatIssueValues(issue),
-                    )}
-                  </span>
-                  {blockingIssues.includes(issue) &&
-                  issue.productTurnId !== undefined &&
-                  onDeselectTurn ? (
-                    <button
-                      type="button"
-                      className="w-fit text-ui-sm font-medium text-foreground underline underline-offset-2"
-                      onClick={() => onDeselectTurn(issue.productTurnId!)}
-                    >
-                      {intl.formatMessage({
-                        id: "conversationShare.issue.deselectTurn",
-                      })}
-                    </button>
-                  ) : null}
-                  {blockingIssues.includes(issue) &&
-                  issue.scope === "transport" &&
-                  onRetryPreflight ? (
-                    <button
-                      type="button"
-                      data-testid="conversation-share-preflight-retry"
-                      className="w-fit text-ui-sm font-medium text-foreground underline underline-offset-2"
-                      onClick={onRetryPreflight}
-                    >
-                      {intl.formatMessage({
-                        id: "conversationShare.issue.retryPreflight",
-                      })}
-                    </button>
-                  ) : null}
-                </li>
-              ))}
-          </ul>
+          {/* 阻断项与延后确认项单独列出；非阻断 warning 与成功浮窗共用分组列表。 */}
+          <div className="grid max-h-56 gap-3 overflow-y-auto">
+            {renderIssues(blockingIssues, true)}
+            {skippableWarnings.length > 0 ? (
+              <ConversationShareWarningGroups warnings={skippableWarnings} />
+            ) : null}
+            {renderIssues(deferredIssues, false)}
+          </div>
         </PopoverContent>
       </Popover>
     </section>

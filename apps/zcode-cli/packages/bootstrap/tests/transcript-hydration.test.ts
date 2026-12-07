@@ -3704,7 +3704,36 @@ describe("transcript 附件合成（M5④）", () => {
     ).toHaveLength(1);
   });
 
-  it("MC-cold：model_change timeline part 在后续 user model 快照滞后时仍是边界权威", () => {
+  it.each(["首发前", "两轮之间"] as const)(
+    "MC-cold：%s的旧配置记录不能把相同模型的续发显示成切换",
+    (position) => {
+      const sameModel =
+        position === "首发前"
+          ? { providerId: "ds", modelId: "flash" }
+          : { providerId: "p1", modelId: "m1" };
+      const messages = [
+        ...(position === "首发前" ? [modelChangeHostMessage("prewarm", "", 900)] : []),
+        userMessageWithModel("u1", "首次发送", 1000, sameModel),
+        assistantMessage("a1", "u1", "好的", 1001),
+        ...(position === "两轮之间" ? [modelChangeHostMessage("mc1", "a1", 1500)] : []),
+        userMessageWithModel("u2", "继续", 2000, sameModel),
+        assistantMessage("a2", "u2", "收到", 2001),
+      ];
+      const { events, projection } = reduce(messages);
+      expect(
+        projection
+          .getSnapshot()
+          .rows.window.filter(
+            (row) => row.kind === "timelineMarker" && row.marker.type === "modelChange",
+          ),
+      ).toHaveLength(0);
+      expect(eventsCoverTranscript(events, messages)).toBe(true);
+    },
+  );
+
+  it("MC-cold：缺少选型的旧 user 消息才借用 model_change part", () => {
+    const legacy = userMessage("u2", "换 B", 2000);
+    Reflect.deleteProperty(legacy.info, "modelSelection");
     const messages = [
       userMessageWithModel("u1", "先用 A", 1000, { providerId: "p1", modelId: "m1" }),
       assistantMessage("a1", "u1", "好的", 1001),
@@ -3713,8 +3742,7 @@ describe("transcript 附件合成（M5④）", () => {
         source: "rewind",
         visibility: "model-only",
       }),
-      // 模拟旧数据：user message 仍带上一轮快照，但 timeline part 已持久 p2/m2。
-      userMessageWithModel("u2", "换 B", 2000, { providerId: "p1", modelId: "m1" }),
+      legacy,
       assistantMessage("a2", "u2", "已切换", 2001),
     ];
     const { events, projection } = reduce(messages);

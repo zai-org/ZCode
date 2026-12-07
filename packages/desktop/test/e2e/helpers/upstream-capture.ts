@@ -58,6 +58,38 @@ export async function waitForUpstreamNetworkCapture(expectedText: string) {
   return record;
 }
 
+// 工具循环的多轮请求都带同一用户 marker；按发出顺序返回前 count 条已完成的主请求。
+export async function waitForUpstreamNetworkCaptures(expectedText: string, count: number) {
+  let latestArtifact: E2ENetworkCaptureArtifact | null = null;
+  const completed = () =>
+    listUpstreamRequestRecords(latestArtifact).filter(
+      (record) =>
+        captureContainsText(record.requestJson, expectedText) &&
+        record.requestJson &&
+        record.status === "complete" &&
+        record.statusCode !== undefined,
+    );
+  try {
+    await browser.waitUntil(
+      async () => {
+        latestArtifact = await readCaptureArtifact();
+        return completed().length >= count;
+      },
+      { timeout: 60000, timeoutMsg: `没有捕获到 ${count} 条上游请求` },
+    );
+  } catch (error) {
+    throw new Error(
+      `没有捕获到 ${count} 条上游请求\n${JSON.stringify(
+        summarizeCaptureArtifact(latestArtifact),
+        null,
+        2,
+      )}`,
+      { cause: error },
+    );
+  }
+  return completed().slice(0, count);
+}
+
 export async function waitForUpstreamNetworkRequestStarted(expectedText: string) {
   let latestArtifact: E2ENetworkCaptureArtifact | null = null;
   try {
@@ -224,20 +256,26 @@ function readExpectedContextUsageTokens(usage: UpstreamUsageSnapshot) {
   return usage.totalTokens ?? usage.inputTokens + (usage.outputTokens ?? 0);
 }
 
+function listUpstreamRequestRecords(
+  artifact: E2ENetworkCaptureArtifact | null,
+): E2ENetworkCaptureRecord[] {
+  const expectedHost = process.env.E2E_PROVIDER_EXPECTED_HOST?.trim();
+  return (
+    artifact?.records.filter(
+      (record) =>
+        (!expectedHost || record.host === expectedHost) &&
+        record.method === "POST" &&
+        isModelRequestPath(record.path) &&
+        !isTitleGenerationRequest(record),
+    ) ?? []
+  );
+}
+
 function findUpstreamRequestRecord(
   artifact: E2ENetworkCaptureArtifact | null,
   expectedText?: string,
 ): E2ENetworkCaptureRecord | null {
-  const records =
-    artifact?.records.filter((record) => {
-      const expectedHost = process.env.E2E_PROVIDER_EXPECTED_HOST?.trim();
-      return (
-        (!expectedHost || record.host === expectedHost) &&
-        record.method === "POST" &&
-        (record.path.includes("/messages") || record.path.includes("/chat/completions")) &&
-        !isTitleGenerationRequest(record)
-      );
-    }) ?? [];
+  const records = listUpstreamRequestRecords(artifact);
 
   if (expectedText) {
     return (
@@ -247,6 +285,16 @@ function findUpstreamRequestRecord(
   }
 
   return records.at(-1) ?? null;
+}
+
+// Google 两种协议的模型 ID 在 URL 或 body.model 里，路径不含 messages/chat；查找主请求时一并认可。
+function isModelRequestPath(path: string): boolean {
+  return (
+    path.includes("/messages") ||
+    path.includes("/chat/completions") ||
+    path.includes("/interactions") ||
+    /:(?:stream)?generateContent/i.test(path)
+  );
 }
 
 function isTitleGenerationRequest(record: E2ENetworkCaptureRecord): boolean {

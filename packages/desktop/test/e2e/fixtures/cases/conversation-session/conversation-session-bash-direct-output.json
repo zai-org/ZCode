@@ -78,69 +78,6 @@
       "syntheticReason": "固定工具参数与 continuation，实际 Bash、文件、进度和停止走完整 Desktop 到 CLI 链路。"
     },
     {
-      "id": "bdo-query-notification",
-      "kind": "main",
-      "source": "synthetic",
-      "timingPolicy": "fast-text",
-      "syntheticReason": "固定工具参数与 continuation，实际 Bash、文件、进度和停止走完整 Desktop 到 CLI 链路。"
-    },
-    {
-      "id": "e2e_bdo_query-call",
-      "kind": "main",
-      "source": "synthetic",
-      "timingPolicy": "fast-text",
-      "syntheticReason": "固定工具参数与 continuation，实际 Bash、文件、进度和停止走完整 Desktop 到 CLI 链路。"
-    },
-    {
-      "id": "e2e_bdo_query-done",
-      "kind": "main",
-      "source": "synthetic",
-      "timingPolicy": "fast-text",
-      "syntheticReason": "固定工具参数与 continuation，实际 Bash、文件、进度和停止走完整 Desktop 到 CLI 链路。"
-    },
-    {
-      "id": "e2e_bdo_query_first-call",
-      "kind": "main",
-      "source": "synthetic",
-      "timingPolicy": "fast-text",
-      "syntheticReason": "固定工具参数与 continuation，实际 Bash、文件、进度和停止走完整 Desktop 到 CLI 链路。"
-    },
-    {
-      "id": "e2e_bdo_query_first-done",
-      "kind": "main",
-      "source": "synthetic",
-      "timingPolicy": "fast-text",
-      "syntheticReason": "固定工具参数与 continuation，实际 Bash、文件、进度和停止走完整 Desktop 到 CLI 链路。"
-    },
-    {
-      "id": "e2e_bdo_query_second-call",
-      "kind": "main",
-      "source": "synthetic",
-      "timingPolicy": "fast-text",
-      "syntheticReason": "固定工具参数与 continuation，实际 Bash、文件、进度和停止走完整 Desktop 到 CLI 链路。"
-    },
-    {
-      "id": "e2e_bdo_query_second-done",
-      "kind": "main",
-      "source": "synthetic",
-      "timingPolicy": "fast-text",
-      "syntheticReason": "固定工具参数与 continuation，实际 Bash、文件、进度和停止走完整 Desktop 到 CLI 链路。"
-    },
-    {
-      "id": "e2e_bdo_query_final-call",
-      "kind": "main",
-      "source": "synthetic",
-      "timingPolicy": "fast-text",
-      "syntheticReason": "固定工具参数与 continuation，实际 Bash、文件、进度和停止走完整 Desktop 到 CLI 链路。"
-    },
-    {
-      "id": "e2e_bdo_query_final-done",
-      "kind": "main",
-      "source": "synthetic",
-      "timingPolicy": "fast-text",
-      "syntheticReason": "固定工具参数与 continuation，实际 Bash、文件、进度和停止走完整 Desktop 到 CLI 链路。"
-    },
-    {
       "id": "e2e_bdo_limit_foreground-call",
       "kind": "main",
       "source": "synthetic",

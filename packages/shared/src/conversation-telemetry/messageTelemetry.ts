@@ -44,6 +44,8 @@ interface PromptTelemetryState {
   firstTokenAt: number | null;
   isFirstMessage?: boolean;
   sendMode?: "direct" | "queued";
+  /** 失败轮归因（turn.failure）；只在失败终态写入 message_completion。 */
+  failureAttribution?: PromptFailureAttribution;
   ttftOutputKind?: "reasoning" | "text" | "tool";
   ttftRequestId?: string;
   ttftCandidateRequestId?: string;
@@ -71,7 +73,29 @@ interface FinalizePromptTelemetryInput {
   errorMsg?: string;
   messageSource?: PromptMessageSource;
   agentComposition?: AgentComposition;
+  /** 本轮被用户打断前，App 记下的最后一次打断意图；只在 user_interrupt 终态写入。 */
+  interruptSource?: InterruptSource;
 }
+
+/**
+ * `message_completion.interrupt_source`（2026-12-04）：用户打断这一轮的方式，由 App 在发出
+ * stop / 抢占命令前记到正在运行的轮上（ConversationTelemetryEngine.noteInterruptIntent）。
+ * - `stop_button` / `stop_escape`：输入框的停止按钮、Esc
+ * - `send_now`：运行中用「立即发送」（队列模式下 Ctrl/⌘+Enter）直接发出新消息
+ * - `queue_send_now`：队列项上的「立即」
+ * - `edit_resend`：运行中编辑之前的消息重发
+ * - `unknown`：没有 App 侧意图（IM 机器人话题、扫码远控、CLI 自己取消等）
+ * 非 user_interrupt 终态为空串；旧客户端没有这个键。
+ */
+export type InterruptSource =
+  | "stop_button"
+  | "stop_escape"
+  | "send_now"
+  | "queue_send_now"
+  | "edit_resend"
+  | "unknown";
+
+const USER_INTERRUPT_PROMPT_STATUS = "user_interrupt";
 
 /** 独立 background wake 轮的来源：Agent 工具的后台子代理，或 dynamic-workflow run 的通知。 */
 export type PromptMessageSource = "background_subagent" | "background_workflow";
@@ -1435,6 +1459,29 @@ export function recordPromptAdmissionTelemetry(
   active.sendMode = facts.sendMode;
 }
 
+/** 引擎 terminalStatus() 的失败值；失败归因只在这个终态写入 completion。 */
+const FAILED_PROMPT_STATUS = "fail";
+
+export interface PromptFailureAttribution {
+  errorReason?: string;
+  errorStatusCode?: number;
+  providerErrorCode?: string;
+}
+
+/** 失败轮归因先于终态到达；同一轮重复到达时以最后一次为准。 */
+export function recordPromptFailureAttribution(
+  taskId: string,
+  facts: PromptFailureAttribution,
+): void {
+  const active = activePromptTelemetryByTask.get(taskId);
+  if (!active) return;
+  active.failureAttribution = {
+    ...(facts.errorReason ? { errorReason: facts.errorReason } : {}),
+    ...(facts.errorStatusCode !== undefined ? { errorStatusCode: facts.errorStatusCode } : {}),
+    ...(facts.providerErrorCode ? { providerErrorCode: facts.providerErrorCode } : {}),
+  };
+}
+
 /** 独立请求指标只服务首响归属，绝不再次累加 message/agent_step Token。 */
 export function recordPromptRequestMetrics(input: {
   taskId: string;
@@ -1574,6 +1621,8 @@ export function finalizePromptTelemetry(
     ? ""
     : input.errorType?.trim() || (active.toolCallFailed > 0 ? "TOOL_CALL_FAILED" : "UNKNOWN");
   const errorMsg = isSuccess ? "" : input.errorMsg?.trim() || active.firstToolCallError;
+  const failureAttribution =
+    input.status === FAILED_PROMPT_STATUS ? active.failureAttribution : undefined;
 
   return {
     taskId: input.taskId,
@@ -1615,6 +1664,17 @@ export function finalizePromptTelemetry(
       tool_call_failed: String(active.toolCallFailed),
       error_type: errorType,
       error_msg: errorMsg,
+      // 失败原因拆分（2026-11-30）：error_type 对模型失败常是笼统的 model_request_failed / MODEL_ERROR，
+      // 细分原因只在客户端算出过。只在失败终态写入：成功、用户中断或没有归因时为空串（即使之前
+      // 收到过本轮的 turn.failure）；旧客户端没有这三个键。
+      error_reason: failureAttribution?.errorReason ?? "",
+      error_status_code:
+        failureAttribution?.errorStatusCode === undefined
+          ? ""
+          : String(failureAttribution.errorStatusCode),
+      error_provider_code: failureAttribution?.providerErrorCode ?? "",
+      interrupt_source:
+        input.status === USER_INTERRUPT_PROMPT_STATUS ? (input.interruptSource ?? "unknown") : "",
     },
   };
 }

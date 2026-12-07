@@ -61,7 +61,7 @@ const RESUME_WORKFLOW_RUN_DESCRIPTION = [
   "Resumes a dynamic-workflow run whose status is `stopped` — the user cancelled it, you stopped it with TaskStop, a provider-side error stopped it (expired sign-in, model not in the plan, quota cap), or the process that owned it exited (`interrupted`). The run continues under the same run ID: finished steps are replayed from the journal without spending tokens, unfinished steps are dispatched again. The one stopped run that is NOT resumable is a `superseded` one: an AmendWorkflow replaced it, and its successor is the live run.",
   "",
   "- Takes run_id — from CreateWorkflow's or AmendWorkflow's result, from a completion notification, or from GetWorkflowRun / ListWorkflowRuns.",
-  "- The resumed run is backgrounded: you will be notified with the final output when it completes. Do not wait for it or poll it with TaskOutput; continue with other work unless the user asked you to wait.",
+  "- The resumed run is backgrounded: you will be notified with the final output when it completes. Do not poll it; continue with other work, or end your turn if the user asked you to wait.",
   "- An `errored` run (the script itself failed) is NOT resumable — replaying it would fail the same way. Fix the script and submit it with AmendWorkflow instead. A completed run is not resumable either; a `superseded` run is refused with the successor's ID.",
   "- Stop reason `user` means the user stopped it on purpose: resume it only when the user asks you to; never resume a run the user just cancelled on your own initiative. Reason `model` is your own TaskStop. Reason `provider` means a provider-side error stopped it: resolve the cause with the user first (the stop notification names it), then resume. The exception is a usage cap with a known reset time: ZCode resumes that run by itself after the reset, so do not resume it before then. Reason `interrupted` (the process died) is different: continuing it is usually what the user wants.",
 ].join("\n");
@@ -156,9 +156,9 @@ const resumeWorkflowRunHandler: ToolHandler = async (input, context: ToolExecuti
     ok: true,
     runId: result.runId,
     // 文案照 CreateWorkflow 的 backgrounded 引导（create-workflow.ts）：给出 id、说明仍在
-    // 跑、明确结果以通知形式回来、显式劝阻默认轮询（实测缺这句模型会立刻用
-    // TaskOutput 把异步 run 变成同步等待）。
-    response: `The workflow run ${result.runId} has been resumed and is running in the background. It is still running — you will be notified with the final output when it completes. Do not wait for it or poll it with TaskOutput; continue with other work unless the user asked you to wait.`,
+    // 跑、明确结果以通知形式回来、显式劝阻默认轮询（实测缺这句模型会立刻阻塞等待，
+    // 把异步 run 变成同步等待）；用户要求等待时结束本轮。
+    response: `The workflow run ${result.runId} has been resumed and is running in the background. It is still running — you will be notified with the final output when it completes. Do not poll it; continue with other work, or end your turn if the user asked you to wait.`,
     status: "backgrounded",
     // backgroundTaskId ≡ runId（与 CreateWorkflow 的 backgrounded 输出同一恒等式）：
     // 取消、TaskOutput 查询、终态通知三条路径共用这一个键。

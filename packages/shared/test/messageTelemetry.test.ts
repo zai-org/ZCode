@@ -1029,3 +1029,326 @@ describe("Workflow run 结果 workflow_run_result", () => {
     ]);
   });
 });
+
+describe("message_completion 失败轮归因（turn.failure）", () => {
+  const engines: ConversationTelemetryEngine[] = [];
+  afterEach(() => {
+    for (const engine of engines.splice(0)) engine.dispose();
+    resetMessageTelemetryForTest();
+  });
+  function setup() {
+    const reports: Array<{ elementName: string; eventExtraDetail: Record<string, string> }> = [];
+    const engine = new ConversationTelemetryEngine({
+      workspaceScopeKey: "test",
+      now: () => 200,
+      platform: { reportTelemetryEvent: async () => {}, reportArmsCustomEvent: async () => {} },
+      reportEvent: async (report) => {
+        reports.push(report);
+      },
+    });
+    engines.push(engine);
+    engine.acceptPromptSeed({
+      sessionId: "s",
+      sourceCommandId: "c",
+      sendTime: 100,
+      extraDetail: {},
+    });
+    const fact = (eventId: string, fields: Record<string, unknown>) =>
+      engine.handleFact({
+        version: 1,
+        sessionId: "s",
+        sourceCommandId: "c",
+        turnId: "t",
+        eventId,
+        eventSeq: 1,
+        occurredAt: 150,
+        ...fields,
+      } as ConversationTelemetryInput);
+    fact("started", { kind: "turn.started" });
+    const completion = async () => {
+      await engine.flushReportsForTest();
+      return reports.filter((r) => r.elementName === "message_completion");
+    };
+    return { fact, completion };
+  }
+  const failure = {
+    kind: "turn.failure",
+    errorReason: "invalid_request",
+    errorStatusCode: 400,
+    providerErrorCode: "e2e_before_first_token",
+  };
+  const terminal = { kind: "turn.terminal", status: "failed", errorCode: "invalid_model_request" };
+
+  it("先到的归因写进失败 completion；与终态共用 eventId 不会让终态被去重", async () => {
+    const t = setup();
+    // 同一 TurnError 的两条通知共用 eventId（CLI 先发归因，再发终态）。
+    t.fact("turn-error", failure);
+    t.fact("turn-error", terminal);
+    const completions = await t.completion();
+    expect(completions).toHaveLength(1);
+    expect(completions[0]?.eventExtraDetail).toMatchObject({
+      status: "fail",
+      error_type: "invalid_model_request",
+      error_reason: "invalid_request",
+      error_status_code: "400",
+      error_provider_code: "e2e_before_first_token",
+    });
+  });
+
+  it("只有部分归因字段时其余为空串", async () => {
+    const t = setup();
+    t.fact("turn-error", { kind: "turn.failure", errorReason: "empty_model_response" });
+    t.fact("turn-error", { ...terminal, errorCode: "MODEL_ERROR" });
+    expect((await t.completion())[0]?.eventExtraDetail).toMatchObject({
+      error_reason: "empty_model_response",
+      error_status_code: "",
+      error_provider_code: "",
+    });
+  });
+
+  it("没有归因的失败（旧 CLI）与成功轮三字段都是空串", async () => {
+    const failed = setup();
+    failed.fact("turn-error", terminal);
+    expect((await failed.completion())[0]?.eventExtraDetail).toMatchObject({
+      error_type: "invalid_model_request",
+      error_reason: "",
+      error_status_code: "",
+      error_provider_code: "",
+    });
+    resetMessageTelemetryForTest();
+    const ok = setup();
+    ok.fact("turn-done", { kind: "turn.terminal", status: "success" });
+    expect((await ok.completion())[0]?.eventExtraDetail).toMatchObject({
+      error_reason: "",
+      error_status_code: "",
+      error_provider_code: "",
+    });
+  });
+
+  it("收到归因后以用户中断收口时三字段为空串（只在失败终态写入）", async () => {
+    const t = setup();
+    t.fact("turn-error", failure);
+    t.fact("turn-done", { kind: "turn.terminal", status: "interrupted", errorCode: "USER_INTERRUPT" });
+    expect((await t.completion())[0]?.eventExtraDetail).toMatchObject({
+      status: "user_interrupt",
+      error_type: "USER_INTERRUPT",
+      error_reason: "",
+      error_status_code: "",
+      error_provider_code: "",
+    });
+  });
+
+  it("归因早于 turn.started 时进入同一缓冲，激活后仍写入 completion", async () => {
+    const reports: Array<{ elementName: string; eventExtraDetail: Record<string, string> }> = [];
+    const engine = new ConversationTelemetryEngine({
+      workspaceScopeKey: "test",
+      now: () => 200,
+      platform: { reportTelemetryEvent: async () => {}, reportArmsCustomEvent: async () => {} },
+      reportEvent: async (report) => {
+        reports.push(report);
+      },
+    });
+    engines.push(engine);
+    const base = {
+      version: 1,
+      sessionId: "s",
+      sourceCommandId: "c",
+      turnId: "t",
+      eventSeq: 1,
+      occurredAt: 150,
+    };
+    engine.acceptPromptSeed({
+      sessionId: "s",
+      sourceCommandId: "c",
+      sendTime: 100,
+      extraDetail: {},
+    });
+    engine.handleFact({ ...base, eventId: "turn-error", ...failure } as ConversationTelemetryInput);
+    engine.handleFact({
+      ...base,
+      eventId: "started",
+      kind: "turn.started",
+    } as ConversationTelemetryInput);
+    engine.handleFact({
+      ...base,
+      eventId: "turn-error",
+      ...terminal,
+    } as ConversationTelemetryInput);
+    await engine.flushReportsForTest();
+    expect(
+      reports.find((r) => r.elementName === "message_completion")?.eventExtraDetail,
+    ).toMatchObject({ error_reason: "invalid_request", error_status_code: "400" });
+  });
+
+  it("出网兜底只放行低基数形状，其余写 other，空串原样", () => {
+    expect(
+      sanitizeTelemetryEventDetail("message_completion", {
+        error_reason: "network_error",
+        error_status_code: "502",
+        error_provider_code: "1302",
+      }),
+    ).toMatchObject({
+      error_reason: "network_error",
+      error_status_code: "502",
+      error_provider_code: "1302",
+    });
+    expect(
+      sanitizeTelemetryEventDetail("message_completion", {
+        error_reason: "Bad Reason",
+        error_status_code: "6000",
+        error_provider_code: "sk-live key/with space",
+      }),
+    ).toMatchObject({
+      error_reason: "other",
+      error_status_code: "other",
+      error_provider_code: "other",
+    });
+    expect(
+      sanitizeTelemetryEventDetail("message_completion", {
+        error_reason: "",
+        error_status_code: "",
+        error_provider_code: "",
+      }),
+    ).toMatchObject({ error_reason: "", error_status_code: "", error_provider_code: "" });
+    // 形状合规但命中凭据规则的供应商码只靠脱敏比较拦下（CLI 侧形状正则会放行）。
+    for (const credentialLike of ["sk-abcdefghijklmnop", `ghp_${"a1".repeat(10)}`]) {
+      expect(
+        sanitizeTelemetryEventDetail("message_completion", { error_provider_code: credentialLike }),
+      ).toMatchObject({ error_provider_code: "other" });
+    }
+    // 其他事件的同名字段不受影响。
+    expect(
+      sanitizeTelemetryEventDetail("agent_step", { error_reason: "Bad Reason" }),
+    ).toMatchObject({
+      error_reason: "Bad Reason",
+    });
+  });
+});
+
+describe("message_completion 中断来源 interrupt_source", () => {
+  const engines: ConversationTelemetryEngine[] = [];
+  afterEach(() => {
+    for (const engine of engines.splice(0)) engine.dispose();
+    resetMessageTelemetryForTest();
+  });
+  function setup(sourceCommandId = "c") {
+    const reports: Array<{ elementName: string; eventExtraDetail: Record<string, string> }> = [];
+    const engine = new ConversationTelemetryEngine({
+      workspaceScopeKey: "test",
+      now: () => 200,
+      platform: { reportTelemetryEvent: async () => {}, reportArmsCustomEvent: async () => {} },
+      reportEvent: async (report) => {
+        reports.push(report);
+      },
+    });
+    engines.push(engine);
+    const start = (commandId: string) => {
+      engine.acceptPromptSeed({
+        sessionId: "s",
+        sourceCommandId: commandId,
+        sendTime: 100,
+        extraDetail: {},
+      });
+      fact(commandId, `${commandId}-started`, { kind: "turn.started" });
+    };
+    const fact = (commandId: string, eventId: string, fields: Record<string, unknown>) =>
+      engine.handleFact({
+        version: 1,
+        sessionId: "s",
+        sourceCommandId: commandId,
+        turnId: `t-${commandId}`,
+        eventId,
+        eventSeq: 1,
+        occurredAt: 150,
+        ...fields,
+      } as ConversationTelemetryInput);
+    start(sourceCommandId);
+    const end = (commandId: string, status: string) =>
+      fact(commandId, `${commandId}-done`, {
+        kind: "turn.terminal",
+        status,
+        ...(status === "interrupted" ? { errorCode: "USER_INTERRUPT" } : {}),
+      });
+    const completions = async () => {
+      await engine.flushReportsForTest();
+      return reports
+        .filter((r) => r.elementName === "message_completion")
+        .map((r) => r.eventExtraDetail);
+    };
+    return { engine, start, end, completions };
+  }
+
+  it("停止按钮 / Esc 的意图写进被打断那一轮", async () => {
+    const t = setup();
+    t.engine.noteInterruptIntent({ sessionId: "s", source: "stop_escape" });
+    t.end("c", "interrupted");
+    expect((await t.completions())[0]).toMatchObject({
+      status: "user_interrupt",
+      interrupt_source: "stop_escape",
+    });
+  });
+
+  it("同一轮多次操作以最后一次为准；没有意图的中断记 unknown", async () => {
+    const t = setup("a");
+    t.engine.noteInterruptIntent({ sessionId: "s", source: "stop_button" });
+    t.engine.noteInterruptIntent({ sessionId: "s", source: "queue_send_now" });
+    t.end("a", "interrupted");
+    // 下一轮没有任何 App 侧意图（例如机器人话题、远控停止）。
+    t.start("b");
+    t.end("b", "interrupted");
+    const [a, b] = await t.completions();
+    expect(a).toMatchObject({ interrupt_source: "queue_send_now" });
+    expect(b).toMatchObject({ status: "user_interrupt", interrupt_source: "unknown" });
+  });
+
+  it("意图只记在当前 active 轮：命令被拒后这一轮正常结束或失败时为空串，也不会串到下一轮", async () => {
+    const t = setup("a");
+    t.engine.noteInterruptIntent({ sessionId: "s", source: "send_now" });
+    t.end("a", "success");
+    t.start("b");
+    t.end("b", "failed");
+    // 空闲时（没有 active 轮）的立即发送不记。
+    t.engine.noteInterruptIntent({ sessionId: "s", source: "edit_resend" });
+    t.start("c");
+    t.end("c", "interrupted");
+    const [a, b, c] = await t.completions();
+    expect(a).toMatchObject({ status: "success", interrupt_source: "" });
+    expect(b).toMatchObject({ status: "fail", interrupt_source: "" });
+    expect(c).toMatchObject({ status: "user_interrupt", interrupt_source: "unknown" });
+  });
+
+  it("命令未被接受时撤销自己那一条：之前的有效意图或 unknown 生效，之后的意图不受影响", async () => {
+    const t = setup("a");
+    // 编辑重发被拒，随后由不经过 App 的入口（远控 / 机器人）停止：记 unknown，不是 edit_resend。
+    t.engine.noteInterruptIntent({ sessionId: "s", source: "edit_resend" })();
+    t.end("a", "interrupted");
+    // 停止按钮已被接受，之后的队列「立即」被拒：仍记 stop_button。
+    t.start("b");
+    t.engine.noteInterruptIntent({ sessionId: "s", source: "stop_button" });
+    t.engine.noteInterruptIntent({ sessionId: "s", source: "queue_send_now" })();
+    t.end("b", "interrupted");
+    // 先发的立即发送 ACK 晚到且被拒，后发的 Esc 有效：撤销只移除自己，仍记 stop_escape。
+    t.start("c");
+    const revokeSendNow = t.engine.noteInterruptIntent({ sessionId: "s", source: "send_now" });
+    t.engine.noteInterruptIntent({ sessionId: "s", source: "stop_escape" });
+    revokeSendNow();
+    t.end("c", "interrupted");
+    // 已结算的轮上迟到的撤销不影响下一轮。
+    t.start("d");
+    const revokeLate = t.engine.noteInterruptIntent({ sessionId: "s", source: "stop_button" });
+    t.end("d", "interrupted");
+    t.start("e");
+    t.engine.noteInterruptIntent({ sessionId: "s", source: "stop_escape" });
+    revokeLate();
+    t.end("e", "interrupted");
+    const results = (await t.completions()).map((c) => c.interrupt_source);
+    expect(results).toEqual(["unknown", "stop_button", "stop_escape", "stop_button", "stop_escape"]);
+  });
+
+  it("别的会话的意图不影响本会话", async () => {
+    const t = setup();
+    t.engine.noteInterruptIntent({ sessionId: "other", source: "stop_button" });
+    t.end("c", "interrupted");
+    expect((await t.completions())[0]).toMatchObject({ interrupt_source: "unknown" });
+  });
+});

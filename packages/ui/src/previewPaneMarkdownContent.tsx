@@ -1,4 +1,4 @@
-import { useMemo, useRef } from "react";
+import { useMemo, useRef, type ReactNode } from "react";
 import { MarkdownSelectionTooltip } from "@/v4/MarkdownSelectionTooltip.js";
 import type { MarkdownSelectionTarget } from "@/lib/conversationSelectionReference.js";
 import { MessageResponse } from "@/components/ai-elements/message.js";
@@ -17,6 +17,8 @@ interface MarkdownPreviewContentProps {
   /** 代码预览设置（store 耦合剥离）：透传给 markdown 渲染，需保持引用稳定。 */
   codePreviewSettings?: CodePreviewSettings;
   onOpenBrowserUrl?: (url: string) => void;
+  /** 接在渲染内容之后、同一滚动容器里的附加内容（例如部分显示警告横条）。 */
+  footer?: ReactNode;
 }
 
 export function MarkdownPreviewContent({
@@ -29,6 +31,7 @@ export function MarkdownPreviewContent({
   theme,
   codePreviewSettings,
   onOpenBrowserUrl,
+  footer,
 }: MarkdownPreviewContentProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const selectionScope = useMemo(
@@ -62,6 +65,7 @@ export function MarkdownPreviewContent({
           {content}
         </MessageResponse>
       </div>
+      {footer}
     </div>
   );
 }

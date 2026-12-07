@@ -23,7 +23,9 @@ prepareRuntimeProviderRequest（传入 compact prompt）
 按 compact 执行模型投影媒体能力
   - support_image === false -> image 替换为标准 omitted 文本
   - support_pdf === false   -> PDF 替换为标准 omitted 文本
-  - true                    -> 首次请求保留媒体
+  - support_image !== false 且 PDF 页数超过 10 页 -> PDF 替换为引用文字（含路径）
+                               路径存在且不以 .pdf 结尾 -> 不替换，PDF 数据保留
+  - 其余                    -> 首次请求保留媒体
         |
         v
 现有 media_too_large 降级（仅失败后重试）
@@ -36,6 +38,12 @@ Compact ModelRequest 事件与 provider 请求
 - 能力必须取本次 `compactModel.properties`，不得回退到会话默认模型或父 turn 的旧快照。
 - `ModelRequest` 事件必须记录投影后的 provider-visible 消息。
 - 能力投影发生在首次请求之前；不得依赖 `invalid_model_request` 失败后重试。
+- PDF 页数上限与普通 turn 共用同一投影：`support_pdf === true`、`support_image !== false`，且 PDF
+  块的 `source.pageCount` 超过 `READ_PDF_NATIVE_MAX_PAGES`（10）时，PDF 块替换为引用文字。compact
+  请求不做路径投影，文字里的路径取 `source.path`，没有时写附件文件名。Read 只按 `.pdf` 后缀进 PDF
+  分支，所以 `source.path` 存在而不以 `.pdf` 结尾时不替换，PDF 数据保留。没有 `source.path` 时（artifact
+  形态、冷恢复后）文字里只有附件文件名，Read 读不回；摘要提示词要求只回文本，不另做处理。规则见
+  [消息附件与多模态输入](../apps/zcode-cli/docs/design/v2/message-attachments.md)。
 - 现有 `media_too_large` 重试语义保持不变：能力为 `true` 时首次保留媒体，
   provider 明确报告媒体过大后才使用 compact 专用短占位符重试。
 - Compact 继续使用独立的 stream/non-stream fallback、summary output cap、tool surface、
@@ -48,3 +56,6 @@ Compact ModelRequest 事件与 provider 请求
 - `input_format.support_image: true` 时，首次 Compact 请求仍保留图片。Active Model Properties 是完整事实，
   不存在“能力未知”的运行时状态。
 - 图片和 PDF 的能力投影均使用通用 helper；现有 `media_too_large` 两阶段请求测试继续通过。
+- 页数已知的 PDF 超过 10 页时，`support_pdf === true` 且 `support_image !== false` 的 compact 请求中
+  不存在 PDF 数据，包含引用文字；没有页数信息的 PDF 块保持不变。
+- PDF 块的 `source.path` 存在而不以 `.pdf` 结尾时，compact 请求保留 PDF 数据，不生成引用文字。

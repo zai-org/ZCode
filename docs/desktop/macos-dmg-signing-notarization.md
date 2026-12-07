@@ -30,6 +30,17 @@ macOS release DMG 是用户从浏览器下载后直接交给 Gatekeeper 评估�
 端点选择不改变 Apple 凭据、`--wait`、有限重试和失败退出规则。只有公证成功后，才继续执行
 staple、重命名和发布验收。工程回归通过执行实际 Bash 脚本，检查两种架构及每次重试的提交参数。
 
+### GitLab CI 公证票据传输
+
+macOS GitLab runner 访问 CloudKit 公证票据查询时，QUIC 握手可能失败，而同一地址的 TCP 查询可以返回。
+桌面和 Computer Use Helper 的 macOS 打包任务在公证步骤设置 `ZCODE_MACOS_STAPLER_DISABLE_QUIC=1`。
+独立 Helper、DMG 和正式包内的 Helper 共用 `scripts/run-macos-stapler.sh`。该脚本在启用时只禁止
+当前 `stapler` 进程发起 UDP/443 请求，让 macOS 为 `staple` 和 `validate` 协商 TCP 上的 HTTP。
+本地默认继续走 `xcrun stapler`。`notarytool`、签名、Gatekeeper 和系统代理不受此限制。
+
+包装脚本保留原命令的参数和退出状态。限制无法生效或票据校验失败时，打包步骤仍然报错。
+工程回归检查两个 macOS 打包模板的变量传递，以及启用和未启用时实际执行的命令。
+
 ### 临时 keychain 搜索列表约束
 
 同一 macOS 用户下的 shell runner 共享用户级搜索列表。每个 job 的 keychain 文件独立，

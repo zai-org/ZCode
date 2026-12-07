@@ -59,13 +59,19 @@ export function resolveWindowsWindowControlsOverlayMetricsForZoomLevel(zoomLevel
   };
 }
 
+export function buildWindowsTitleBarOverlayColors(theme: "light" | "dark") {
+  return {
+    color: "#00000000",
+    symbolColor: theme === "dark" ? "#f5f5f5" : "#1f1f1f",
+  };
+}
+
 export function buildWindowsTitleBarOverlayForZoomLevel(
   zoomLevel: number,
   theme: "light" | "dark",
 ) {
   return {
-    color: "#00000000",
-    symbolColor: theme === "dark" ? "#f5f5f5" : "#1f1f1f",
+    ...buildWindowsTitleBarOverlayColors(theme),
     height: resolveWindowsTitleBarOverlayHeightForZoomLevel(zoomLevel),
   };
 }

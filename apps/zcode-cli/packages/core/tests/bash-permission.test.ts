@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -7,10 +7,12 @@ import {
   SessionEventType,
   createSessionId,
   createToolCallId,
+  type BashOutput,
   type ExecutionPort,
   type ExecutionShellSelection,
   type SessionEvent,
 } from "@zcode/contracts";
+import { NodeExecutionAdapter } from "../../adapters/src/exec/index.js";
 import {
   defaultPermissionConfig,
   PermissionService,
@@ -25,6 +27,10 @@ import {
   isBashInputReadOnly,
   prepareBashPermissionMatcher,
 } from "../src/tool/handlers/bash.js";
+import {
+  hasBestEffortWritePattern,
+  isSearchOrReadBashCommand,
+} from "../src/tool/handlers/bash-semantics.js";
 
 describe("bash runtime permission capability", () => {
   it.each(["cmd", "legacy-shell"] as const)(
@@ -1073,6 +1079,347 @@ describe("bash runtime permission capability", () => {
     const emptyMatcher = prepareBashPermissionMatcher({ command: "" });
     expect(emptyMatcher?.("anything")).toBe(false);
   });
+
+  it("allows read-only uniq forms while requiring approval for output-file and risky forms", () => {
+    const service = new PermissionService();
+    const check = (command: string, mode: "build" | "plan") =>
+      service.checkPermission(
+        {
+          input: { command },
+          mode,
+          riskLevel: bashToolEntry.metadata.riskLevel,
+          toolName: "Bash",
+        },
+        withRuntimeCapability({ command }),
+      );
+
+    const safeCommands = [
+      "uniq",
+      "uniq README.md",
+      "uniq -c README.md",
+      "uniq -ic README.md",
+      "uniq -D README.md",
+      "uniq -d -u -i -z README.md",
+      "uniq -f 1 -s 2 -w 10 README.md",
+      "uniq -f1 -s2 -w10 README.md",
+      "uniq --skip-fields=1 --skip-chars 2 --check-chars=10 README.md",
+      "uniq --all-repeated README.md",
+      "uniq --all-repeated=separate README.md",
+      "uniq --group README.md",
+      "uniq --group=prepend README.md",
+      "uniq --help",
+      "uniq --version",
+      "uniq -",
+      "uniq -c -",
+      "uniq -- README.md",
+      "uniq -- -c",
+      "uniq -- -",
+      "uniq --",
+      "uniq 'a*.txt'",
+      String.raw`uniq a\*`,
+      "uniq < README.md",
+      "sort README.md | uniq -c",
+      "sort *.txt | uniq -c",
+      "LC_ALL=C uniq -c README.md",
+      "command uniq -c README.md",
+    ];
+
+    for (const command of safeCommands) {
+      expect(isBashInputReadOnly({ command }), command).toBe(true);
+      expect(isBashInputConcurrencySafe({ command }), command).toBe(true);
+      expect(check(command, "build"), command).toMatchObject({
+        decision: "allow",
+        ruleId: "mode.build.readOnly",
+      });
+      expect(check(command, "plan"), command).toMatchObject({
+        decision: "allow",
+        ruleId: "mode.plan.readOnly",
+      });
+    }
+
+    const unsafeCommands = [
+      // 第二个位置参数是输出文件，会直接创建或覆盖目标文件。
+      "uniq src.txt dst.txt",
+      "uniq -c src.txt dst.txt",
+      "uniq -ic src.txt dst.txt",
+      "uniq -D src.txt dst.txt",
+      "uniq -f 1 src.txt dst.txt",
+      "uniq -f1 src.txt dst.txt",
+      "uniq --skip-fields=1 src.txt dst.txt",
+      "uniq --skip-fields 1 src.txt dst.txt",
+      "uniq --skip-chars=2 src.txt dst.txt",
+      "uniq --check-chars 5 src.txt dst.txt",
+      "uniq --all-repeated src.txt dst.txt",
+      "uniq --all-repeated=separate src.txt dst.txt",
+      "uniq --group src.txt dst.txt",
+      "uniq --group=both src.txt dst.txt",
+      "uniq - dst.txt",
+      "uniq -c - dst.txt",
+      "uniq - -",
+      "uniq < src.txt - dst.txt",
+      "uniq -- src.txt dst.txt",
+      "uniq -- - dst.txt",
+      "uniq -c -- -c dst.txt",
+      'uniq "" dst.txt',
+      "uniq .zcode/mcp.json ~/.zcode/cli/config.json",
+      "uniq C:/work/src.txt C:/work/out.txt",
+      // BSD/POSIX 在首个位置参数后停止解析选项（创建名为 -c/-- 的输出文件）；GNU 会重排后置选项写 dst.txt。
+      "uniq src.txt -c",
+      "uniq src.txt -c dst.txt",
+      "uniq src.txt --",
+      // 历史 +N / -N 与非法或未知选项。
+      "uniq +1 src.txt",
+      "uniq +1 src.txt dst.txt",
+      "uniq -1 src.txt",
+      "uniq -1 src.txt dst.txt",
+      "uniq -f src.txt dst.txt",
+      "uniq -f -1 src.txt",
+      "uniq -f",
+      "uniq -cf 1 src.txt",
+      "uniq -cf 1 src.txt dst.txt",
+      "uniq -Dnone src.txt",
+      "uniq -D=none src.txt",
+      "uniq -:-c src.txt",
+      "uniq -X src.txt",
+      "uniq --skip-fields=abc src.txt",
+      // 未引用通配符展开后可能变成多个位置参数写输出文件。
+      "uniq *.txt",
+      "uniq -c a?",
+      "uniq [ab]",
+      "command -p uniq *.txt",
+      "LANG=C uniq *.txt",
+      // wrapper、环境变量、重定向、路径与命令链。
+      "command uniq src.txt dst.txt",
+      "LC_ALL=C uniq src.txt dst.txt",
+      "/usr/bin/uniq src.txt",
+      "uniq src.txt > dst.txt",
+      "sort src.txt | uniq - dst.txt",
+      "uniq src.txt && uniq src.txt dst.txt",
+    ];
+
+    for (const command of unsafeCommands) {
+      expect(isBashInputReadOnly({ command }), command).toBe(false);
+      expect(isBashInputConcurrencySafe({ command }), command).toBe(false);
+      expect(check(command, "build").decision, command).toBe("ask");
+      expect(check(command, "plan"), command).toMatchObject({
+        decision: "deny",
+        ruleId: "mode.plan.nonReadOnly",
+      });
+    }
+
+    // 展示分类与已知写语义同步覆盖 uniq 的写输出形态。
+    expect(isSearchOrReadBashCommand("uniq -c README.md")).toEqual({
+      isList: false,
+      isRead: true,
+      isSearch: false,
+    });
+    expect(isSearchOrReadBashCommand("sort README.md | uniq -c")).toEqual({
+      isList: false,
+      isRead: true,
+      isSearch: false,
+    });
+    expect(isSearchOrReadBashCommand("uniq src.txt dst.txt")).toEqual({
+      isList: false,
+      isRead: false,
+      isSearch: false,
+    });
+    expect(isSearchOrReadBashCommand("uniq *.txt")).toEqual({
+      isList: false,
+      isRead: false,
+      isSearch: false,
+    });
+    expect(hasBestEffortWritePattern("uniq -c README.md")).toBe(false);
+    expect(hasBestEffortWritePattern("uniq src.txt dst.txt")).toBe(true);
+    expect(hasBestEffortWritePattern("uniq src.txt -c")).toBe(true);
+    expect(hasBestEffortWritePattern("uniq *.txt")).toBe(true);
+  });
+
+  it("blocks uniq output-file writes before execution in plan and build modes", async () => {
+    const command = "uniq src.txt dst.txt";
+    for (const mode of ["plan", "build"] as const) {
+      const registry = createToolRegistry();
+      registry.register(bashToolEntry);
+      const events: SessionEvent[] = [];
+      const run = vi.fn<ExecutionPort["run"]>(async () => {
+        throw new Error("Unapproved uniq output write must not reach execution");
+      });
+      const requestPermission = vi.fn(async () => ({
+        decision: "deny" as const,
+        resolvedAt: new Date(),
+      }));
+      const executor = createToolExecutor({
+        registry,
+        permissionService: new PermissionService(),
+        permissionBroker: { requestPermission },
+        executionPort: { run },
+        mode,
+        workingDirectory: process.cwd(),
+        workspaceRoot: process.cwd(),
+        sessionId: createSessionId(`uniq-write-${mode}`),
+        emitEvent: async (event) => {
+          events.push(event);
+        },
+      });
+      const toolCallId = createToolCallId(`uniq-write-call-${mode}`);
+
+      const result = await executor.execute({
+        id: toolCallId,
+        name: "Bash",
+        input: { command },
+      });
+
+      expect(run, mode).not.toHaveBeenCalled();
+      expect(result, mode).toMatchObject({
+        success: false,
+        error: { type: CoreErrorType.PermissionDenied },
+      });
+      if (mode === "plan") {
+        expect(requestPermission).not.toHaveBeenCalled();
+        expect(
+          events.filter((event) => event.type === SessionEventType.PermissionDenied),
+        ).toMatchObject([{ payload: { toolCallId, toolName: "Bash" } }]);
+        expect(events.some((event) => event.type === SessionEventType.PermissionRequested)).toBe(
+          false,
+        );
+      } else {
+        expect(requestPermission).toHaveBeenCalledTimes(1);
+        expect(
+          events.filter((event) => event.type === SessionEventType.PermissionRequested),
+        ).toMatchObject([{ payload: { toolCallId, toolName: "Bash" } }]);
+        expect(
+          events.filter((event) => event.type === SessionEventType.PermissionResolved),
+        ).toMatchObject([{ payload: { decision: "deny", toolCallId } }]);
+      }
+    }
+  });
+
+  it("executes single-input uniq directly without approval in plan and build modes", async () => {
+    for (const mode of ["plan", "build"] as const) {
+      const registry = createToolRegistry();
+      registry.register(bashToolEntry);
+      const now = new Date();
+      const run = vi.fn<ExecutionPort["run"]>(async () => ({
+        status: "completed",
+        exitCode: 0,
+        durationMs: 1,
+        timedOut: false,
+        cancelled: false,
+        startedAt: now,
+        completedAt: now,
+        stdout: { text: "   2 a\n", bytes: 6, truncated: false },
+        stderr: { text: "", bytes: 0, truncated: false },
+      }));
+      const requestPermission = vi.fn(async () => ({
+        decision: "deny" as const,
+        resolvedAt: new Date(),
+      }));
+      const executor = createToolExecutor({
+        registry,
+        permissionService: new PermissionService(),
+        permissionBroker: { requestPermission },
+        executionPort: { run },
+        mode,
+        workingDirectory: process.cwd(),
+        workspaceRoot: process.cwd(),
+        sessionId: createSessionId(`uniq-read-${mode}`),
+        emitEvent: async () => {},
+      });
+
+      const result = await executor.execute({
+        id: createToolCallId(`uniq-read-call-${mode}`),
+        name: "Bash",
+        input: { command: "uniq -c README.md" },
+      });
+
+      expect(result.success, mode).toBe(true);
+      expect(requestPermission, mode).not.toHaveBeenCalled();
+      expect(run, mode).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "prevents real filesystem writes from uniq output forms while running read-only uniq",
+    async () => {
+      const testRoot = await mkdtemp(join(tmpdir(), "zcode-uniq-real-"));
+      try {
+        await writeFile(join(testRoot, "src.txt"), "alpha\nalpha\nbeta\n");
+        await writeFile(join(testRoot, "second.txt"), "keep-me\n");
+        const executionPort = new NodeExecutionAdapter();
+        const registry = createToolRegistry();
+        registry.register(bashToolEntry);
+
+        const runWithMode = async (mode: "plan" | "build", command: string) => {
+          const requestPermission = vi.fn(async () => ({
+            decision: "deny" as const,
+            resolvedAt: new Date(),
+          }));
+          const executor = createToolExecutor({
+            registry,
+            permissionService: new PermissionService(),
+            permissionBroker: { requestPermission },
+            executionPort,
+            mode,
+            workingDirectory: testRoot,
+            workspaceRoot: testRoot,
+            sessionId: createSessionId(`uniq-real-${mode}`),
+            emitEvent: async () => {},
+          });
+          const result = await executor.execute({
+            id: createToolCallId(`uniq-real-call-${mode}`),
+            name: "Bash",
+            input: { command },
+          });
+          return { requestPermission, result };
+        };
+
+        for (const command of [
+          "uniq src.txt dst.txt",
+          "uniq -c src.txt dst.txt",
+          "uniq - dst.txt",
+          "uniq src.txt -c",
+          "uniq *.txt",
+        ]) {
+          const planRun = await runWithMode("plan", command);
+          expect(planRun.result, `plan:${command}`).toMatchObject({
+            success: false,
+            error: { type: CoreErrorType.PermissionDenied },
+          });
+          expect(planRun.requestPermission, `plan:${command}`).not.toHaveBeenCalled();
+
+          const buildRun = await runWithMode("build", command);
+          expect(buildRun.result, `build:${command}`).toMatchObject({
+            success: false,
+            error: { type: CoreErrorType.PermissionDenied },
+          });
+          expect(buildRun.requestPermission, `build:${command}`).toHaveBeenCalledTimes(1);
+        }
+
+        // 所有写形态被拦下后，目录里不得出现新文件，原有文件也不得被覆写。
+        expect((await readdir(testRoot)).sort()).toEqual(["second.txt", "src.txt"]);
+        expect(await readFile(join(testRoot, "second.txt"), "utf8")).toBe("keep-me\n");
+
+        // 纯读形态在 Plan 与 Build 下直接执行成功并返回去重输出。
+        for (const [mode, command] of [
+          ["plan", "uniq -c src.txt"],
+          ["build", "sort src.txt | uniq -c"],
+        ] as const) {
+          const readRun = await runWithMode(mode, command);
+          expect(readRun.result.success, `${mode}:${command}`).toBe(true);
+          expect(readRun.requestPermission, `${mode}:${command}`).not.toHaveBeenCalled();
+          const output = readRun.result.output as BashOutput;
+          expect(output.stdout).toContain("2 alpha");
+          expect(output.stdout).toContain("1 beta");
+        }
+
+        // 输入重定向加单位置参数（uniq < src.txt nonexistent.txt）不会写入目标文件。
+        const redirectReadRun = await runWithMode("build", "uniq < src.txt nonexistent.txt");
+        expect(redirectReadRun.requestPermission).not.toHaveBeenCalled();
+        expect((await readdir(testRoot)).sort()).toEqual(["second.txt", "src.txt"]);
+      } finally {
+        await rm(testRoot, { force: true, recursive: true });
+      }
+    },
+  );
 });
 
 function withRuntimeCapability(input: unknown, cwd = process.cwd()): PermissionToolCapability {

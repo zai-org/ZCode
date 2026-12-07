@@ -20,6 +20,36 @@ export interface AssistantDirectivePrefixOptions {
   tripleColonDirectiveNames?: readonly string[];
 }
 
+/**
+ * 模型常把 `::name{}` 输出成单/三冒号，或给参数值套中文弯引号，导致协议无法识别、
+ * 原文直接漏到正文。已知的 Assistant directive（zcode-file-citation、code-comment）
+ * 统一 opt-in 这套兼容语法；新 directive 默认仍走严格双冒号，需要时显式 opt-in。
+ */
+export const MODEL_TOLERANT_DIRECTIVE_SYNTAX: AssistantDirectiveSyntaxOptions = {
+  allowSingleColon: true,
+  allowSmartQuotes: true,
+  allowTripleColon: true,
+};
+
+export const CODE_COMMENT_DIRECTIVE_NAME = "code-comment";
+export const ZCODE_FILE_CITATION_DIRECTIVE_NAME = "zcode-file-citation";
+
+/**
+ * 已 opt-in 兼容语法的 directive 名单。各 directive 的流式投影都要暂存全部名单的前缀：
+ * 若某处漏登记，那类写法在流式尾部会闪出半截协议原文。新增 opt-in 只改这里。
+ */
+export const MODEL_TOLERANT_DIRECTIVE_NAMES: readonly string[] = [
+  CODE_COMMENT_DIRECTIVE_NAME,
+  ZCODE_FILE_CITATION_DIRECTIVE_NAME,
+];
+
+export const MODEL_TOLERANT_DIRECTIVE_PREFIX_OPTIONS: AssistantDirectivePrefixOptions = {
+  // 单冒号前缀至少到 `:zcode` / `:code-` 才暂存，避免 `10:c` 这类普通正文被误隐藏。
+  minimumSingleColonPrefixLength: ":zcode".length,
+  singleColonDirectiveNames: MODEL_TOLERANT_DIRECTIVE_NAMES,
+  tripleColonDirectiveNames: MODEL_TOLERANT_DIRECTIVE_NAMES,
+};
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -28,8 +58,8 @@ function createDirectiveStartPattern(
   directiveName: string,
   options: AssistantDirectiveSyntaxOptions = {},
 ): RegExp {
-  // 模型偶尔把文件引用的双冒号输出成单/三冒号；不能全局放宽，否则
-  // code-comment 等协议也会被意外兼容。opt-in 时同时拒绝从连续冒号中间起匹配。
+  // 冒号数量放宽只对 opt-in 的 directive 生效；opt-in 时同时拒绝从连续冒号中间起匹配，
+  // 因此四个及以上冒号不会被截成合法前缀。
   const minimumColonCount = options.allowSingleColon ? 1 : 2;
   const maximumColonCount = options.allowTripleColon ? 3 : 2;
   const prefix = `(?<!:):{${minimumColonCount},${maximumColonCount}}`;
@@ -49,11 +79,21 @@ function getDirectiveQuoteState(
     return { open: character, close: character };
   }
   // 中文模型输出可能使用成对智能引号；未识别时会退化为未加引号值，
-  // 使空格截断路径或把引号字符带入后续文件解析。仅由 citation opt-in，保持其它 directive 严格。
+  // 使空格截断路径或把引号字符带入后续解析。仅 opt-in 的 directive 接受，其它保持严格。
   if (!options.allowSmartQuotes) return null;
   if (character === "“") return { open: character, close: "”" };
   if (character === "‘") return { open: character, close: "’" };
   return null;
+}
+
+/**
+ * Bug 根因：弯引号开引号不要求配对，后文任意一个 `”` / `’` 都能把它闭合。模型只要写错一处
+ * （如 `title=“修复"`），引号态就会吞掉 `}`、换行和下一条 directive 的起点，两条合成一张畸形卡片；
+ * 后文没有闭合符时，流式投影还会把它之后的正文全部当作参数前缀隐藏。directive 按约定单行输出，
+ * 因此弯引号值遇到换行即视为未闭合。ASCII 引号开闭同字符，错位要两处才会跨条，行为保持不变。
+ */
+function breaksSmartQuotedValue(quote: DirectiveQuoteState, character: string | undefined) {
+  return quote.open !== quote.close && character === "\n";
 }
 
 function findDirectiveClosingBrace(
@@ -67,6 +107,7 @@ function findDirectiveClosingBrace(
   for (let index = openBraceIndex + 1; index < content.length; index += 1) {
     const character = content[index];
     if (quote !== null) {
+      if (breaksSmartQuotedValue(quote, character)) return -1;
       if (escaped) {
         escaped = false;
       } else if (character === "\\") {
@@ -296,8 +337,14 @@ export function findUnclosedAssistantDirectiveStart(
       const parameterPrefix = content.slice(openBraceIndex + 1);
       let quote: DirectiveQuoteState | null = null;
       let escaped = false;
+      let brokenSmartQuote = false;
       for (const character of parameterPrefix) {
         if (quote !== null) {
+          if (breaksSmartQuotedValue(quote, character)) {
+            // 弯引号值已跨行，这条不可能再成为合法 directive；不能把它之后的正文当前缀隐藏。
+            brokenSmartQuote = true;
+            break;
+          }
           if (escaped) escaped = false;
           else if (character === "\\") escaped = true;
           else if (character === quote.close) quote = null;
@@ -306,10 +353,11 @@ export function findUnclosedAssistantDirectiveStart(
         }
       }
       const isParameterPrefix =
-        options.isParameterPrefix?.(parameterPrefix) === true ||
-        parseDirectiveParameters(parameterPrefix, options) !== null ||
-        quote !== null ||
-        /(?:^|[\s,])[a-zA-Z_][a-zA-Z\d_-]*\s*(?:=\s*)?$/.test(parameterPrefix);
+        !brokenSmartQuote &&
+        (options.isParameterPrefix?.(parameterPrefix) === true ||
+          parseDirectiveParameters(parameterPrefix, options) !== null ||
+          quote !== null ||
+          /(?:^|[\s,])[a-zA-Z_][a-zA-Z\d_-]*\s*(?:=\s*)?$/.test(parameterPrefix));
       if (isParameterPrefix) unclosedStart = start;
     }
   }

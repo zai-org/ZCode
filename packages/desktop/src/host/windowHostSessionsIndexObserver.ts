@@ -1,6 +1,10 @@
 import { createServiceLogger } from "@zcode/services/node";
 import { createHash } from "node:crypto";
-import { collectMobilePushEvents, type MobilePushEvent } from "@zcode/shared/web-remote-relay";
+import {
+  collectMobilePushEvents,
+  isZBotDispatchClientId,
+  type MobilePushEvent,
+} from "@zcode/shared/web-remote-relay";
 import type { IDisposable } from "@zcode/rpc";
 import { ZCODE_AGENT_RUNTIME_UNAVAILABLE_CODE, type IZCodeAgentService } from "@zcode/services";
 import {
@@ -67,7 +71,8 @@ export function createWindowHostSessionsIndexObserver(options: {
   const workspaceKey = options.target.workspaceIdentity?.trim() || options.target.workspacePath;
   const topic = sessionsIndexTopic(workspaceKey);
   const summaries = new Map<string, SessionSummary>();
-  const notificationRuns = new Map<string, string>();
+  // 执行标记：runId + 启动该执行的输入 clientId（mobile-event-push.md §3.3）。
+  const notificationRuns = new Map<string, { runId: string; clientId?: string }>();
   const assembler = new TopicWireFrameAssembler(sessionsIndexTopicFrameSchema);
   let activeSubscriptionId: string | null = null;
   let cursor: { logEpoch: string; seq: number } | null = null;
@@ -121,8 +126,11 @@ export function createWindowHostSessionsIndexObserver(options: {
       const running = new Set<string>();
       for (const session of frame.payload.snapshot.sessions) {
         summaries.set(session.sessionId, session);
-        if (session.phase === "running" || session.phase === "prewarming")
+        if (session.phase === "running" || session.phase === "prewarming") {
           running.add(session.sessionId);
+          const run = notificationRuns.get(session.sessionId);
+          if (run && session.activeInputClientId) run.clientId = session.activeInputClientId;
+        }
       }
       for (const sessionId of notificationRuns.keys())
         if (!running.has(sessionId)) notificationRuns.delete(sessionId);
@@ -148,14 +156,18 @@ export function createWindowHostSessionsIndexObserver(options: {
             previous?.phase !== "prewarming"
           ) {
             const runId = String(next.lastActivityAt);
-            notificationRuns.set(next.sessionId, runId);
+            notificationRuns.set(next.sessionId, { runId });
             options.onRunStarted?.({
               workspace_id: workspaceId,
               session_id: next.sessionId,
               run_id: runId,
             });
           }
-          const runId = notificationRuns.get(next.sessionId);
+          const run = notificationRuns.get(next.sessionId);
+          // prewarming 时 activeWorks 可能还没有输入，终态帧又已清空 activeWorks；
+          // 所以执行中出现发起方就更新，缺失时沿用已知值，不能只在开始那一帧读一次。
+          if (run && next.activeInputClientId) run.clientId = next.activeInputClientId;
+          const runId = run?.runId;
           for (const event of collectMobilePushEvents(workspaceId, previous, next)) {
             const fields = {
               event_id: event.event_id,
@@ -167,6 +179,14 @@ export function createWindowHostSessionsIndexObserver(options: {
               notificationLogger.info(undefined, "event skipped", {
                 ...fields,
                 reason: "run_not_observed",
+              });
+              continue;
+            }
+            // ZBot 派发的执行已在 ZBot 对话里报告进度，手机再推会重复（§3.3）。
+            if (isZBotDispatchClientId(run.clientId)) {
+              notificationLogger.info(undefined, "event skipped", {
+                ...fields,
+                reason: "zbot_dispatch",
               });
               continue;
             }

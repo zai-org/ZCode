@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ModelInputFormat, ModelInputMessage, ToolArtifactStorePort } from "@zcode/contracts";
 import { projectMessagesWithMediaAttachmentPaths } from "../src/runtime/helpers/media-attachment-path.js";
-import { projectMessagesForInputFormat as projectMessages } from "../src/runtime/helpers/media-capability.js";
+import {
+  isPdfPageLimitReference,
+  logMediaCapabilityProjection,
+  projectMessagesForInputFormat as projectMessages,
+} from "../src/runtime/helpers/media-capability.js";
+import { projectMessagesForMediaBudget } from "../src/runtime/helpers/media-budget.js";
 
 function projectMessagesForInputFormat(
   messages: ModelInputMessage[],
@@ -541,5 +546,322 @@ describe("model request media capability projection", () => {
     expect(result.omittedVideoCount).toBe(1);
     expect(result.retainedMediaCount).toBe(0);
     expect(JSON.stringify(result.messages)).not.toContain('"type":"video"');
+  });
+
+  describe("PDF whole-input page limit", () => {
+    const pdfDataUrl = "data:application/pdf;base64,cGRm";
+
+    const pdfInputFormat: ModelInputFormat = {
+      supportsText: true,
+      supportsImage: true,
+      supportsVideo: true,
+      supportsAudio: false,
+      supportsPdf: true,
+    };
+
+    // 引用文字逐字固定。路径没有解析出来时写附件文件名；cGRm 是 3 个字节。
+    function referenceText(pageCount: number, path = "report.pdf"): string {
+      return `PDF file: ${path} (${pageCount} pages, 3 bytes). This PDF is too large to read all at once. You MUST use the Read tool with the pages parameter to read specific page ranges (e.g., pages: "1-5"). Do NOT call Read without the pages parameter or it will fail. Start by reading the first few pages to understand the structure, then read more as needed. Maximum 20 pages per request.`;
+    }
+
+    // 与请求组装相同的两步：先解析路径，再做能力投影。
+    async function projectRequest(
+      messages: ModelInputMessage[],
+      inputFormat: ModelInputFormat,
+      store: ToolArtifactStorePort,
+    ) {
+      const withPaths = await projectMessagesWithMediaAttachmentPaths(messages, store, {
+        omitPathTextFor: (block) => isPdfPageLimitReference(block, inputFormat),
+      });
+      return projectMessages(withPaths, inputFormat);
+    }
+
+    function pdfMessages(source?: Record<string, unknown>): ModelInputMessage[] {
+      return [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "summarize the report" },
+            {
+              type: "file",
+              mediaType: "application/pdf",
+              name: "report.pdf",
+              dataUrl: pdfDataUrl,
+              ...(source === undefined
+                ? {}
+                : { source: { id: "pdf-1", kind: "inline" as const, ...source } }),
+            },
+          ],
+        },
+      ];
+    }
+
+    it("replaces PDF data when the page count exceeds the whole-input limit", () => {
+      for (const pageCount of [11, 23]) {
+        const result = projectMessagesForInputFormat(pdfMessages({ pageCount }));
+
+        expect(result.messages[0]?.content).toEqual([
+          { type: "text", text: "summarize the report" },
+          { type: "text", text: referenceText(pageCount) },
+        ]);
+        expect(result.omittedMediaCount).toBe(1);
+        expect(result.omittedPdfCount).toBe(1);
+        expect(result.omittedPdfPageLimitCount).toBe(1);
+        expect(result.retainedMediaCount).toBe(0);
+        expect(JSON.stringify(result.messages)).not.toContain('"type":"file"');
+        expect(JSON.stringify(result.messages)).not.toContain("cGRm");
+      }
+    });
+
+    it("keeps PDF data when the page count is at or below the whole-input limit", () => {
+      for (const pageCount of [1, 10]) {
+        const messages = pdfMessages({ pageCount });
+        const result = projectMessagesForInputFormat(messages);
+
+        expect(result.messages).toBe(messages);
+        expect(result.omittedMediaCount).toBe(0);
+        expect(result.omittedPdfPageLimitCount).toBe(0);
+        expect(result.retainedMediaCount).toBe(1);
+      }
+    });
+
+    it("keeps PDF blocks that carry no page count", () => {
+      // 升级前持久化的附件、Read 工具返回的 PDF 块和 MCP 结果里的 PDF 块都没有页数信息。
+      const toolResultPdf: ModelInputMessage = {
+        role: "tool",
+        content: [{ type: "file", mediaType: "application/pdf", dataUrl: pdfDataUrl }],
+      };
+      for (const messages of [
+        pdfMessages(),
+        pdfMessages({ id: "pdf-legacy" }),
+        pdfMessages({ pageCount: undefined }),
+        [toolResultPdf],
+      ]) {
+        const result = projectMessagesForInputFormat(messages);
+
+        expect(result.messages).toBe(messages);
+        expect(result.omittedPdfPageLimitCount).toBe(0);
+        expect(JSON.stringify(result.messages)).toContain("cGRm");
+      }
+    });
+
+    it("applies the page limit when another medium is not fully supported", () => {
+      const result = projectMessagesForInputFormat(pdfMessages({ pageCount: 23 }), {
+        supportsVideo: undefined,
+      });
+
+      expect(result.messages[0]?.content).toEqual([
+        { type: "text", text: "summarize the report" },
+        { type: "text", text: referenceText(23) },
+      ]);
+      expect(result.omittedPdfPageLimitCount).toBe(1);
+    });
+
+    it("prefers the unsupported-PDF text when PDF support is explicitly false", () => {
+      const result = projectMessagesForInputFormat(pdfMessages({ pageCount: 23 }), {
+        supportsPdf: false,
+      });
+
+      expect(result.messages[0]?.content).toEqual([
+        { type: "text", text: "summarize the report" },
+        {
+          type: "text",
+          text: "[Attached application/pdf: report.pdf]\n[Media omitted from provider request because the selected model does not support PDF input.]",
+        },
+      ]);
+      expect(result.omittedPdfCount).toBe(1);
+      expect(result.omittedPdfPageLimitCount).toBe(0);
+    });
+
+    it("keeps PDF data whole when the model cannot read PDF pages as images", () => {
+      // Read 的 pages 把页面渲染成图片；这类模型收不到按页读取的出路，不能把它引到失败的调用上。
+      const messages = pdfMessages({ pageCount: 23 });
+      const result = projectMessagesForInputFormat(messages, { supportsImage: false });
+
+      expect(result.messages[0]?.content).toEqual(messages[0]?.content);
+      expect(result.omittedPdfPageLimitCount).toBe(0);
+      expect(result.retainedMediaCount).toBe(1);
+    });
+
+    it("falls back to the unsupported-PDF text when PDF support is undeclared", () => {
+      // Read 只在 supportsPdf 为 true 时提供 pages；能力未声明沿用既有的能力省略，不计入页数上限。
+      const result = projectMessagesForInputFormat(pdfMessages({ pageCount: 23 }), {
+        supportsPdf: undefined,
+      });
+
+      expect(result.messages[0]?.content).toEqual([
+        { type: "text", text: "summarize the report" },
+        {
+          type: "text",
+          text: "[Attached application/pdf: report.pdf]\n[Media omitted from provider request because the selected model does not support PDF input.]",
+        },
+      ]);
+      expect(result.omittedPdfCount).toBe(1);
+      expect(result.omittedPdfPageLimitCount).toBe(0);
+    });
+
+    it("puts the resolved path into the reference text and drops its separate path line", async () => {
+      const derivedPath = "/tmp/zcode-pdf-cache/report.pdf";
+      const artifactStore = {
+        ensureMediaAttachmentPath: vi.fn(async () => ({
+          path: derivedPath,
+          status: "ready" as const,
+        })),
+      } as unknown as ToolArtifactStorePort;
+
+      const result = await projectRequest(
+        pdfMessages({ pageCount: 23, uri: "zcode-artifact://session/pdf-1" }),
+        pdfInputFormat,
+        artifactStore,
+      );
+
+      expect(result.messages[0]?.content).toEqual([
+        { type: "text", text: "summarize the report" },
+        { type: "text", text: referenceText(23, derivedPath) },
+      ]);
+      // 引用文字不是媒体，不再占用请求媒体预算。
+      expect(projectMessagesForMediaBudget(result.messages, { maxMediaBytes: 1 })).toMatchObject({
+        omittedMediaCount: 0,
+        totalMediaBytes: 0,
+      });
+    });
+
+    it("keeps the path lines of the media that stay in the request", async () => {
+      const derivedPath = "/tmp/zcode-pdf-cache/long.pdf";
+      const shortPath = "/tmp/report/short.pdf";
+      const artifactStore = {
+        ensureMediaAttachmentPath: vi.fn(async () => ({
+          path: derivedPath,
+          status: "ready" as const,
+        })),
+      } as unknown as ToolArtifactStorePort;
+      const messages: ModelInputMessage[] = [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "summarize both reports" },
+            {
+              type: "file",
+              mediaType: "application/pdf",
+              name: "long.pdf",
+              dataUrl: pdfDataUrl,
+              source: {
+                id: "pdf-long",
+                kind: "inline",
+                uri: "zcode-artifact://s/pdf-long",
+                pageCount: 23,
+              },
+            },
+            {
+              type: "file",
+              mediaType: "application/pdf",
+              name: "short.pdf",
+              dataUrl: pdfDataUrl,
+              source: { id: "pdf-short", kind: "local_file", path: shortPath, pageCount: 10 },
+            },
+          ],
+        },
+      ];
+
+      const result = await projectRequest(messages, pdfInputFormat, artifactStore);
+
+      // 超限的 long.pdf 换成含路径的引用文字；恰好 10 页的 short.pdf 整份发送，路径行照旧保留。
+      expect(result.messages[0]?.content).toEqual([
+        { type: "text", text: "summarize both reports" },
+        { type: "text", text: referenceText(23, derivedPath) },
+        expect.objectContaining({
+          type: "file",
+          source: expect.objectContaining({ pageCount: 10 }),
+        }),
+        { type: "text", text: `[PDF: source: ${shortPath}]` },
+      ]);
+      expect(result.retainedMediaCount).toBe(1);
+    });
+
+    it("keeps the path line when the model cannot read PDF at all", async () => {
+      const path = "/tmp/report.pdf";
+      const result = await projectRequest(
+        pdfMessages({ pageCount: 23, kind: "local_file", path }),
+        { ...pdfInputFormat, supportsPdf: false },
+        { ensureMediaAttachmentPath: vi.fn() } as unknown as ToolArtifactStorePort,
+      );
+
+      // 读不了 PDF 的模型不会得到引用文字，沿用既有的能力省略文本和路径行。
+      expect(result.messages[0]?.content).toEqual([
+        { type: "text", text: "summarize the report" },
+        {
+          type: "text",
+          text: "[Attached application/pdf: report.pdf]\n[Media omitted from provider request because the selected model does not support PDF input.]",
+        },
+        { type: "text", text: `[PDF: source: ${path}]` },
+      ]);
+      expect(result.omittedPdfPageLimitCount).toBe(0);
+    });
+
+    // 修复原因：附件类型来自发送方声明，Read 却只对 .pdf 后缀进 PDF 分支。路径不以 .pdf 结尾时换成
+    // 引用文字，模型照文字调用 Read 读不到页面，而换之前它至少能整份读到。
+    it("keeps PDF data whole when its path does not end in .pdf", async () => {
+      const upperPath = "/tmp/report/REPORT.PDF";
+      const renamedPath = "/tmp/download/report.bin";
+      const messages: ModelInputMessage[] = [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "summarize both reports" },
+            {
+              type: "file",
+              mediaType: "application/pdf",
+              name: "REPORT.PDF",
+              dataUrl: pdfDataUrl,
+              source: { id: "pdf-upper", kind: "local_file", path: upperPath, pageCount: 23 },
+            },
+            {
+              type: "file",
+              mediaType: "application/pdf",
+              name: "report.bin",
+              dataUrl: pdfDataUrl,
+              source: { id: "pdf-renamed", kind: "local_file", path: renamedPath, pageCount: 23 },
+            },
+          ],
+        },
+      ];
+
+      const result = await projectRequest(messages, pdfInputFormat, {
+        ensureMediaAttachmentPath: vi.fn(),
+      } as unknown as ToolArtifactStorePort);
+
+      // 后缀不分大小写，REPORT.PDF 照常换成引用文字；report.bin 整份发送，保留路径行。
+      expect(result.messages[0]?.content).toEqual([
+        { type: "text", text: "summarize both reports" },
+        { type: "text", text: referenceText(23, upperPath) },
+        expect.objectContaining({
+          type: "file",
+          source: expect.objectContaining({ path: renamedPath }),
+        }),
+        { type: "text", text: `[PDF: source: ${renamedPath}]` },
+      ]);
+      expect(result.omittedPdfPageLimitCount).toBe(1);
+      expect(result.retainedMediaCount).toBe(1);
+    });
+
+    it("logs how many PDF blocks the page limit removed", () => {
+      const logger = { debug: vi.fn() };
+
+      logMediaCapabilityProjection(
+        logger as never,
+        { traceId: "trace_pdf_page_limit" } as never,
+        projectMessagesForInputFormat(pdfMessages({ pageCount: 23 })),
+        {
+          event: "model.request.media_capability_projection",
+          message: "Model request media capability projection",
+          model: "provider/model",
+        },
+      );
+
+      expect(logger.debug).toHaveBeenCalledWith(
+        "Model request media capability projection",
+        expect.objectContaining({ omittedPdfCount: 1, omittedPdfPageLimitCount: 1 }),
+      );
+    });
   });
 });

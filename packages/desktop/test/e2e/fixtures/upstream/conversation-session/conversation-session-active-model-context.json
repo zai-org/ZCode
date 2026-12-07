@@ -27,14 +27,14 @@
     },
     {
       "id": "active-model-step-0",
-      "description": "同一会话第 1 条请求，核对目标 URL 与 Context 身份。",
+      "description": "首次发送及冷启动后同模型续发，两条请求均走 A。",
       "metadata": {
         "kind": "main",
         "source": "synthetic",
         "timingPolicy": "fast-text",
         "syntheticReason": "只验证每次切换后的首请求身份，不验证生成质量；固定快速文本响应避免外部模型依赖。"
       },
-      "maxMatches": 1,
+      "maxMatches": 2,
       "match": {
         "method": "POST",
         "pathIncludes": "/chat/completions",

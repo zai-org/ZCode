@@ -5,8 +5,6 @@ import type {
   FileSystemPort,
   ImageProcessorPort,
   SessionId,
-  ToolArtifactStorePort,
-  TraceContext,
   TurnAttachment,
   TurnId,
 } from "../deps.js";
@@ -16,16 +14,20 @@ import { persistAttachmentDataUrl } from "./attachment-artifacts.js";
 import { resolvedPlaceholderAttachment } from "./attachment-placeholder.js";
 import { inferImageMimeFromPath, prepareImageDataUrl } from "./attachment-image.js";
 import { inferVideoMimeFromPath, parseInlineVideoDataUrl } from "./attachment-video.js";
-import { isPdfBytes, parseInlinePdfDataUrl, PDF_INPUT_MAX_BYTES } from "./attachment-pdf.js";
+import {
+  isPdfBytes,
+  parseInlinePdfDataUrl,
+  PDF_INPUT_MAX_BYTES,
+  pdfPageCountField,
+  readPdfAttachmentPageCount,
+  type PdfAttachmentPageCountOptions,
+} from "./attachment-pdf.js";
 import { resolvedPathReferenceAttachment } from "./attachment-path-reference.js";
 
-interface InlineMediaResolverOptions {
-  abortSignal?: AbortSignal;
-  artifactStore?: ToolArtifactStorePort;
+export interface InlineMediaResolverOptions extends PdfAttachmentPageCountOptions {
   existingArtifactUri?: string;
   imageProcessorPort?: ImageProcessorPort;
   sessionId?: SessionId;
-  traceContext: TraceContext;
   turnId?: TurnId;
 }
 
@@ -126,6 +128,13 @@ export async function resolveInlineMediaAttachment(
       traceContext: options.traceContext,
       turnId: options.turnId,
     });
+    // 页数是请求前“整份发送还是只给引用”的依据，随附件持久化，冷恢复后不再取。
+    const pageCount = resource.metadata.artifactUri
+      ? await readPdfAttachmentPageCount(
+          { kind: "artifact", uri: resource.metadata.artifactUri },
+          { ...options, attachmentIndex: index },
+        )
+      : undefined;
     return {
       contentBlock: {
         type: "file",
@@ -137,6 +146,7 @@ export async function resolveInlineMediaAttachment(
           kind: "inline",
           mimeType: pdfData.mediaType,
           placeholder,
+          ...pdfPageCountField(pageCount),
           ...(resource.metadata.artifactUri ? { uri: resource.metadata.artifactUri } : {}),
         },
       },
@@ -145,6 +155,7 @@ export async function resolveInlineMediaAttachment(
         recoverability: resource.metadata.recoverability,
         sizeBytes: pdfData.sizeBytes,
         storageKind: resource.metadata.storageKind,
+        ...pdfPageCountField(pageCount),
         ...(resource.metadata.artifactUri ? { artifactUri: resource.metadata.artifactUri } : {}),
       },
       mime: pdfData.mediaType,
@@ -300,6 +311,11 @@ async function resolveLocalPdfAttachment(
       source,
     });
   }
+  // 页数是请求前“整份发送还是只给引用”的依据，随附件持久化，冷恢复后不再取。
+  const pageCount = await readPdfAttachmentPageCount(
+    { kind: "local_path", filePath: absolutePath },
+    { ...options, attachmentIndex: context.index },
+  );
   const dataUrl = `data:${mime};base64,${Buffer.from(read.content).toString("base64")}`;
   const resource = await persistAttachmentDataUrl(dataUrl, context.index, mime, {
     abortSignal: options.abortSignal,
@@ -322,6 +338,7 @@ async function resolveLocalPdfAttachment(
         placeholder: attachment.path,
         sizeBytes: read.sizeBytes,
         sha256: read.revision?.hash,
+        ...pdfPageCountField(pageCount),
         ...(resource.metadata.artifactUri ? { uri: resource.metadata.artifactUri } : {}),
       },
     },
@@ -332,6 +349,7 @@ async function resolveLocalPdfAttachment(
       sha256: read.revision?.hash,
       sizeBytes: read.sizeBytes,
       storageKind: resource.metadata.storageKind,
+      ...pdfPageCountField(pageCount),
       ...(resource.metadata.artifactUri ? { artifactUri: resource.metadata.artifactUri } : {}),
     },
     mime,

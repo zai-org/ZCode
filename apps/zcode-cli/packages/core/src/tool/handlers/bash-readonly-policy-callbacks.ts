@@ -469,6 +469,41 @@ export function xxdCommandIsDangerous(_commandText: string, args: readonly strin
   return false;
 }
 
+const UNIQ_VALUE_FLAGS = new Set([
+  "-f",
+  "-s",
+  "-w",
+  "--skip-fields",
+  "--skip-chars",
+  "--check-chars",
+]);
+const UNIQ_NON_NEGATIVE_INT = /^\d+$/;
+
+export function uniqCommandIsDangerous(_commandText: string, args: readonly string[]): boolean {
+  // Bugfix：uniq 接受 [INPUT [OUTPUT]]，第二个位置参数会直接创建或覆盖输出文件；
+  // 原先配成 allowAnyArgs: true 导致 Build 免审批写盘并在 Plan 下放行。
+  // BSD/POSIX 在首个位置参数后停止解析选项（`uniq a -c` 会创建名为 `-c` 的输出文件），
+  // GNU 会重排后置选项（`uniq a -c b` 会写 `b`），因此出现首个位置参数后不再允许任何参数。
+  let positionals = 0;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index] ?? "";
+    if (positionals > 0) return true;
+    if (arg === "--") return args.length - index - 1 > 1;
+    if (arg.startsWith("-") && arg !== "-") {
+      // 通用参数表只把匹配 OPTION_PATTERN 的词当选项检查，`-:` 等非标准 `-` 词直接拒绝。
+      if (!OPTION_PATTERN.test(arg)) return true;
+      if (UNIQ_VALUE_FLAGS.has(arg)) {
+        const value = args[index + 1];
+        if (value === undefined || !UNIQ_NON_NEGATIVE_INT.test(value)) return true;
+        index += 1;
+      }
+      continue;
+    }
+    positionals += 1;
+  }
+  return false;
+}
+
 const TAR_NO_VALUE_SHORT_FLAGS = new Set(["J", "j", "t", "v", "z"]);
 const TAR_NO_VALUE_LONG_FLAGS = new Set([
   "--bzip2",

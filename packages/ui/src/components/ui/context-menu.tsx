@@ -3,6 +3,7 @@ import { ContextMenu as ContextMenuPrimitive } from "radix-ui";
 import { ChevronRightIcon } from "lucide-react";
 
 import { cn } from "../lib/utils.js";
+import { useMenuLayoutShiftGuard } from "./menuLayoutShiftGuard.js";
 
 function ContextMenu({ ...props }: React.ComponentProps<typeof ContextMenuPrimitive.Root>) {
   return <ContextMenuPrimitive.Root data-slot="context-menu" {...props} />;
@@ -17,12 +18,25 @@ function ContextMenuTrigger({
 // 圆角规范迁移：旧菜单沿用 xl/lg，统一为独立外壳 lg、内部选项 md；子菜单重新起算。
 function ContextMenuContent({
   className,
+  ref,
+  onPointerUpCapture,
+  onClickCapture,
   ...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.Content>) {
+  const guard = useMenuLayoutShiftGuard(ref);
   return (
     <ContextMenuPrimitive.Portal>
       <ContextMenuPrimitive.Content
         data-slot="context-menu-content"
+        ref={guard.ref}
+        onPointerUpCapture={(event) => {
+          guard.onPointerUpCapture();
+          onPointerUpCapture?.(event);
+        }}
+        onClickCapture={(event) => {
+          guard.onClickCapture(event);
+          if (!event.isPropagationStopped()) onClickCapture?.(event);
+        }}
         className={cn(
           // 右键菜单与 Dropdown 共用菜单语言，也必须高于仅提供说明的 tooltip。
           "z-[60] flex flex-col gap-0.5 min-w-44 origin-(--radix-context-menu-content-transform-origin) overflow-hidden rounded-lg border border-popover-border bg-menu p-1 text-foreground shadow-md duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",

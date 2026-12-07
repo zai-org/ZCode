@@ -236,3 +236,22 @@ Server 表单字段：
 - Server remote 是否只允许 HTTPS/WSS，还是开发态允许 HTTP/WS。
 - 一个 server 是否可以暴露多个 workspace；如果可以，workspace list 的权限和刷新策略需要在 `/api/server-info` 或独立 `/api/workspaces` 中定义。
 - 多个 Desktop App 同时连接同一个 server 时，task owner、permission 和 elicitation 的 UX 是否要显示当前 owner/client 信息。
+
+## Windows Source 执行路径
+
+workspace identity 的 `/C:/...` 是跨端身份表示，不是 Windows IO 路径。Source CLI 在创建会话、查询持久会话和归属核对时统一还原为 `C:\...`；identity 原样保留。仅 Windows Source 解码盘符前缀，POSIX 路径不改变。VP17/VP18 回归检查首轮与冷恢复模型请求中的 cwd、skill 标记及持久 task 路径；不能只以模型回复成功作为路径正确的证据。
+
+### Windows 旧会话目录兼容
+
+旧版 Windows Source 的持久记录可能使用 identity 内的 `/C:/...`。列表查询在严格 workspaceID 下同时读取原生目录与该 identity 的旧目录，合并后仍按更新时间排序并限制 200 条；legacy 空 identity 仅对 Host task-index allowlist 中的 taskId 在这两种目录下认领。reconcile 同时校验 identity 和上述目录表示，不放宽到其他 authority、任意盘符或子目录。
+
+冷恢复沿用既有窄 CAS 路径修复：仅在 Windows 且字段恰好等于该 identity 的旧盘符路径时，将 directory/path 写为原生路径；保留 title、time、workspaceID 与其他会话事实。无数据库 schema 迁移。CAS 冲突重新读取，不覆盖并发身份变化；暂时持久化失败沿用已有内存修复与告警策略。Linux/macOS 不转换 `/C:/...`，正常原生目录与无关路径保持不变。
+
+```text
+workspace identity → 当前目录 + 精确旧目录 → 严格查询 / 对账
+历史记录 → 身份与旧值校验 → CAS 路径修复 → 原生 cwd 创建 runtime
+```
+
+回归使用真实 SQLite 的旧 / 新混合记录，覆盖 allowlist、其他 authority、其他目录隔离、首次 reconcile、冷恢复 cwd 与原字段保留；纯修复测试覆盖 Windows / POSIX、幂等、CAS 冲突和持久化失败。
+
+验证（2026-11-23）：CLI 路径修复、workspace 与真实 SQLite 冷恢复回归 148/148；macOS Electron `conversation-session-virtual-project.test.ts` 独立复跑 13/13，产物 `packages/desktop/.e2e-artifacts/desktop-e2e-20261123061631493-p46026-835401432dbd8256`。首轮并发构建期间 VP18 超时，网络回复 200 已到但 UI 断言未完成；原因尚未证实，不以复跑通过宣称已修复此超时。Windows 原生仍待本提交 CI；win32 兼容逻辑由显式平台参数及真实 SQLite 协议回归覆盖。

@@ -287,6 +287,8 @@ const ISSUE_MESSAGE_IDS: Readonly<Record<ConversationShareFailureIssue["code"], 
   artifact_outside_workspace: "conversationShare.issue.artifactOutsideWorkspace",
   artifact_changed: "conversationShare.issue.artifactChanged",
   content_unavailable: "conversationShare.issue.contentUnavailable",
+  tool_presentation_unavailable: "conversationShare.warning.toolPresentationUnavailable",
+  tool_presentation_limit: "conversationShare.warning.toolPresentationLimit",
   artifact_read_failed: "conversationShare.issue.artifactReadFailed",
   input_attachment: "conversationShare.issue.inputAttachment",
   input_attachment_unavailable: "conversationShare.issue.inputAttachmentUnavailable",
@@ -370,6 +372,8 @@ const WARNING_MESSAGE_IDS: Readonly<
 };
 
 const ARTIFACT_TYPE_LABELS: Readonly<Record<string, { zh: string; en: string }>> = {
+  // 预检 issue 没带任何类型信息时的兜底；原来直接返回中文「文件」，英文界面也显示中文。
+  file: { zh: "文件", en: "file" },
   pdf: { zh: "PDF", en: "PDF" },
   pptx: { zh: "PPT", en: "PowerPoint" },
   docx: { zh: "Word 文档", en: "Word document" },
@@ -398,7 +402,7 @@ export function formatConversationShareArtifactType(
   issue: ConversationShareFailureIssue,
   locale: string,
 ): string {
-  const value = issue.artifactType || issue.extension || issue.mimeType || "文件";
+  const value = issue.artifactType || issue.extension || issue.mimeType || "file";
   return artifactLabel(value, locale);
 }
 
@@ -422,6 +426,34 @@ export function resolveConversationShareWarningMessageId(
   issue: ConversationShareFailureIssue,
 ): string {
   return WARNING_MESSAGE_IDS[issue.code] ?? resolveConversationShareIssueMessageId(issue);
+}
+
+function formatConversationShareIssueValue(value: number | undefined, code: string): string {
+  if (value === undefined) return "—";
+  if (code.includes("size") || code === "payload_size_limit") {
+    if (value >= 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+    if (value >= 1024) return `${Math.round(value / 1024)} KB`;
+    return `${value} B`;
+  }
+  return String(value);
+}
+
+/** issue 文案的插值参数；各处列表共用，避免每个浮窗各自格式化一份。 */
+export function formatConversationShareIssueValues(
+  issue: ConversationShareFailureIssue,
+  locale: string,
+): Record<string, string | number> {
+  return {
+    turnOrdinal: issue.turnOrdinal ?? "—",
+    artifactDisplayName: issue.artifactDisplayName ?? "—",
+    artifactType: formatConversationShareArtifactType(issue, locale),
+    extension: issue.extension ?? "—",
+    mimeType: issue.mimeType ?? "—",
+    allowedFormats: formatConversationShareAllowedArtifacts(issue, locale),
+    actual: formatConversationShareIssueValue(issue.actual, issue.code),
+    limit: formatConversationShareIssueValue(issue.limit, issue.code),
+    phase: issue.phase ?? "—",
+  };
 }
 
 /** Host 侧已脱敏，这里仍复用同一套校验兜底，避免 progress 载荷被改动后泄漏路径。 */

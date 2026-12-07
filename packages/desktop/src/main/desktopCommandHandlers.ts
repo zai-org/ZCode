@@ -85,6 +85,41 @@ const CRASH_RECOVERY_MESSAGES: Record<
     restart: "앱 다시 시작",
     later: "나중에",
   },
+  "es-ES": {
+    message: "La ventana de la aplicación se ha bloqueado",
+    detail:
+      "Reinicia ZCode para continuar. Se cerrarán todas las ventanas de la aplicación y es posible que se pierdan los cambios no guardados.",
+    restart: "Reiniciar aplicación",
+    later: "Más tarde",
+  },
+  "pt-BR": {
+    message: "A janela do aplicativo travou",
+    detail:
+      "Reinicie o ZCode para continuar. Todas as janelas do aplicativo serão fechadas e alterações não salvas podem ser perdidas.",
+    restart: "Reiniciar aplicativo",
+    later: "Mais tarde",
+  },
+  "id-ID": {
+    message: "Jendela aplikasi mengalami crash",
+    detail:
+      "Mulai ulang ZCode untuk melanjutkan. Semua jendela aplikasi akan ditutup dan perubahan yang belum disimpan mungkin hilang.",
+    restart: "Mulai ulang aplikasi",
+    later: "Nanti",
+  },
+  "hi-IN": {
+    message: "ऐप विंडो क्रैश हो गई है",
+    detail:
+      "जारी रखने के लिए ZCode को रीस्टार्ट करें। सभी ऐप विंडो बंद हो जाएँगी और बिना सहेजे बदलाव खो सकते हैं।",
+    restart: "ऐप रीस्टार्ट करें",
+    later: "बाद में",
+  },
+  "tr-TR": {
+    message: "Uygulama penceresi çöktü",
+    detail:
+      "Devam etmek için ZCode'u yeniden başlatın. Tüm uygulama pencereleri kapanacak ve kaydedilmemiş değişiklikler kaybolabilir.",
+    restart: "Uygulamayı yeniden başlat",
+    later: "Daha sonra",
+  },
 };
 
 export function restartAppAfterCrash(logger: { info: (...args: unknown[]) => void }) {

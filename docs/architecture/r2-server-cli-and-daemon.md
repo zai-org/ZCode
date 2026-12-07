@@ -434,16 +434,25 @@ descriptor 不随 release archive 打包，而是在 `serve --daemon` 注册时�
 恢复旧 pointer，临时目录和半成品缓存会被清理。
 
 完整 archive 安装与组件增量组装必须复用同一个 immutable promote 语义：`incoming` 只能 rename 到
-不存在的目标；目标已存在时按该目录自己的 `.release-integrity.json` 判定三种结论（2026-10-24，A2）：
+不存在的目标；目标已存在时按该目录自己的 `.release-integrity.json` 判定三种结论（2026-10-24，A2；
+2026-11-24 记录缺失或无法解析改判为损坏副本）：
 
 | 已存在目标                                                                        | 结论     | 处理                                                                                                                                |
 | --------------------------------------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | 完整性记录的 archive SHA、内容 hash、target、version 与本次一致，整树 hash 也一致 | 复用     | 不移动、不覆盖（inode 不变）                                                                                                        |
 | 完整性记录与本次一致，但整树 hash、`manifest.json` 或读取结果偏离记录             | 损坏副本 | 先 rename 到同目录 `.damaged-<releaseId>-<pid>-<uuid>`，再 rename 已校验的 incoming；第二步失败则移回并报告原错误；最后清理隔离目录 |
-| 完整性记录缺失、无法解析，或指向别的身份（含 umask 造成的 mode 差异）             | 冲突     | 失败，目录保持原样                                                                                                                  |
+| 完整性记录缺失、读取失败或不是可解析的 JSON 对象                                  | 损坏副本 | 同上                                                                                                                                |
+| 完整性记录可解析，但指向别的身份（含 umask 造成的 mode 差异）；目标不是目录       | 冲突     | 失败，目录保持原样                                                                                                                  |
 
 损坏副本的判定依据是：目录自己的记录与本次已校验 archive 的身份相同，说明它本应与 incoming 逐字节
-一致；替换后的内容正是记录描述的内容，不是“发布另一份内容”。所有 promote 调用方都持有
+一致；替换后的内容正是记录描述的内容，不是“发布另一份内容”。
+
+记录缺失或无法解析同样判为损坏副本（ZCT-2125034051092520960、ZCT-2125011590045523968）：记录在 rename
+之前就写入 incoming，任何正常 promote 出的目录（含 race 分支里并发发布者的目录）从出现起就带着可解析的
+记录，所以同名目录没有可读记录不是合法状态，只能来自损坏（断电后 fsck、外部删除等）。这类损坏不会只
+放过记录文件；旧规则把它判为冲突，同一 archive 重装永远失败，用户只能手动删除 `releases/<releaseId>`。
+目录名 `<version>-<target>-<archiveSha 前 12 位>` 本身声明了身份，incoming 已按完整 archive SHA 校验，
+替换进去的正是目录名声明的内容。记录能解析但字段不同才是身份冲突，仍然失败。所有 promote 调用方都持有
 `run/update.lock`，同一 server root 不会并发修复。POSIX 上已打开文件的进程不受目录 rename 影响；
 Windows 上目录被占用时 rename 报错，结果仍是失败。rename 后发现目标已被并发发布者创建（race 分支）时
 只允许复用，不做修复。无论复用、修复还是失败，未 promote 的 `incoming` 都必须清理。禁止为了发布新
@@ -561,6 +570,40 @@ CLI 等待失败 ──> 旧："Timed out waiting for Server ready"
                     "ZCode Server daemon exited before ready (code=1 signal=none) (supervisor: Another ZCode Server
                      instance is already running)"
                     "Timed out waiting for Server ready (supervisor: …; service: ActiveState=failed … NRestarts=5)"
+```
+
+`update` 的 `apply-update` 因候选 Core 崩溃而失败时，同样必须带出崩溃原因（2026-11-25，
+ZCT-2125046248573526016：在线更新只返回 `Server Core failed while applying update`，桌面端、工单和
+远端都拿不到新 Core 为什么起不来）：
+
+- 由执行 `update` 的 CLI 追加，不改 Supervisor。在线更新时 Supervisor 是旧版本，执行命令的引导 CLI 才是
+  新版本；旧 Supervisor 的 control 错误不带区分码，CLI 只能按这一句原文识别。
+- 只在 Supervisor 报告候选 Core 崩溃（上面这一句）时追加。CLI 向同一 control endpoint 读一次 `status`，取
+  `state` 与 `lastExitReason`。该字段由候选 Core 的终态处理写入，回滚拉起旧 Core 并 ready 不清除它。
+- `state` 为 `ready`（回滚的旧 Core 已就绪）时，追加 `(last exit: <lastExitReason>)`，这是候选 Core 的原因。
+- `state` 不是 `ready` 时，追加 `(server state after rollback: <state>, last exit: <lastExitReason>)`。
+  `lastExitReason` 只有一个槽位：回滚拉起的旧 Core 也崩溃时它是旧 Core 的原因，旧 Core ready 超时时它是
+  `update-rollback`，`apply-update` 仍返回同一句崩溃原文。这时不能把它写成候选 Core 的原因；Server 已不在
+  服务这一事实也必须带出。
+- ready 超时（`Timed out waiting for Server Core ready`）不追加：候选 Core 由回滚停止，不更新该字段，读到的
+  可能是更早的原因。
+- `status` 读取失败或没有 `lastExitReason` 时保留原错误，不改变退出码、回滚和重试行为。
+- 追加详情时 `--json` 结果带公开码 `remote-install-failed`。这与追加前 Desktop 按 restart 阶段兜底得到的
+  类别一致；不带码时，详情里的 `permission denied`、`ECONNREFUSED` 等文本会让 Desktop 改报其他类别。
+
+```text
+旧 Supervisor ── apply-update ──> 候选 Core fatal → exit
+      │ lastExitReason = "core exited code=1 signal=none: <fatal>"，回滚拉起旧 Core（不清除）
+      └─ {ok:false, "Server Core failed while applying update"} ──> 引导 CLI
+引导 CLI ── status ──> state + lastExitReason
+      旧：{ok:false, error:"Server Core failed while applying update"}
+      新：{ok:false, code:"remote-install-failed",
+           error:"Server Core failed while applying update (last exit: core exited …: <fatal>)"}
+
+回滚拉起的旧 Core      status.state   lastExitReason        追加的详情
+  ready                ready          候选 Core 的原因      (last exit: …)
+  也崩溃               stopped        旧 Core 的原因        (server state after rollback: stopped, last exit: …)
+  ready 超时           stopped        update-rollback       (server state after rollback: stopped, last exit: update-rollback)
 ```
 
 `stop-failed` 时 Supervisor 保留锁和 control socket，直到收到下一次 `stop`。迟到的 `exit`/`close`

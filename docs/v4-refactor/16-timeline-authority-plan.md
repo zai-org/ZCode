@@ -50,8 +50,7 @@ in-memory eventStore ------------------/     只补 in-flight / ephemeral
 - `SessionInputPromoted` 是 queue 的已知终态：cold merge 计算 pending 集合时必须摘除对应
   `pendingInputId`，不得把它当未知事件保留或产生 unclassified 告警。
 - `timeline/goal_verification` 与 session_entry 继续按 `targetId+goalIteration`
-  去重；`timeline/model_change` 必须显式消费 `fromModel/toModel`，不能仅依赖
-  下一条 user message 的 model 快照碰巧重建。
+  去重；`timeline/model_change` 的旧恢复规则在普通会话已由 R-17 收窄：以各轮提交快照为准，缺快照才消费旧 part；子代理显式初始标记单独保留。配置记录不能推翻已知的轮次模型。
 
 2026-07-11 projection closure 裁决补充：message、part、session metadata 与 goal 是
 持久权威；live/cold 统一先生成 canonical facts。`rowId` 降为 display-only，所有可操作

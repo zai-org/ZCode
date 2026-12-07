@@ -6,6 +6,8 @@ import {
 } from "#src/oauth/repo/oauthCredentialRepo.js";
 import type {
   ApiClient,
+  CodingPlanCreditsRequest,
+  CodingPlanCreditsSnapshot,
   ApiRequestInit,
   CodingPlanRegularTpsRequest,
   CodingPlanUsageRequest,
@@ -28,11 +30,13 @@ import {
   ApiError,
   BUILTIN_MODEL_PROVIDER_IDS,
   isCodingPlanModelProviderId,
+  isIndividualCodingPlanModelProviderId,
+  resolveModelProviderFamilySpecByProviderId,
   isStartPlanModelProviderId,
   isZaiCodingPlanProviderId,
   buildBigModelApiUrl,
-  buildRuntimeZaiBusinessUrl,
   buildRuntimeZCodeApiUrl,
+  buildRuntimeZaiBusinessUrl,
 } from "@zcode/shared";
 import type { ProviderFamilyDomain } from "@zcode/shared";
 import { createServiceLogger } from "#src/logger/serviceLogger.js";
@@ -82,6 +86,19 @@ const EMPTY_TOOL_USAGE_PAYLOAD = {} satisfies BigModelUsageToolUsagePayload;
 const EMPTY_CREDIT_ACTIVITY_PAYLOAD = {} satisfies BigModelCreditUsageActivityPayload;
 const EMPTY_CREDIT_DETAIL_PAYLOAD = {} satisfies BigModelCreditUsageDetailPayload;
 const EMPTY_MODEL_PERFORMANCE_PAYLOAD = {} satisfies BigModelUsageModelPerformancePayload;
+
+const creditsBalanceSchema = z.object({
+  remainingPercent: z.number().finite().min(0).max(100).nullable(),
+  packageCount: z.number().int().nonnegative(),
+  nearestExpireTime: z.string().nullable().optional(),
+});
+const creditsProductsSchema = z.object({
+  purchasable: z.boolean(),
+  maxPurchaseNum: z.number().int().nonnegative(),
+  subscriptionVersion: z.string().nullable(),
+  products: z.array(z.unknown()),
+});
+const creditsEnvelopeSchema = z.object({ code: z.literal(200), data: z.unknown() });
 
 const codingPlanResetEnvelopeSchema = z.object({
   code: z.number(),
@@ -193,6 +210,67 @@ export class BigModelUsageQuotaProvider {
 
   async getSnapshot(): Promise<UsageEntitlementSnapshot> {
     return this.getSnapshotForRequest({});
+  }
+
+  async getCodingPlanCredits(
+    request: CodingPlanCreditsRequest,
+  ): Promise<CodingPlanCreditsSnapshot> {
+    const family = resolveModelProviderFamilySpecByProviderId(request.preferredProviderId)?.id;
+    const access = await this.resolveRequestAccountAccess(request.accountAccess);
+    if (
+      !isIndividualCodingPlanModelProviderId(request.preferredProviderId) ||
+      !access ||
+      access.planKind !== "individual-coding-plan" ||
+      access.family !== family
+    )
+      throw new Error("coding_plan_credits_personal_account_required");
+    const account = await this.loadOAuthAccountMaterial(access.family);
+    if (!account?.accessToken.trim() || account.accessToken === account.zcodeJwtToken)
+      throw new Error("coding_plan_credits_business_login_required");
+    // 只读业务接口使用对应平台登录 token，不能发送模型 Key 或 ZCode JWT。
+    const get = async (path: string) => {
+      const url =
+        access.family === "zai"
+          ? buildRuntimeZaiBusinessUrl(this.env, path)
+          : buildBigModelApiUrl(this.env, path);
+      const payload = await readApiJson<unknown>(this.apiClient, url, {
+        method: "GET",
+        headers: { Authorization: account.accessToken },
+        timeoutMs: REQUEST_TIMEOUT_MS,
+      });
+      return creditsEnvelopeSchema.parse(payload).data;
+    };
+    const [balance, products] = await Promise.allSettled([
+      get("/api/biz/boosterPack/usage/remaining").then((value) =>
+        creditsBalanceSchema.parse(value),
+      ),
+      get("/api/biz/boosterPack/products").then((value) => creditsProductsSchema.parse(value)),
+    ]);
+    await this.assertUnchangedRequestAccess(request.accountAccess, access);
+    if (!isSameOAuthAccountMaterial(account, await this.loadOAuthAccountMaterial(access.family)))
+      throw new Error("coding_plan_credits_account_changed");
+    if (balance.status === "rejected" || products.status === "rejected")
+      log.warn(undefined, "加油包只读查询部分失败", {
+        family: access.family,
+        balanceFailed: balance.status === "rejected",
+        productsFailed: products.status === "rejected",
+      });
+    return {
+      generatedAt: Date.now(),
+      balance:
+        balance.status === "fulfilled"
+          ? { ...balance.value, nearestExpireTime: balance.value.nearestExpireTime ?? null }
+          : null,
+      purchase:
+        products.status === "fulfilled"
+          ? {
+              purchasable: products.value.purchasable,
+              maxPurchaseNum: products.value.maxPurchaseNum,
+              subscriptionVersion: products.value.subscriptionVersion,
+              hasProducts: products.value.products.length > 0,
+            }
+          : null,
+    };
   }
 
   async getSnapshotForRequest(

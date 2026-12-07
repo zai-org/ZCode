@@ -118,6 +118,13 @@ Chokidar 的 ready 不保证首次枚举文件已稳定：目录首次出现/重
 加载语义，普通更新仍使用 Chokidar。稳定只表示观察到静默期，不提供多文件事务保证。
 首次建立监听后加载，处理加载期间事件；缺失目录创建、目录删除重建均可恢复。监听异常
 记录 warning，显式重载重建监听；销毁关闭监听并拒绝迟到发布。
+监听关闭之后迟到的报错不再抛出（2026-11-23）：根目录的 chokidar 补丁
+`patches/chokidar@4.0.3.patch` 让 watcher 在已关闭后不发 `error`，awaitWriteFinish 的轮询
+回调也一样。改动前这类报错会成为进程级未捕获异常（awaitWriteFinish 回调里抛出的）或
+未处理拒绝（条目 stat 里抛出的）；例如轮询中途切换 watcher，旧 watcher
+关闭后仍在途的检查报错。这里的 Host 代码没有为此修改，监听存续期间的处理不变：异常记录
+warning，显式重载重建监听。Host 侧只有这一处行为因依赖补丁而变化，其余监听、解析与 I/O
+规则照旧。补丁的细则见 `apps/zcode-cli/packages/adapters/src/watch/CONTRACT.md`。
 用户／项目自定义 profile 的初始加载、显式重载、目录重建补扫和 Settings 列表均只处理
 agents 根目录直接的 .md/.markdown 文件，与 depth:0 监听一致；独立 CLI 使用相同范围。
 用户 Markdown 的旧格式迁移检查也仅处理根目录直接文件，不再递归扫描历史 CLI 安装目录；

@@ -11,7 +11,11 @@ import type {
   ConversationShareTtlOptions,
   Locale,
 } from "@zcode/shared";
-import { conversationShareRejectionSchema, ServiceChannels } from "@zcode/shared";
+import {
+  conversationShareRejectionSchema,
+  isConversationShareDegradedIssue,
+  ServiceChannels,
+} from "@zcode/shared";
 import type { WireConversationRow } from "@zcode/shared/zcode-protocol-v4";
 import { Event as RpcEvent, type Event } from "@zcode/rpc";
 
@@ -110,6 +114,9 @@ export type ConversationShareFailureReasonCode =
   | "artifact_outside_workspace"
   | "artifact_changed"
   | "content_unavailable"
+  // 工具结果展示降级（非阻断）：旧服务端未协商 tool-presentation 时按轮汇总；内容块超限时整次汇总。
+  | "tool_presentation_unavailable"
+  | "tool_presentation_limit"
   | "artifact_read_failed"
   // 已知容量超限：附件真实大小超过服务端 max_artifact_bytes 或通道可搬运上限。
   // 与 artifact_read_failed（不确定）不同，它在选择阶段就是确定阻断。
@@ -326,7 +333,14 @@ export function sanitizeConversationShareIssues(issues: readonly ConversationSha
   issueCount: number;
   omittedIssueCount: number;
 } {
-  const sanitized = issues
+  // 修复原因：此前按产生顺序截前 5 条，每个工具行一条的降级提示排在前面，把唯一真正被跳过的
+  // 文件挤到了「未列出」里。截断前稳定排序，让文件类提示先占名额；不含降级码的列表顺序不变。
+  const ordered = [...issues].sort(
+    (left, right) =>
+      Number(isConversationShareDegradedIssue(left)) -
+      Number(isConversationShareDegradedIssue(right)),
+  );
+  const sanitized = ordered
     .slice(0, MAX_FAILURE_ISSUES)
     .map(sanitizeFailureIssue)
     .filter((issue): issue is ConversationShareFailureIssue => issue !== null);

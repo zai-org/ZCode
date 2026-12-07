@@ -66,7 +66,12 @@ describe("subagent turn snapshot", () => {
             use: mode !== "use-off",
             storageRoot: "/storage",
           },
-          ...(source === "config" ? { subagents: { profiles: [profile] } } : {}),
+          // 前台运行：后台完成通知何时到达父 runtime 不固定，会多出通知批次 turn（也读一次定义、多一次父模型调用）。
+          // 这里只测 child 请求里的工具，与前台、后台无关。
+          subagents: {
+            alwaysBackground: false,
+            ...(source === "config" ? { profiles: [profile] } : {}),
+          },
         },
         {
           eventStore: createTestSessionEventStore(),
@@ -137,7 +142,13 @@ describe("subagent turn snapshot", () => {
     const children: { model: string; reasoning: unknown; request: ModelRequest }[] = [];
     const runtime = createTestAgentRuntime(
       createSessionId(),
-      { mode: "yolo", compact: { enabled: false }, titleGeneration: { enabled: false } },
+      {
+        mode: "yolo",
+        compact: { enabled: false },
+        titleGeneration: { enabled: false },
+        // 前台运行：后台完成通知会在父 turn 之间触发通知批次 turn，它也读一次定义；这里按普通 turn 计数。
+        subagents: { alwaysBackground: false },
+      },
       {
         eventStore: createTestSessionEventStore(),
         loadAgentDefinitions: load,

@@ -22,9 +22,7 @@ describe.each(["bigmodel", "zai"] as const)("%s PAT 临时刷新失败", (family
     const request = vi.fn(async ({ url }: { url: string }) => {
       let data: unknown;
       let status = 200;
-      if (url.endsWith("/api/auth/z/login"))
-        data = { access_token: "business-jwt", expires_in: 3600 };
-      else if (url.endsWith("getCustomerInfo"))
+      if (url.endsWith("getCustomerInfo"))
         data = { organizations: [{ organizationId: "org", projects: [{ projectId: "project" }] }] };
       else if (url.endsWith("api_keys")) data = [{ apiKey: "key", name: "zcode-api-key" }];
       else {
@@ -101,9 +99,7 @@ describe.each(["bigmodel", "zai"] as const)("%s PAT 临时刷新失败", (family
     let issues = 0;
     const request = vi.fn(async ({ url }: { url: string }) => {
       let data: unknown;
-      if (url.endsWith("/api/auth/z/login"))
-        data = { access_token: "business-jwt", expires_in: 3600 };
-      else if (url.endsWith("getCustomerInfo"))
+      if (url.endsWith("getCustomerInfo"))
         data = { organizations: [{ organizationId: "org", projects: [{ projectId: "project" }] }] };
       else if (url.endsWith("api_keys")) data = [{ apiKey: "key", name: "zcode-api-key" }];
       else {

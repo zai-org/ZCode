@@ -337,7 +337,8 @@ export function createOfficialMcpAuthFetch(
   return authFetch as typeof globalThis.fetch;
 }
 
-const MAX_DIAGNOSTIC_RESPONSE_BYTES = 64 * 1024;
+// 大工具目录超过旧的 64 KiB 预算时，诊断会在交付原响应前等待副本取消。
+const MAX_DIAGNOSTIC_RESPONSE_BYTES = 1024 * 1024;
 
 async function classifyOfficialMcpResponse(
   response: Response,

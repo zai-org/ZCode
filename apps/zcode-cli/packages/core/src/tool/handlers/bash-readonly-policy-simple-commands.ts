@@ -11,6 +11,7 @@ import {
   ssCommandIsDangerous,
   testCommandIsDangerous,
   tputCommandIsDangerous,
+  uniqCommandIsDangerous,
   unzipCommandIsDangerous,
   whereCommandIsDangerous,
   xargsCommandIsDangerous,
@@ -42,6 +43,7 @@ import {
   TEST_SAFE_FLAGS,
   TPUT_SAFE_FLAGS,
   TREE_SAFE_FLAGS,
+  UNIQ_SAFE_FLAGS,
   UNZIP_SAFE_FLAGS,
   WC_SAFE_FLAGS,
   WHEREIS_SAFE_FLAGS,
@@ -156,7 +158,10 @@ export const READONLY_COMMAND_POLICIES = new Map<string, BashReadonlyCommandPoli
   ["tr", { allowAnyArgs: true }],
   ["tree", { safeFlags: TREE_SAFE_FLAGS }],
   ["true", { commandOnly: true }],
-  ["uniq", { allowAnyArgs: true }],
+  [
+    "uniq",
+    { safeFlags: UNIQ_SAFE_FLAGS, additionalCommandIsDangerousCallback: uniqCommandIsDangerous },
+  ],
   ["uname", { allowAnyArgs: true }],
   [
     "unzip",

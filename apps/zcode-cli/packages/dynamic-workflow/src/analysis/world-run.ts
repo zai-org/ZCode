@@ -2,7 +2,7 @@
  * world.run 的编译期命令收集。
  *
  * `world.run` 的授权面是**批准 + 钉死**：cmd 必须是编译期字符串字面量，脚本的命令集因此
- * 在提交前就是一个封闭集合——确认窗展示它，driver 执行时复验它。一个运行期才成形的 cmd
+ * 在提交前就是一个封闭集合——确认窗展示它，引擎派发前复验它。一个运行期才成形的 cmd
  * 没有可展示的授权对象，所以是定位诊断而不是运行期拒绝（教改写发生在便宜的那一侧，
  * 与 facade-siting 规则同一姿态）。
  *
@@ -18,7 +18,7 @@ import type { SiteTable } from "./sites.js";
 export const WORLD_RUN_LITERAL_CODE = 9003;
 
 export interface WorldRunCommands {
-  /** 脚本声明的命令集：去重、字典序（确认窗与 driver 复验共用的形状）。 */
+  /** 脚本声明的命令集：去重、字典序，供确认窗展示和引擎核验。 */
   commands: string[];
   /** 非字面量 cmd 的定位诊断；非空即脚本不可提交。 */
   diagnostics: CompileDiagnostic[];

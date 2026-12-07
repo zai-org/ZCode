@@ -232,6 +232,178 @@ function attachmentEditTarget() {
 }
 
 describe("v4 原生 editUserQuery", () => {
+  it("edit to compact uses the maintenance executor after branch cut, not an ordinary prompt", async () => {
+    const app = makeApp({ runtime: { getActiveTurnInfo: () => undefined } });
+    const host = makeHost(makeRecord({ app }), { getTurnRewindAnchor: () => "msg-user" });
+    const result = await new V4CommandExecutor(host).execute(
+      envelope("editUserQuery", {
+        target: { rowId: 7, entityId: "entity-7" },
+        newText: "/compress",
+        replacementKind: "compact",
+      }),
+    );
+    await settle();
+    expect(result).toMatchObject({
+      type: "editUserQuery",
+      disposition: "rewind",
+      replacementKind: "compact",
+    });
+    expect(app.sendInput).not.toHaveBeenCalled();
+    expect(app.submitPrompt).toHaveBeenCalledWith(
+      "/compact",
+      expect.objectContaining({
+        inputId: "cmd-1",
+        intent: expect.objectContaining({ kind: "compact" }),
+      }),
+    );
+    expect(app.runtime.rewindConversationToMessage.mock.invocationCallOrder[0]).toBeLessThan(
+      app.submitPrompt.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("edit to goal uses the new canonical objective and preserves the display command", async () => {
+    const setTarget = vi.fn();
+    const app = makeApp({ setTarget });
+    const host = makeHost(makeRecord({ app }), { getTurnRewindAnchor: () => "msg-user" });
+    await new V4CommandExecutor(host).execute(
+      envelope("editUserQuery", {
+        target: { rowId: 7, entityId: "entity-7" },
+        newText: "/target replace new goal",
+        replacementKind: "sendGoalCommand",
+      }),
+    );
+    expect(app.sendInput).not.toHaveBeenCalled();
+    expect(setTarget).toHaveBeenCalledWith(
+      expect.objectContaining({
+        objective: "new goal",
+        displayText: "/target replace new goal",
+        intent: expect.objectContaining({ kind: "sendGoalCommand", text: "new goal" }),
+      }),
+    );
+    expect(app.runtime.rewindConversationToMessage.mock.invocationCallOrder[0]).toBeLessThan(
+      setTarget.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("editing a goal into text uses the new kind rather than replaying the goal", async () => {
+    const app = makeApp();
+    const original = attachmentEditTarget();
+    const host = makeHost(makeRecord({ app }), {
+      resolveRowActionTarget: () => ({
+        ...original,
+        editTarget: {
+          ...original.editTarget,
+          intent: { kind: "sendGoalCommand", text: "old goal" },
+        },
+      }),
+    });
+    await new V4CommandExecutor(host).execute(
+      envelope("editUserQuery", {
+        target: { rowId: 7, entityId: "entity-7" },
+        newText: "new text",
+        replacementKind: "sendText",
+      }),
+    );
+    expect(app.sendInput).toHaveBeenCalledWith(
+      { text: "new text" },
+      expect.objectContaining({
+        intent: expect.objectContaining({ kind: "sendText", inputSyntax: "resolved" }),
+      }),
+    );
+  });
+
+  it("side replacement creates the child only after rewind and sends the input in the child", async () => {
+    const app = makeApp();
+    const child = makeApp({ sessionId: "s-child" });
+    const record = makeRecord({ app });
+    const childRecord = makeRecord({ app: child });
+    const createSide = vi.fn().mockResolvedValue({ sessionId: "s-child" });
+    const host = makeHost(record, {
+      getRecord: (id) => (id === "s-child" ? childRecord : record),
+      getTurnRewindAnchor: () => "msg-user",
+      createSelectionSideSession: createSide,
+    });
+    const result = await new V4CommandExecutor(host).execute(
+      envelope("editUserQuery", {
+        target: { rowId: 7, entityId: "entity-7" },
+        newText: "/btw question",
+        replacementKind: "createSelectionSideSession",
+      }),
+    );
+    expect(result).toMatchObject({ type: "createSelectionSideSession", sessionId: "s-child" });
+    expect(app.runtime.rewindConversationToMessage.mock.invocationCallOrder[0]).toBeLessThan(
+      createSide.mock.invocationCallOrder[0],
+    );
+    expect(app.sendInput).not.toHaveBeenCalled();
+    expect(child.sendInput).toHaveBeenCalledWith(
+      { text: "question" },
+      expect.objectContaining({ inputId: "cmd-1" }),
+    );
+  });
+
+  it("resumeGoal replacement has a command receipt rather than a user-row dependency", async () => {
+    const app = makeApp({
+      updateTargetStatus: vi.fn().mockResolvedValue({ status: "active" }),
+      continueActiveTarget: vi.fn().mockResolvedValue(undefined),
+    });
+    const fact = vi.fn().mockResolvedValue(undefined);
+    const host = makeHost(makeRecord({ app }), {
+      getTurnRewindAnchor: () => "msg-user",
+      recordPersistentCommandFact: fact,
+    });
+    const result = await new V4CommandExecutor(host).execute(
+      envelope("editUserQuery", {
+        target: { rowId: 7, entityId: "entity-7" },
+        newText: "/goal resume",
+        replacementKind: "resumeGoal",
+      }),
+    );
+    expect(result).toMatchObject({ type: "editUserQuery", replacementKind: "resumeGoal" });
+    expect(app.updateTargetStatus).toHaveBeenCalledWith("active");
+    expect(app.runtime.rewindConversationToMessage.mock.invocationCallOrder[0]).toBeLessThan(
+      app.updateTargetStatus.mock.invocationCallOrder[0],
+    );
+    expect(app.sendInput).not.toHaveBeenCalled();
+    expect(fact).toHaveBeenCalledWith("s1", "timeline", expect.objectContaining({ result }));
+  });
+
+  it("duplicate compact is rejected before any destructive change", async () => {
+    const app = makeApp({ runtime: { getActiveTurnInfo: () => undefined } });
+    const host = makeHost(makeRecord({ app }), {
+      getTurnRewindAnchor: () => "msg-user",
+      hasQueueItemKind: () => true,
+    });
+    await expect(
+      new V4CommandExecutor(host).execute(
+        envelope("editUserQuery", {
+          target: { rowId: 7, entityId: "entity-7" },
+          newText: "/compact",
+          replacementKind: "compact",
+        }),
+      ),
+    ).rejects.toMatchObject({ reasonCode: "compactOperationLock" });
+    expect(app.runtime.rewindConversationToMessage).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["/goal", "sendGoalCommand"],
+    ["/goal new", "sendText"],
+    ["/compact", "sendGoalCommand"],
+  ])("invalid replacement %s / %s is rejected before rewind", async (newText, replacementKind) => {
+    const app = makeApp();
+    const host = makeHost(makeRecord({ app }), { getTurnRewindAnchor: () => "msg-user" });
+    await expect(
+      new V4CommandExecutor(host).execute(
+        envelope("editUserQuery", {
+          target: { rowId: 7, entityId: "entity-7" },
+          newText,
+          replacementKind,
+        }),
+      ),
+    ).rejects.toMatchObject({ reasonCode: "proto.invalidPayload" });
+    expect(app.runtime.rewindConversationToMessage).not.toHaveBeenCalled();
+  });
+
   it("正路径：rewind 截断（同 turn assistant 锚点）后原生 turn 重发新文本", async () => {
     const app = makeApp();
     const record = makeRecord({ app });

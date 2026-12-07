@@ -13,7 +13,6 @@ import { useBaseWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { resolveRemoteWorkspaceSessionIdForTarget } from "@/hooks/useResolvedRemoteWorkspaceSessionId.js";
 import { useRemoteWorkspaceSessionStore } from "@/store/remoteWorkspaceSessionStore.js";
 import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
-import { clearBrowserRecentVisitsForTask } from "@/store/browserRecentVisitsStore.js";
 import { useConfirmDialog } from "@/hooks/useConfirmDialog.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { logger } from "@/logger.js";
@@ -61,7 +60,7 @@ export function useArchiveManagement() {
       intl.formatMessage({ id: `archives.${id}` }, values);
     const reason = (value?: string) =>
       msg(
-        `reason.${value && ["running", "in-use", "not-found", "not-archived", "changed"].includes(value) ? value : "unavailable"}`,
+        `reason.${value && ["running", "in-use", "not-found", "not-archived", "changed", "identity-mismatch"].includes(value) ? value : "unavailable"}`,
       );
     const label = (task: ProjectTask) => {
       const project =
@@ -127,7 +126,9 @@ export function useArchiveManagement() {
                     willDelete.push(msg("resumeDeletion", { title: task.title }));
                 };
                 const fail = (task: ProjectTask, error: unknown) => {
-                  blocked.push(`${label(task)} — ${reason()}`);
+                  blocked.push(
+                    `${label(task)} — ${error === "session-data.identity-mismatch" ? msg("reason.identity-mismatch") : reason()}`,
+                  );
                   logger.warn("[archive-management] 永久删除预检失败", {
                     taskId: task.taskId,
                     error,
@@ -221,10 +222,6 @@ export function useArchiveManagement() {
               msg("deletedResult", { title: task.title, count: result.retainedArtifacts }),
             );
             for (const id of result.sessionIds) {
-              clearBrowserRecentVisitsForTask(
-                task.workspaceIdentity?.trim() || task.workspacePath,
-                id,
-              );
               removeTaskState(task.workspacePath, id, task.workspaceIdentity);
             }
           } else {

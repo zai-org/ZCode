@@ -51,6 +51,8 @@ Host/services 观察 CLI/runtime 权威投影，独立于手机订阅与 Rendere
 
 完成/失败沿用一次用户输入执行结束后的会话终态，不要求长期目标整体结束。终态依据会话投影，不直接照搬桌面本地通知对 completedInterrupted 的显示行为。
 
+ZBot 派发的执行不推送，五类事件都跳过，见 [§3.3](#33-zbot-派发的执行不推送)。
+
 初始快照、重连快照只建立基线；历史恢复不生成通知。保留工作区身份隔离，不以同名路径合并远程工作区。不为观察通知启动新 Agent、恢复历史会话或建立第二份业务状态。
 
 同一事实由业务 owner 生成稳定 event_id，重复观察复用该标识。缺少稳定交互或执行标识时忽略，不猜测。多个窗口不得分别制造同一通知。
@@ -65,6 +67,36 @@ Host/services 观察 CLI/runtime 权威投影，独立于手机订阅与 Rendere
 - Main 每事件最多一次 HTTP 尝试，内存去重包含在途及失败尝试；不因超时、断网、切号或响应丢失重放。上报总超时 20 秒（包含设备注册与事件请求），资格查询仍为 5 秒；切号中止旧请求。server 使用 Redis 事件键和上游 dedup_key 幂等。
 - 前三类交互解决仍发送 state=resolved。关闭状态先到不能被迟到的开启事件覆盖。
 - 普通远控 data 仍需配对。桌面只通过 HTTP 上报通知，Relay WebSocket 只承载远控，不携带通知字段或消息。
+
+### 3.3 ZBot 派发的执行不推送
+
+ZBot 把任务派到桌面 ZCode 后，会在自己的对话里报告开始、审批、完成和失败。手机再推会重复。规则：**一次执行由 ZBot 的输入启动，这次执行的五类事件都不推**（含审批、问题、计划确认）。判断单位是“输入”，不是“会话”：
+
+| 场景                                      | 推送 |
+| ----------------------------------------- | ---- |
+| ZBot 建会话，ZBot 发 prompt               | 不推 |
+| ZBot 建的会话，用户在远程控制或桌面续一轮 | 推   |
+| 用户自己的会话，ZBot 续一轮               | 不推 |
+| 用户自己的会话，用户发 prompt             | 推   |
+| 旧 CLI 没有发起方字段                     | 推   |
+
+识别依据是命令信封的 `clientId`。ZBot 的建会话和续发命令，`clientId` 固定以 `zworker-dispatch-` 开头（ZBot 侧已确认）；手机远程控制页面和桌面使用 `client-<uuid>`。前缀常量只在 `@zcode/shared/web-remote-relay` 定义一处。`clientId` 由客户端自报，未鉴权；伪造它只会少推通知，不扩大权限。
+
+```text
+ZBot / 手机远控 envelope{clientId}
+  → Desktop 原样转发（不改写 clientId）
+  → CLI admission：intent.clientId
+  → TurnStarted：control.activeWorks[primaryTurn].clientId
+  → sessions-index summary.activeInputClientId（运行中才有）
+  → Host 观察器：执行标记记录发起方 → 生成事件前判断 → skipped reason=zbot_dispatch
+```
+
+- 唯一事实源是 CLI 的执行投影。Host 不在内存里记“最近一条命令”，因为排队、guide、目标续跑会让最近命令与实际执行的输入不一致。
+- Host 在执行开始时建立执行标记，同时记录发起方。prewarming 阶段可能还没有 activeWorks，所以执行中 summary 出现 `activeInputClientId` 时更新发起方；字段缺失时保留已知值。终态帧已清空 activeWorks，沿用执行中最后一次已知的发起方。
+- 发起方是启动当前 primaryTurn 的输入。guide 插入不改变发起方：用户 guide 进 ZBot 的执行，仍不推。
+- recovery 快照保留运行中会话的发起方。字段缺失（旧 CLI、远程工作区的旧 Agent）按用户输入处理，照常推送。
+- `onRunStarted` 照常转给 Main，只建立账号归属；过滤只发生在 Host 生成事件这一步。侧栏、桌面系统通知和未读不变。
+- 飞书等 IM Bot（`clientId` 前缀 `bot:`）不在本规则内，照常推送。
 
 ## 4. 服务端实现边界
 
@@ -207,23 +239,24 @@ HTTP 401/业务 code=401 按签名错误处理，code=400 为参数错误，code
 
 ### 6.2 验收用例
 
-以下 MP01–MP13 产品语义 accepted。App 业务单测已退役，连接 E2E 的实际范围见 coverage matrix；未验证场景继续保留 planned。
+以下 MP01–MP14 产品语义 accepted。App 业务单测已退役，连接 E2E 的实际范围见 coverage matrix；未验证场景继续保留 planned。
 
-| ID   | 前置与动作                                         | 断言                                                         | 证据                               |
-| ---- | -------------------------------------------------- | ------------------------------------------------------------ | ---------------------------------- |
-| MP01 | 登录账号无设备；随后查询出现有效设备               | 不建立 WS；有资格后可 HTTP 上报，无控制权限                  | HTTP、WS、状态日志                 |
-| MP02 | 已有通知资格，开启再关闭远控                       | 仅远控建立 WS；关闭后 HTTP 通知继续，控制停止                | WS 数量、RPC 拒绝、UI              |
-| MP03 | 依次产生普通问答、权限、计划确认                   | 三类各发送一次，稳定 ID；解决状态阻止未发送提醒              | owner 投影、事件、Push 请求        |
-| MP04 | 一轮成功、最终错误、用户中断、工具重试、子任务结果 | 仅 completedSuccess/error 触发；其他不误推                   | 真实状态转换、网络计数             |
-| MP05 | 手机配对后产生事件，再断开后产生新事件             | 前者跳过且不补发，后者向有效设备推送                         | Relay、API 同步发送、Push 请求     |
-| MP06 | 桌面断网/未就绪时发生事件，恢复或重启              | 不补发；初始/重连快照只建基线                                | 断网时序、请求计数                 |
-| MP07 | server 进程已接纳；Push 网络超时、502、401、400    | 单次发送，不自动重试且 key 不变；401/400 停止；超期不发      | fake upstream、任务记录            |
-| MP08 | 切号、切环境、设备退出与迟到查询结果交错           | 旧结果无效；配置查询后无设备停止，读取错误停止               | 身份、请求与连接代次               |
-| MP09 | 两个窗口/同名远程路径同时观察事件                  | 不串工作区、不重复；后台会话可触发                           | 本地及代表性远程 Host、稳定 ID     |
-| MP10 | 多 Pod、旧连接断开、resolved 先到、状态与下发并发  | 旧连接不清新状态，关闭不被重开；已发通知不承诺撤回           | Redis、并发测试、API 同步发送 日志 |
-| MP11 | 未认证/terminal/伪造收件人/未知版本或 kind         | 越权拒绝；未知业务 ignored，不断开合法连接                   | schema、HTTP 回执、队列计数        |
-| MP12 | 多设备、重复输入、零受理、点击时账号变化、旧客户端 | 原始 user_id/可选 device_ids；上游受理不等于送达；旧协议兼容 | HTTP、手机 UI、旧 schema           |
-| MP13 | 关闭「手机推送通知」后产生事件，再打开后产生新事件 | 关闭期间 open/resolved 都不发 POST；打开后新事件上报，不补发 | 设置文件、dispatch 日志、请求计数  |
+| ID   | 前置与动作                                                                | 断言                                                               | 证据                                       |
+| ---- | ------------------------------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------ |
+| MP01 | 登录账号无设备；随后查询出现有效设备                                      | 不建立 WS；有资格后可 HTTP 上报，无控制权限                        | HTTP、WS、状态日志                         |
+| MP02 | 已有通知资格，开启再关闭远控                                              | 仅远控建立 WS；关闭后 HTTP 通知继续，控制停止                      | WS 数量、RPC 拒绝、UI                      |
+| MP03 | 依次产生普通问答、权限、计划确认                                          | 三类各发送一次，稳定 ID；解决状态阻止未发送提醒                    | owner 投影、事件、Push 请求                |
+| MP04 | 一轮成功、最终错误、用户中断、工具重试、子任务结果                        | 仅 completedSuccess/error 触发；其他不误推                         | 真实状态转换、网络计数                     |
+| MP05 | 手机配对后产生事件，再断开后产生新事件                                    | 前者跳过且不补发，后者向有效设备推送                               | Relay、API 同步发送、Push 请求             |
+| MP06 | 桌面断网/未就绪时发生事件，恢复或重启                                     | 不补发；初始/重连快照只建基线                                      | 断网时序、请求计数                         |
+| MP07 | server 进程已接纳；Push 网络超时、502、401、400                           | 单次发送，不自动重试且 key 不变；401/400 停止；超期不发            | fake upstream、任务记录                    |
+| MP08 | 切号、切环境、设备退出与迟到查询结果交错                                  | 旧结果无效；配置查询后无设备停止，读取错误停止                     | 身份、请求与连接代次                       |
+| MP09 | 两个窗口/同名远程路径同时观察事件                                         | 不串工作区、不重复；后台会话可触发                                 | 本地及代表性远程 Host、稳定 ID             |
+| MP10 | 多 Pod、旧连接断开、resolved 先到、状态与下发并发                         | 旧连接不清新状态，关闭不被重开；已发通知不承诺撤回                 | Redis、并发测试、API 同步发送 日志         |
+| MP11 | 未认证/terminal/伪造收件人/未知版本或 kind                                | 越权拒绝；未知业务 ignored，不断开合法连接                         | schema、HTTP 回执、队列计数                |
+| MP12 | 多设备、重复输入、零受理、点击时账号变化、旧客户端                        | 原始 user_id/可选 device_ids；上游受理不等于送达；旧协议兼容       | HTTP、手机 UI、旧 schema                   |
+| MP13 | 关闭「手机推送通知」后产生事件，再打开后产生新事件                        | 关闭期间 open/resolved 都不发 POST；打开后新事件上报，不补发       | 设置文件、dispatch 日志、请求计数          |
+| MP14 | ZBot 建会话并发 prompt；用户在该会话续一轮；ZBot 在用户会话续一轮；旧 CLI | ZBot 启动的执行五类事件都不推；用户启动的执行照常推；旧 CLI 照常推 | Host `reason=zbot_dispatch` 日志、请求计数 |
 
 测试先行：Go 适配器/Redis/同步发送测试，再实现产品代码；App 侧不新增业务单测，协议与状态行为由对应桌面/手机 E2E 验证。E2E 先进入 manual-review/pending，不直接宣称转正或加入 CI。代表性远程工作区测试不替代所有 SSH/WSL/Docker 真机组合。
 
@@ -239,6 +272,8 @@ HTTP 401/业务 code=401 按签名错误处理，code=400 为参数错误，code
 
 设置 → 通用 →「手机推送通知」，位于「通知声音」下方，仅桌面端显示。只控制本机 offline push 上报，不影响远控 WebSocket、桌面系统通知和其他桌面。
 
+说明文案：「任务完成、失败或需要确认时，会推送到已登录此账户的手机端 App。」不点名手机 App 的产品名称，避免 App 改名后文案失效。
+
 - 唯一数据源是 AppSettings `mobilePushEnabled`，默认 `true`，存本机设置文件，不同步到其他设备。不与「任务通知」联动。
 - Main 在 `send()` 同步完成资格、run owner、去重后，在已有的异步设置读取中同时取得 locale 与开关；值为 `false` 时记录 `dispatch skipped reason=user_disabled`，不发请求。设置读取等待写队列，切换后的下一个事件读到新值，Main 不缓存副本。
 - 关闭时 open 和 resolved 都不上报。resolved 只在 server 写 24 小时已解决标记，用于抑制乱序到达的 open；关闭期间没有 open，标记无意义。已在 server 处理中的 open 不撤回。
@@ -250,6 +285,7 @@ HTTP 401/业务 code=401 按签名错误处理，code=400 为参数错误，code
 - Host 复用 WindowHostSessionsIndexObserver，只从 online delta 生成事件；initial/recovery 不触发。当前读取 summary 的单个 pendingInteraction；不能识别或不出现在摘要中的交互忽略，不声称覆盖摘要外的全部并发阻塞。
 - workspace_id 为 workspace identity/path 的 SHA-256，避免上报本地绝对路径。Host 在实时进入 running/prewarming 时，以权威 lastActivityAt 建立执行标记；Main 将此标记绑定当前账号，后续事件必须匹配；切号或切环境立即清除，同账号重复登录通知只刷新资格、不清除。Main 在事件到达时同步确认 owner 与去重，之后才异步读取 locale。recovery 快照保留仍在 running/prewarming 的 session 标记，其余及删除的 session 清除。该字段是推送归属标记，不冒充 CLI turnId。冷快照中已运行的任务没有本次账号绑定的开始事实，因此其通知忽略，直到观察到新一轮实时开始。
 - 终态仅从 running/prewarming 转入 completedSuccess/error 触发；不修改桌面原有系统通知。
+- 执行标记同时保存发起方 `clientId`；发起方是 ZBot 派发时，该执行的事件记录 `event skipped reason=zbot_dispatch`，不调用 onNotification（§3.3）。
 - `mobile-event-push.test.ts` 为 manual-review/pending；验证自动 HTTP 资格查询不建立 WS，开启远控建立 WS，关闭后释放 WS 且仍具备 HTTP 通知资格。
 - 五类分类、HTTP 上报、Host 在线 delta、账号代次、Go 签名和 Redis fencing 由定向测试覆盖。真实移动设备、实际 agent-im、所有远程工作区组合及手机点击全链路尚未验证；本次未修改原生手机的通知点击实现。
 

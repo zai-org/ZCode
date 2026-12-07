@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SessionId } from "@zcode/contracts";
 import { SqliteSessionStore } from "../../adapters/src/storage/session-store/sqlite-session-store.js";
@@ -74,6 +75,120 @@ async function setup() {
   return { root, dbPath, db, store, dir, host, busy, execute };
 }
 describe("归档永久删除执行面", () => {
+  it.each([false, true])(
+    "Windows Source legacy wire directory and pre-upgrade receipt (admitted=%s)",
+    async (admitted) => {
+      const { host, db } = await setup();
+      const workspacePath = "/C:/work/project";
+      const workspaceIdentity = "remote:ssh:example.test:22:dev:/C:/work/project";
+      db.prepare("update session set directory=?,workspace_id=? where id='root'").run(
+        workspacePath,
+        workspaceIdentity,
+      );
+      if (admitted)
+        db.prepare(
+          "insert into session_purge(session_id,root_id,operation_id,retained_artifacts,workspace_path,workspace_identity,state) values('root','root','op','[]',?,?,'deleting')",
+        ).run(workspacePath, workspaceIdentity);
+      const original = Object.getOwnPropertyDescriptor(process, "platform")!;
+      try {
+        Object.defineProperty(process, "platform", { value: "win32" });
+        for (const workspace of [
+          { workspacePath: "/D:/work/project", workspaceIdentity },
+          { workspacePath, workspaceIdentity: "remote:ssh:other:22:dev:/C:/work/project" },
+        ]) {
+          await expect(previewSessionDeletionWith(host, { ...params, workspace })).rejects.toThrow(
+            "identity-mismatch",
+          );
+          const attempt = executeSessionDeletionWith(host, {
+            ...params,
+            workspace,
+            revision: "any",
+            operationId: "op",
+          });
+          if (admitted) await expect(attempt).rejects.toThrow("identity-mismatch");
+          else await expect(attempt).resolves.toMatchObject({ status: "blocked" });
+        }
+        const item = { ...params, workspace: { workspacePath, workspaceIdentity } };
+        const { revision } = await previewSessionDeletionWith(host, item);
+        if (admitted) {
+          host.busy = () => true;
+          await expect(
+            executeSessionDeletionWith(host, { ...item, revision, operationId: "op" }),
+          ).resolves.toMatchObject({ status: "incomplete", reason: "running" });
+          host.busy = () => false;
+        }
+        expect(
+          (await executeSessionDeletionWith(host, { ...item, revision, operationId: "op" })).status,
+        ).toBe("deleted");
+      } finally {
+        Object.defineProperty(process, "platform", original);
+      }
+    },
+  );
+  it.each([false, true])("worktree 归属、跨项目/设备拒绝和续删（旧记录=%s）", async (legacy) => {
+    const { root, host, store, db } = await setup();
+    const project = join(root, "repo");
+    const wt = join(root, ".zcode", "worktrees", "abcd", "repo");
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: root });
+    git("init", "-q", project);
+    git(
+      "-C",
+      project,
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "--allow-empty",
+      "-qm",
+      "init",
+    );
+    git("-C", project, "worktree", "add", "--detach", wt);
+    host.env = { ZCODE_DATA_BASE_DIR: root };
+    await writeFile(join(wt, "work.txt"), "keep");
+    const session = (await store.getSession("root" as SessionId))!;
+    await store.createSession({
+      ...session,
+      directory: wt,
+      ownerProjectPath: legacy ? undefined : project,
+    });
+    if (!legacy) {
+      // Later persistence may only know the execution cwd; it cannot replace the original owner.
+      const saved = await store.createSession({ ...session, directory: wt, ownerProjectPath: wt });
+      expect(saved.ownerProjectPath).toBe(project);
+    }
+    const item = { ...params, workspace: { workspacePath: project } };
+    for (const workspace of [
+      { workspacePath: join(root, "another") },
+      { workspacePath: project, workspaceIdentity: "remote:other" },
+    ]) {
+      await expect(previewSessionDeletionWith(host, { ...item, workspace })).rejects.toThrow(
+        "identity-mismatch",
+      );
+      await expect(
+        executeSessionDeletionWith(host, {
+          ...item,
+          workspace,
+          revision: "any",
+          operationId: "op",
+        }),
+      ).resolves.toMatchObject({ status: "blocked", reason: "identity-mismatch" });
+    }
+    if (!legacy) git("-C", project, "worktree", "remove", "--force", wt);
+    const { revision } = await previewSessionDeletionWith(host, item);
+    const execute = () =>
+      executeSessionDeletionWith(host, { ...item, revision, operationId: "op" });
+    expect((await execute()).status).toBe("deleted");
+    if (legacy) {
+      expect(await readFile(join(wt, "work.txt"), "utf8")).toBe("keep");
+      git("-C", project, "worktree", "remove", "--force", wt);
+    }
+    expect((await execute()).status).toBe("deleted");
+    db.prepare("update session set directory=? where id='fork'").run(wt);
+    await expect(previewSessionDeletionWith(host, { ...item, sessionId: "fork" })).rejects.toThrow(
+      "identity-mismatch",
+    );
+  });
   it("保留 fork 和引用文件，物理删除正文，重复请求返回已完成", async () => {
     const { root, host, store, dir, execute, db } = await setup();
     // 用真实正文验证行级清理，不能只以 getSession 隐藏了记录作为永久删除证据。

@@ -413,6 +413,13 @@ non-retryable failures, and exhausted recovery budget remain terminal.
 Text overlap/dedupe is a later UX enhancement, not the first safe recovery
 mechanism.
 
+Repetition-loop detection（`../loop/model-anomaly-fallbacks.md` §5）reuses this path and the one in
+"Provider Failure After Tool Result Commit": the detector raises `ModelRepetitionLoopError`
+(`retryable = true`) from the stream callbacks, and the step hands it to `recoverFromModelFailure` like a
+transient stream failure. Tool-argument deltas count as discarded tail bytes together with reasoning and
+text, so a loop inside a tool call's arguments with no visible text still recovers. It skips the
+execution-selection fallback check, and its own resend budget (default 2 per model request) sits on top of
+the stream recovery budget.
 ## Recovery Events
 
 Add provider-neutral events before implementation:

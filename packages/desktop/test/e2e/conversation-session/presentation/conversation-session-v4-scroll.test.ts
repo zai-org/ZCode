@@ -4,7 +4,7 @@
 // ② 顶部历史可达——scrollTop=0 后最早的行在 DOM 中可见（虚拟窗口正确回填）；
 // ③ 上滚不被流式拉回——turn2 慢流期间用户停留在顶部，scrollTop 不被增量拽回底部；
 // ④ 回到底部按钮——解除跟随后出现，点按恢复跟随并贴底。
-// ⑤ 快速滚动边缘——深浅主题均由固定视口裁剪，输入框下方留白不出现消息。
+// ⑤ 快速滚动边缘——深浅主题均保留输入框阴影空间，底部留白遮住消息。
 // 原 L1 锚定状态机单测已退役；本 spec 只证明上述产品场景，不代表完整状态空间覆盖。
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -98,9 +98,16 @@ describe("v4 M5④ 门禁：长会话虚拟滚动", () => {
       expect(new Set(frames.map((frame) => Math.round(frame.scrollTop))).size).toBeGreaterThan(1);
       for (const frame of frames) {
         expect(frame.mask).toBe("none");
-        expect(Math.abs(frame.bottomGap - 16)).toBeLessThanOrEqual(1);
+        expect(frame.scrollbarWidth).toBe("thin");
+        expect(Math.abs(frame.composerLeft - 16 - frame.navigationInset)).toBeLessThanOrEqual(1);
+        expect(Math.abs(frame.composerRight - 16 - frame.navigationInset)).toBeLessThanOrEqual(1);
+        expect(Math.abs(frame.flowLeft - frame.composerLeft)).toBeLessThanOrEqual(1);
+        expect(Math.abs(frame.flowRight - frame.composerRight)).toBeLessThanOrEqual(1);
+        expect(Math.abs(frame.bottomGap)).toBeLessThanOrEqual(1);
+        expect(Math.abs(frame.shadowSpace - 16)).toBeLessThanOrEqual(1);
         expect(Math.abs(frame.dockBottomOffset)).toBeLessThanOrEqual(1);
         expect(frame.messageInGap).toBe(false);
+        expect(frame.lowerCornersCovered).toBe(true);
       }
     }
 
@@ -208,9 +215,18 @@ describe("v4 M5④ 门禁：长会话虚拟滚动", () => {
 interface ScrollEdgeFrame {
   scrollTop: number;
   mask: string;
+  scrollbarWidth: string;
+  gutterWidth: number;
+  flowLeft: number;
+  flowRight: number;
+  composerLeft: number;
+  composerRight: number;
+  navigationInset: number;
   bottomGap: number;
+  shadowSpace: number;
   dockBottomOffset: number;
   messageInGap: boolean;
+  lowerCornersCovered: boolean;
 }
 
 type ScrollEdgeTraceWindow = Window & { __finishScrollEdgeTrace?: () => ScrollEdgeFrame[] };
@@ -226,14 +242,49 @@ async function startScrollEdgeTrace() {
     const capture = () => {
       const rect = scroll.getBoundingClientRect();
       const root = scroll.parentElement!.getBoundingClientRect();
+      const turn = message.querySelector<HTMLElement>("section[data-turn-key]")!;
+      const turnRect = turn.getBoundingClientRect();
+      const turnStyle = getComputedStyle(turn);
+      const composer = dock.querySelector("[data-composer-layout]")!.getBoundingClientRect();
+      const backdrop = getComputedStyle(dock, "::after");
+      const dockRect = dock.getBoundingClientRect();
+      const cover = {
+        left: dockRect.left + parseFloat(backdrop.left),
+        right: dockRect.right - parseFloat(backdrop.right),
+        top: dockRect.top + parseFloat(backdrop.top),
+        bottom: dockRect.bottom - parseFloat(backdrop.bottom),
+      };
       frames.push({
+        // 遮挡必须覆盖两侧下圆角及底部留白，且有实际绘制的背景；仅命中透明容器不算遮挡。
+        lowerCornersCovered:
+          cover.left <= composer.left &&
+          cover.right >= composer.right &&
+          cover.top <= composer.top + composer.height / 2 + 1 &&
+          cover.bottom >= composer.bottom + 15 &&
+          backdrop.content !== "none" &&
+          backdrop.backgroundImage.includes("linear-gradient"),
+        flowLeft: turnRect.left + parseFloat(turnStyle.paddingLeft) - root.left,
+        flowRight: root.right - turnRect.right + parseFloat(turnStyle.paddingRight),
+        composerLeft: composer.left - root.left,
+        composerRight: root.right - composer.right,
+        navigationInset: scroll.parentElement
+          ?.querySelector("nav")
+          ?.checkVisibility({ visibilityProperty: true })
+          ? 32
+          : 0,
         scrollTop: scroll.scrollTop,
         mask: getComputedStyle(message).maskImage,
+        scrollbarWidth: getComputedStyle(scroll).scrollbarWidth,
+        gutterWidth: scroll.offsetWidth - scroll.clientWidth,
         bottomGap: root.bottom - rect.bottom,
+        shadowSpace:
+          rect.bottom -
+          dock.querySelector("[data-composer-layout]")!.getBoundingClientRect().bottom,
         dockBottomOffset: rect.bottom - dock.getBoundingClientRect().bottom,
-        messageInGap: document
-          .elementsFromPoint(rect.x + rect.width / 2, root.bottom - 8)
-          .some((element) => message.contains(element)),
+        // 留白已移入 dock；最上层必须挡住正文，不能把被遮住的消息误认为穿透。
+        messageInGap: message.contains(
+          document.elementFromPoint(rect.x + rect.width / 2, root.bottom - 8),
+        ),
       });
       frameId = requestAnimationFrame(capture);
     };

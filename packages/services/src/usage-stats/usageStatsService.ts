@@ -81,6 +81,7 @@ export function createUsageStatsService(
   }
 
   return {
+    getCodingPlanCredits: (request) => quotaProvider.getCodingPlanCredits(request),
     async getAppUsageSnapshot(request: AppUsageRequest): Promise<AppUsageSnapshot> {
       // App Usage 现读取 agent 数据库真实统计（model_usage/turn_usage/tool_usage），
       // 经 ZCode Protocol usage/stats 取回。不再读本地 session JSON 估算。

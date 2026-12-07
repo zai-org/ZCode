@@ -54,6 +54,20 @@
       "syntheticReason": "固定 assistant 文本中的动态随机端口 URL，稳定验证卡片投影和 Browser side pane。"
     },
     {
+      "id": "assistant-preview-cards-url-boundary",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "固定 assistant 文本中网址紧跟各类标点和非本机主机名的写法，稳定验证卡片识别边界，不评估模型生成质量。"
+    },
+    {
+      "id": "assistant-preview-cards-url-mixed",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "固定 assistant 文本中网址紧跟各类标点和非本机主机名的写法，稳定验证卡片识别边界，不评估模型生成质量。"
+    },
+    {
       "id": "assistant-preview-cards-interrupted",
       "kind": "main",
       "source": "synthetic",

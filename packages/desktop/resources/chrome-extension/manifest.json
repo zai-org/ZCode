@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "__MSG_extensionName__",
+  "short_name": "ZCode",
+  "description": "__MSG_extensionDescription__",
+  "version": "0.1.3",
+  "default_locale": "en",
+  "minimum_chrome_version": "125",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0/YHnQ+v6iLr+PmM13Fyt1090NsMpBIDsxEzxOS1YTylpl8r1jRIb6ZPfFfCVVjBDRAlJvccPuIyOd0oaeDXmRpxhjON8/q2XkZt3yTGKt+WNomrB7J8tkc2k+KBKCmB+kFATfq1FdarhbFp2WW9cUgkk9fySQ5q+K4kSteKbnyA/y/49lW5V7QyDMxz2marfVlpKnGPZPhvKMVZ/jFGKBlrFYkMPiD1lh9fNmEucAEtv3TG/k2oDe+7XjbtN1zVKjY5qgxPoxm+qMnQi7Xc+v2vX+TPC/RA83PsqulxtlW5yvn3Ne3jPhaS8qrXlj1Q97X9/jQ1Un7lK4FUDdcvIwIDAQAB",
+  "permissions": ["debugger", "tabs", "tabGroups", "storage", "alarms"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": {
+    "service_worker": "service-worker.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "__MSG_extensionName__",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/action16.png",
+      "24": "icons/action24.png",
+      "32": "icons/action32.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

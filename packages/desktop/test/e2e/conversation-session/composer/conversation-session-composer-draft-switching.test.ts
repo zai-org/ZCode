@@ -10,11 +10,17 @@ import {
   waitForV4ComposerText,
   waitForV4UserMessageContaining,
   setV4ComposerText,
+  getV4ComposerText,
 } from "#e2e/helpers/v4-conversation";
 import { waitForVisibleAttachmentNames } from "#e2e/helpers/conversation-session-composer-prefill";
 import { getV4ComposerDraftScopeSnapshot } from "#e2e/helpers/conversation-session-store";
 
 import { startDraftFromProject } from "#e2e/helpers/project-sidebar";
+
+import {
+  openLatestV4UserQueryEditInComposer,
+  clickV4ComposerEditCancel,
+} from "#e2e/helpers/v4-composer-edit";
 
 interface DraftExpectation {
   attachmentFilenames: string[];
@@ -80,6 +86,41 @@ describe("会话区 composer 草稿切换保留 E2E", () => {
     await waitForComposerDraftVisible(null, unsentDraft);
     await assertComposerDraftScope(completedTaskId, completedDraft);
     await assertComposerDraftScope(runningTaskId, runningDraft);
+
+    // CR-01：旧正文仍在编辑器时扣住恢复帧，输入不能让旧正文被认作目标会话草稿。
+    await holdDraftRestoreFrames();
+    try {
+      await selectV4TaskById(completedTaskId);
+      await appendComposerInput("_AFTER_SWITCH");
+      await releaseDraftRestoreFrames();
+      const changed = { ...completedDraft, text: `${completedDraft.text}_AFTER_SWITCH` };
+      await waitForComposerDraftScope(completedTaskId, changed);
+      await waitForV4ComposerText(changed.text, "跨 scope 输入混入旧草稿");
+      await assertComposerDraftScope(null, unsentDraft);
+      await undoComposerInput();
+      await browser.waitUntil(async () => (await getV4ComposerText()) !== changed.text);
+      expect(await getV4ComposerText()).not.toContain(unsentDraft.text);
+      await undoComposerInput();
+      expect(await getV4ComposerText()).not.toContain(unsentDraft.text);
+      await setV4ComposerText(completedDraft.text);
+      await waitForComposerDraftScope(completedTaskId, completedDraft);
+
+      await holdDraftRestoreFrames();
+      await openLatestV4UserQueryEditInComposer();
+      await appendComposerInput("_AFTER_EDIT");
+      await releaseDraftRestoreFrames();
+      await waitForV4ComposerText(`${completedPrompt}_AFTER_EDIT`, "编辑态混入原草稿正文");
+      await undoComposerInput();
+      await browser.waitUntil(
+        async () => (await getV4ComposerText()) !== `${completedPrompt}_AFTER_EDIT`,
+      );
+      expect(await getV4ComposerText()).not.toContain(completedDraft.text);
+      await clickV4ComposerEditCancel();
+      await waitForV4ComposerText(completedDraft.text, "取消编辑没有恢复原草稿");
+      await assertComposerDraftScope(null, unsentDraft);
+    } finally {
+      await releaseDraftRestoreFrames();
+    }
   });
 });
 
@@ -227,4 +268,54 @@ async function assertTaskStillRunningOrSettled(taskId: string) {
   const snapshot = await getV4ConversationState();
   expect(snapshot.taskId).toBe(taskId);
   expect(["streaming", "idle"]).toContain(snapshot.state);
+}
+
+async function holdDraftRestoreFrames() {
+  await browser.execute(() => {
+    const target = window as typeof window & { __releaseScopeRestore?: () => void };
+    const raf = window.requestAnimationFrame.bind(window);
+    const cancel = window.cancelAnimationFrame.bind(window);
+    const frames = new Map<number, FrameRequestCallback>();
+    let next = -1;
+    window.requestAnimationFrame = (callback) => {
+      // 桌面生产构建会压缩函数名，不能按 applyDraft 名称过滤；只在切换输入窗口扣住 RAF。
+      const id = next--;
+      frames.set(id, callback);
+      return id;
+    };
+    window.cancelAnimationFrame = (id) => {
+      if (!frames.delete(id)) cancel(id);
+    };
+    target.__releaseScopeRestore = () => {
+      window.requestAnimationFrame = raf;
+      window.cancelAnimationFrame = cancel;
+      for (const callback of frames.values()) callback(performance.now());
+      delete target.__releaseScopeRestore;
+    };
+  });
+}
+
+async function releaseDraftRestoreFrames() {
+  await browser.execute(() => {
+    (window as typeof window & { __releaseScopeRestore?: () => void }).__releaseScopeRestore?.();
+  });
+}
+
+async function appendComposerInput(text: string) {
+  await browser.execute(() => {
+    const input = document.querySelector<HTMLElement>('[data-testid="v4-composer-input"]')!;
+    input.focus();
+    const range = document.createRange();
+    range.selectNodeContents(input);
+    range.collapse(false);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+  await browser.keys(text);
+}
+
+async function undoComposerInput() {
+  const mac = await browser.execute(() => /Mac/.test(navigator.platform));
+  await browser.keys([mac ? "Meta" : "Control", "z"]);
 }

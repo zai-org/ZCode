@@ -231,6 +231,59 @@ describe("BigModel Coding Plan 官网 webview 支付完成 E2E", () => {
       "oauth:bigmodel:access_token": null,
       "oauth:zai:access_token": null,
     });
+    // 复现官网 hydration：清理旧凭据的异步操作尚未返回时，主 frame 做页内导航。
+    await browser.execute(() => {
+      const webview = document.querySelector(
+        '[data-testid="coding-plan-embedded-webview"]',
+      ) as HTMLElement & {
+        executeJavaScript(code: string, gesture?: boolean): Promise<unknown>;
+        reload(): void;
+      };
+      const execute = webview.executeJavaScript.bind(webview);
+      const probe = ((window as any).__embeddedNavigationProbe = { navigated: false });
+      webview.executeJavaScript = async (code, gesture) => {
+        const result = await execute(code, gesture);
+        if (
+          !probe.navigated &&
+          code.includes("localStorage.removeItem") &&
+          !code.includes("localStorage.setItem")
+        ) {
+          await new Promise<void>((resolve, reject) => {
+            webview.addEventListener(
+              "did-navigate-in-page",
+              () => {
+                probe.navigated = true;
+                resolve();
+              },
+              { once: true },
+            );
+            void execute('history.replaceState(history.state, "", location.href)', true).catch(
+              reject,
+            );
+          });
+        }
+        return result;
+      };
+      webview.reload();
+    });
+    try {
+      await browser.waitUntil(
+        () => browser.execute(() => (window as any).__embeddedNavigationProbe.navigated),
+        { timeout: 10000, timeoutMsg: "未触发真实页内导航" },
+      );
+      await browser.waitUntil(
+        async () =>
+          (await readCodingPlanWebviewLocalStorage(["zcodejwttoken"])).zcodejwttoken ===
+          "e2e-cn-zcode-jwt",
+        { timeout: 10000, timeoutMsg: "页内导航取消了当前登录注入" },
+      );
+    } finally {
+      await browser.execute(() => {
+        const webview = document.querySelector('[data-testid="coding-plan-embedded-webview"]')!;
+        delete (webview as any).executeJavaScript;
+        delete (window as any).__embeddedNavigationProbe;
+      });
+    }
     // 模拟旧无 revision 的会话在异步读取期间被另一进程升级，旧 JWT 不能注入。
     await browser.execute(async (triggerId) => {
       const element = document.querySelector(`[data-testid="${triggerId}"]`)!;

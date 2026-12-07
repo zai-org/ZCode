@@ -232,6 +232,84 @@ describe("SessionsIndexProjection 黄金测试（L1）", () => {
     }).success).toBe(false);
   });
 
+  it("activeInputClientId：执行中透传启动输入的 clientId，执行结束后缺席，并参与判等", () => {
+    const events = buildEvents("s-origin", (push) => {
+      push(SessionEventType.SessionCreated, {
+        mode: "default",
+        contextWindow: 200_000,
+      });
+      push(
+        SessionEventType.TurnStarted,
+        {
+          turnNumber: 1,
+          input: "hi",
+          inputId: "query-1",
+          intent: { sourceCommandId: "query-1", clientId: "zworker-dispatch-abc" },
+        },
+        "t1",
+      );
+    });
+    const projection = projectionFor("s-origin", events);
+    expect(projection.getSnapshot().control.activeWorks[0]).toMatchObject({
+      kind: "primaryTurn",
+      clientId: "zworker-dispatch-abc",
+    });
+    const index = new SessionsIndexProjection("ws-1", "epoch-1");
+    const extra = { createdAt: 1, lastActivityAt: 2 };
+    expect(index.upsertFromConversation(projection.getSnapshot(), extra)[0]).toMatchObject({
+      op: "session.upserted",
+      session: { phase: "running", activeInputClientId: "zworker-dispatch-abc" },
+    });
+
+    const [completed] = buildEvents("s-origin", (push) =>
+      push(
+        SessionEventType.TurnComplete,
+        {
+          response: "done",
+          tokenCount: 0,
+          toolCallCount: 0,
+          duration: 0,
+          resultType: "success",
+          historyRoundCount: 1,
+        },
+        "t1",
+      ),
+    );
+    projection.applyEvent(completed!);
+    const [ended] = index.upsertFromConversation(projection.getSnapshot(), extra);
+    expect(ended).toMatchObject({ op: "session.upserted", session: { phase: "completedSuccess" } });
+    expect(ended?.op === "session.upserted" && ended.session).not.toHaveProperty(
+      "activeInputClientId",
+    );
+
+    // 只有发起方变化（其余字段不变）也必须产帧，否则 Host 读不到新执行的发起方。
+    const base = projection.getSnapshot();
+    const withOrigin = (clientId: string) => ({
+      ...base,
+      control: {
+        ...base.control,
+        activeWorks: [{ kind: "primaryTurn" as const, clientId, startedAt: 1 }],
+      },
+    });
+    expect(index.upsertFromConversation(withOrigin("client-a"), extra)).toHaveLength(1);
+    expect(index.upsertFromConversation(withOrigin("client-b"), extra)[0]).toMatchObject({
+      session: { activeInputClientId: "client-b" },
+    });
+    // 非 primaryTurn 的工作不提供发起方。
+    expect(
+      deriveSessionSummary(
+        {
+          ...base,
+          control: {
+            ...base.control,
+            activeWorks: [{ kind: "goalVerifier" as const, clientId: "x", startedAt: 1 }],
+          },
+        },
+        { workspaceId: "ws-1", ...extra },
+      ),
+    ).not.toHaveProperty("activeInputClientId");
+  });
+
   it("hasBackgroundWork：有 running 后台任务时为 true", () => {
     const events = buildEvents("s2", (push) => {
       push(SessionEventType.SessionCreated, {

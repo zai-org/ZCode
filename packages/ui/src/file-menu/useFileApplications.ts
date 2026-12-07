@@ -4,6 +4,11 @@ import { usePlatform } from "@/hooks/usePlatform.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { toast } from "@/components/ui/toast.js";
 import { logger } from "@/logger.js";
+import {
+  predictedFileApplicationCount,
+  readCachedFileApplications,
+  writeCachedFileApplications,
+} from "@/file-menu/fileApplicationCache.js";
 
 export function useFileApplications(target: FileApplicationTarget | null, isRemote = false) {
   const platform = usePlatform();
@@ -43,25 +48,38 @@ export function useFileApplications(target: FileApplicationTarget | null, isRemo
     const currentTarget = targetRef.current;
     if (!available || !currentTarget || !getFileApplications) return;
     const id = ++request.current;
-    setState({ key, apps: [], loading: true });
+    // 同一文件再次打开：先用缓存直接出完整列表，后台刷新。
+    // 以前每次打开都清空成「加载中」一行，结果回来后下方菜单项整体下移，用户正好点错。
+    const cached = readCachedFileApplications(currentTarget);
+    setState((previous) => ({
+      key,
+      apps: cached ?? (previous.key === key ? previous.apps : []),
+      loading: !cached && !(previous.key === key && previous.apps.length > 0),
+    }));
     try {
       const apps = await getFileApplications(currentTarget);
+      const sorted = [...apps].sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
+      writeCachedFileApplications(currentTarget, sorted);
       if (request.current !== id || currentKey.current !== key) return;
-      setState({
-        key,
-        apps: [...apps].sort((a, b) => Number(b.isDefault) - Number(a.isDefault)),
-        loading: false,
-      });
+      setState({ key, apps: sorted, loading: false });
     } catch (error) {
       if (request.current !== id || currentKey.current !== key) return;
-      setState({ key, apps: [], loading: false });
+      setState((previous) => ({
+        key,
+        apps: previous.key === key ? previous.apps : [],
+        loading: false,
+      }));
       logger.warn("[FileApplications] 获取系统关联应用失败", {
         path: currentTarget.path,
         error: String(error),
       });
     }
   }, [available, key, getFileApplications]);
-  const apps = state.key === key && available ? state.apps : [];
+  const apps = !available
+    ? []
+    : state.key === key
+      ? state.apps
+      : (readCachedFileApplications(target) ?? []);
   const defaultApplication = apps.find((app) => app.isDefault) ?? null;
   const open = useCallback(
     async (app: FileApplicationInfo) => {
@@ -111,6 +129,8 @@ export function useFileApplications(target: FileApplicationTarget | null, isRemo
     defaultApplication,
     openDefault,
     loading: state.key === key && available && state.loading,
+    /** 查询中占位行按同类型文件上次的候选数预留。 */
+    predictedCount: predictedFileApplicationCount(target),
     load,
     open,
   };

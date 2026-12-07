@@ -1,5 +1,5 @@
 import { resolveDeferredToolCall } from "../../tool/deferred-call.js";
-import type { ToolSearchExecutionContext } from "@zcode/contracts";
+import { providerReplayPartMetadata, type ToolSearchExecutionContext } from "@zcode/contracts";
 import { TurnMachineImpl, createPartId } from "../deps.js";
 import type {
   MessageId,
@@ -60,6 +60,9 @@ export function createStreamingToolCoordinator(
   const acceptedToolCalls = new Map<string, { call: ToolCall; error?: Error }>();
   let discardedReasoningBytes = 0;
   let discardedTextBytes = 0;
+  // 工具参数增量只用于判断「是否有未提交的 assistant tail」：参数里陷入重复循环时（多为 Write 的
+  // content），正文和思考可能都是空的，不计入会让 recovery 误判为无内容可丢弃而直接失败。
+  let discardedToolInputBytes = 0;
 
   const abortOnTurnCancel = () => abortController.abort();
   state.turnAbortSignal.addEventListener("abort", abortOnTurnCancel, { once: true });
@@ -203,6 +206,10 @@ export function createStreamingToolCoordinator(
       discardedTextBytes += new TextEncoder().encode(text).byteLength;
     },
 
+    recordToolInputDelta(text: string) {
+      discardedToolInputBytes += new TextEncoder().encode(text).byteLength;
+    },
+
     async recoverFromModelFailure(
       error: unknown,
       assistantCreatedAt: number,
@@ -221,6 +228,7 @@ export function createStreamingToolCoordinator(
           assistantCreatedAt,
           discardedReasoningBytes,
           discardedTextBytes,
+          discardedToolInputBytes,
           error,
           options: recoveryEventOptions,
           runtime,
@@ -344,9 +352,16 @@ async function executeDuringStream(
           callID: toolCall.id,
           ...(toolCall.blockIndex !== undefined ? { blockIndex: toolCall.blockIndex } : {}),
           tool: toolCall.name,
-          metadata: toolCall.modelCallWrapper
-            ? { modelCallWrapper: toolCall.modelCallWrapper }
-            : undefined,
+          // 没有 wrapper 和 Gemini 签名时保持 undefined，已有协议写入内容不变。
+          metadata:
+            toolCall.modelCallWrapper || toolCall.providerReplay
+              ? {
+                  ...(toolCall.modelCallWrapper
+                    ? { modelCallWrapper: toolCall.modelCallWrapper }
+                    : {}),
+                  ...providerReplayPartMetadata(toolCall.providerReplay),
+                }
+              : undefined,
           state: {
             status: "running",
             input,

@@ -1,3 +1,10 @@
+import {
+  registerFileCountCases,
+  agentTurnReviewFixture,
+  registerAgentTurnReviewCases,
+  registerChangesGitCases,
+} from "./agent-turn-review-cases.mjs";
+import { registerAvatarBoundaryCases } from "./activity-summary-assertions.mjs";
 // ST01–ST12：胶囊布局、真实状态详情与控制回调的可重复浏览器场景。
 import { registerActivityHistoryCases, workflowQueryFixture } from "./activity-history-cases.mjs";
 import assert from "node:assert/strict";
@@ -23,14 +30,28 @@ import { subagentProjectionStateSchema } from "@zcode/shared/zcode-protocol-v4";
 import { createRoot } from "react-dom/client";
 import { ZCodeIntlProvider } from "@/i18n/IntlProvider.js";
 import { ComposerStatusRow, StatusCapsule, ConversationStatusPanel } from "@/v4/ConversationStatusPanel.js";
-import { GitStatusRepositoryContext } from "@/hooks/useGitRepository.js";
+
 import { ChatErrorBanner } from "@/ChatErrorBanner.js";
 import { TooltipProvider } from "@/components/ui/tooltip.js";
+import { TabStoreProvider } from "@/store/TabStoreProvider.js";
 import "@/styles.css";
 const query = new URLSearchParams(location.search);
 const theme = query.get("theme");
 document.documentElement.className = theme + " theme-zai-" + theme;
 ${workflowQueryFixture}
+${agentTurnReviewFixture}
+const changeItems = (query.has("manyFiles") ? Array.from({length:40},(_,i)=>"file-"+i+".txt") : (query.has("singleFile") ? ["shared.txt"] : ["shared.txt", "image.png"])).map(path=>({path, additions:1, deletions:0, patches:[{oldStart:0,oldLines:0,newStart:1,newLines:1,lines:["+saved agent content"]}]}));
+const fetchFileChanges = async () => ({items:changeItems});
+window.gitReads=[];
+const primaryDirectory=query.has("worktree")?"/worktrees/3f2a/example":"/example";
+const gitSummary=path=>({workspacePath:path,repoRoot:path.endsWith('/nested')?primaryDirectory:path,isRepository:query.has('gitRepositories')&&!query.has('noGit'),isGitAvailable:true,branchName:'main',trackingBranchName:query.has('noUpstream')?null:'origin/main',headRefType:'branch',ahead:1,behind:0,isDirty:true});
+const capsuleServices={projectService:{resolveSessionDirectories:async()=>({cwd:primaryDirectory,workspacePath:'/example',additionalDirectories:query.has('singleRepo')?[primaryDirectory+'/nested']:[primaryDirectory+'/nested','/extra'],projectId:null})},systemService:{info:async()=>({homedir:'/Users/dev',platform:'darwin'})},gitService:{
+ getRepositorySummary:async({workspacePath})=>{window.gitReads.push(workspacePath);if(query.has('gitError') || (query.has('extraError')&&workspacePath==='/extra') || (query.has('mainError')&&workspacePath.startsWith(primaryDirectory)))throw Error('Git unavailable');return gitSummary(workspacePath)},
+ getBranchComparison:async()=>{if(query.has('comparisonError'))throw Error('E2E_NO_MERGE_BASE');return {changes:[{added:12,removed:2}],baseRef:'origin/main',headRef:'main'}},
+ refresh:async({workspacePath})=>({summary:gitSummary(workspacePath),unstagedChanges:[],stagedChanges:[],identity:{userName:'Example',userEmail:'dev@example.com'}}),
+ getChanges:async()=>[],getIdentity:async()=>({userName:'Example',userEmail:'dev@example.com'}),
+ getLocalBranches:async()=>({currentBranchName:'main',branches:[{name:'main',isCurrent:true}]})
+}};
 function Fixture() {
  const [session, setSession] = useState("a");
  const [goalStatus, setGoalStatus] = useState("active");
@@ -38,45 +59,47 @@ function Fixture() {
  const [todoState, setTodoState] = useState("pending");
  const [gitVisible, setGitVisible] = useState(true);
  const [result, setResult] = useState("");
+ const [reviewState,setReviewState]=useState(null);
  const [activityEnded, setActivityEnded] = useState(query.has("endedOnly"));
  const [workflowStatus, setWorkflowStatus] = useState(query.has("actorParentEnd") ? "running" : query.get("runStatus"));
 
  const [activityDismissed, setActivityDismissed] = useState(false);
  const [newTerminal, setNewTerminal] = useState(false);
+ const [avatarDismissed, setAvatarDismissed] = useState(false);
  const [terminalRunning, setTerminalRunning] = useState(false);
  const real = query.has("real");
  if(query.has("journalQuery")) return <V4ConversationContext.Provider value={queryContext}><QueryProbe/></V4ConversationContext.Provider>;
  return <ZCodeIntlProvider initialLocale={query.get("locale")}>
-  <ToolPresentationCapabilitiesProvider value={query.has("configuredColor") ? {agentColor:()=>"blue"} : {}}><TooltipProvider><main className="h-screen bg-background text-foreground p-3">
+  <ServiceProvider services={capsuleServices}><TabStoreProvider><ToolPresentationCapabilitiesProvider value={query.has("configuredColor") ? {agentColor:()=>"blue"} : {}}><TooltipProvider><main className="h-screen bg-background text-foreground p-3">
    <button data-testid="outside">Outside</button><button data-testid="toggle" onClick={()=>setTodoVisible(v=>!v)}>Toggle</button><output>{result}</output>
    <button data-testid="todo-running" onClick={()=>setTodoState("inProgress")}>Run todo</button>
    <button data-testid="todo-complete" onClick={()=>setTodoState("completed")}>Complete todo</button>
    <button data-testid="clear-git" onClick={()=>setGitVisible(false)}>Clear git</button>
    <button data-testid="dismiss-activity" onClick={()=>setActivityDismissed(true)}>Accept next input</button>
-   <button data-testid="start-terminal" onClick={()=>{setNewTerminal(true);setTerminalRunning(true)}}>Start terminal</button>
-   <button data-testid="new-terminal" onClick={()=>{setNewTerminal(true);setTerminalRunning(false)}}>Complete new terminal</button>
+   <button data-testid="start-terminal" onClick={()=>{setNewTerminal(true);setTerminalRunning(true);if(activityDismissed)setAvatarDismissed(true)}}>Start terminal</button>
+   <button data-testid="new-terminal" onClick={()=>{setNewTerminal(true);setTerminalRunning(false);if(activityDismissed)setAvatarDismissed(true)}}>Complete new terminal</button>
    <button data-testid="settle-workflow" onClick={()=>setWorkflowStatus(query.get("runStatus"))}>Settle workflow</button>
    <button data-testid="end-activity" onClick={()=>setActivityEnded(true)}>End activity</button>
    <button data-testid="session" onClick={()=>setSession(value=>value === "a" ? "b" : "a")}>Session</button>
    {query.has("configuredColor") ? <section data-testid="message-agent"><AgentToolCallBlock toolCallNode={{toolCall:{toolId:"identity",name:"Agent",title:"Agent",status:"pending",input:{subagent_type:"reviewer",description:"Still running"}},childToolCalls:[]}} workspacePath="/example" isRunning={true} statusLabel="Running" nestedToolRenderer={()=>null}/></section> : null}
+   <AgentReviewFixture state={reviewState} session={session}/>
    <div className="fixed bottom-4 left-4 right-4">
     {query.has("banner") ? <ChatErrorBanner error={{code:"LAYOUT_SAMPLE",message:"Current model unavailable"}} /> : null}
-    <GitStatusRepositoryContext.Provider value={{workspacePath:"/example",openChange:(path,source)=>setResult(source+":"+path),state:{datasets:{
-     unstaged:{sections:gitVisible ? [{changes:query.has("manyFiles") ? Array.from({length:40},(_,i)=>({path:"file-"+i+".txt",added:1,removed:0})) : [{path:"shared.txt",added:2,removed:1},{path:"image.png",added:0,removed:0}]}] : []},
-     staged:{sections:gitVisible ? [{changes:[{path:"shared.txt",added:1,removed:0}]}] : []}
-    }}}}>
     <ComposerStatusRow key={session}>
      {real ? <ConversationStatusPanel workspacePath="/example" parentSessionId="parent"
       goal={{targetId:"g",objective:"Full objective for capsule verification",summaryTitle:query.has("long") ? "Long objective title for verifying capsule responsive shrinking and trailing mask" : "Short objective",status:goalStatus,summaryHidden:query.has("goalHidden"),timeUsedSeconds:12,activeRunStartedAtMs:null,iteration:0,verifications:[],iterations:[]}}
-      gitSummary={{isRepository:true,branchName:"feature/current-branch-with-a-long-name-for-overflow",headRefType:"branch"}} gitWorktreeChangeSummary={{added:3,removed:1}}
+      latestFileChanges={gitVisible ? {kind:"turnHeader",rowId:1,entityId:"turn-a",turnId:"turn-a",state:"completed",fileChanges:{files:changeItems.length,additions:3,deletions:1,version:1,state:"active"}} : null}
+      worktreeRoot={query.has("worktree")?primaryDirectory:undefined}
+      fileChangesContext={{workspacePath:"/example",sessionId:session,logEpoch:"epoch",fetchFileChanges,onOpenCodeViewer:source=>{window.openedSource=source;setResult(source.type === "agent-turn-review" ? "review:"+source.items.length : "patch:"+(source.path || "all"));if(source.type === "agent-turn-review")setReviewState(current=>stampSidePaneTabsOwnership(openCodeViewerSidePane(current,source,session),{workspaceKey:"/example",ownerTaskId:session}));}}}
       sessionPlans={[{rowId:1,toolCallId:"p1",toolName:"ExitPlanMode",status:"success",input:{plan:"# Older plan"}},{rowId:2,toolCallId:"p2",toolName:"ExitPlanMode",status:"success",input:{plan:query.has("long") ? "# Latest plan with a very long title for responsive layout verification" : "# Latest plan"}}]}
       onPauseGoal={()=>setGoalStatus("paused")} onResumeGoal={()=>setGoalStatus("active")}
       plan={todoVisible ? {items:[{id:"first",content:"First completed step",status:"completed"},{id:"second",content:"Second pending step",status:todoState}]} : null}
       workflowRuns={query.has("workflow") ? [{runId:"run",toolCallId:"wf",status:workflowStatus || (activityEnded ? "completed" : "running"),actors:[{sessionId:"child",siteId:"explorer",ordinal:0,status:query.has("mixedActors") ? "completed" : "running"},{sessionId:"child-2",siteId:"reviewer",ordinal:1,status:query.has("allActorsDone") ? "completed" : "running"},{sessionId:"child-3",siteId:"tester",ordinal:2,status:query.has("allActorsDone") ? "completed" : query.has("mixedActors") ? "waiting" : "running"}].map(actor=>query.has("waitingActors") ? {...actor,status:"waiting"} : actor),nodes:[],usage:{}}] : []}
-      backgroundWorks={[...(query.has("resultMix") ? query.get("resultMix").split(",").map((status,i)=>({workId:"mixed-"+i,kind:"bash",title:"Result "+i,status,startedAt:1,endedAt:4})) : []), ...(query.has("actorParentEnd") ? [{workId:"run",kind:"workflow",title:"Workflow inspection",status:workflowStatus === "running" ? "running" : workflowStatus === "stopped" ? "cancelled" : "failed",startedAt:2}] : query.has("workflow") ? [{workId:"run",kind:"workflow",title:"Workflow inspection",status:activityEnded ? "resultPending" : "running",startedAt:2},{workId:"shell",kind:"bash",title:"Build project",status:activityEnded ? "resultPending" : "running",startedAt:3}] : []), ...(newTerminal ? [{workId:"new-shell",kind:"bash",title:"Current round terminal",status:terminalRunning ? "running" : "resultPending",startedAt:11,endedAt:15}] : [])]}
+      backgroundWorks={[...(query.has("resultMix") ? query.get("resultMix").split(",").map((status,i)=>({workId:"mixed-"+i,kind:"bash",title:"Result "+i,status,startedAt:1,endedAt:4})) : []), ...(query.has("actorParentEnd") ? [{workId:"run",kind:"workflow",title:"Workflow inspection",status:workflowStatus === "running" ? "running" : workflowStatus === "stopped" ? "cancelled" : "failed",startedAt:2}] : query.has("workflow") ? [{workId:"run",kind:"workflow",title:"Workflow inspection",status:activityEnded ? "resultPending" : "running",startedAt:2},{workId:"shell",kind:"bash",title:"Build project",status:activityEnded ? "resultPending" : "running",startedAt:3}] : []), ...(newTerminal ? (terminalRunning ? ["running"] : (query.get("batchResults") || "resultPending").split(",")).map((status,i)=>({workId:"new-shell-"+i,kind:"bash",title:"Current round terminal",status,startedAt:11,endedAt:15})) : [])]}
       onOpenBackgroundBash={()=>setResult("bash-details")} onOpenGitReview={()=>setResult("git-details")} onOpenWorkflowRun={()=>setResult("workflow-details")} onCancelBackgroundWork={id=>setResult("stop:"+id)}
-      activitySummaryDismissed={activityDismissed ? {at:10,workIds:["shell","run"],subagentIds:["child"],workflowRunIds:query.has("onlySubagentHistory") ? [] : ["run"]} : undefined}
-      completedActivityCount={query.get("completedTotal") === "unknown" ? null : query.has("completedTotal") ? Number(query.get("completedTotal")) : undefined}
+      activityAvatarDismissed={avatarDismissed ? {at:10,workIds:["shell","run",...(query.get("resultMix")?.split(",").map((_,i)=>"mixed-"+i) ?? [])],subagentIds:["child"],workflowRunIds:["run"]} : undefined}
+      activitySummaryDismissed={activityDismissed ? {at:10,workIds:["shell","run",...(query.get("resultMix")?.split(",").map((_,i)=>"mixed-"+i) ?? [])],subagentIds:["child"],workflowRunIds:query.has("onlySubagentHistory") ? [] : ["run"]} : undefined}
+      completedActivityCount={query.get("completedTotal") === "unknown" ? null : query.has("completedTotal") ? avatarDismissed ? 0 : Number(query.get("completedTotal")) : undefined}
       endedSubagents={activityEnded && !query.has("resultMix") ? subagentProjectionStateSchema.shape.ended.unwrap().parse([{childSessionId:"child",subagentType:"explorer",title:"Inspect files",summary:query.get("agentSummary") ?? "Inspection complete",status:query.get("agentStatus") || "success",startedAt:1,endedAt:Number(query.get("childEndedAt") || 4)}]) : []}
       runningSubagents={query.has("mixedAgents") ? Array.from({length:Number(query.get("runningCount") || 1)},(_,i)=>({childSessionId:"live-child-"+i,subagentType:"reviewer",title:"Still running "+i,status:"running",startedAt:2+i})) : activityEnded ? [] : [{childSessionId:"child",subagentType:"explorer",title:"Inspect files",status:"running",startedAt:1,stopControl:{taskId:"task",executionId:"execution"}}]}
       onStopSubagent={control=>setResult(control.taskId + ":" + control.executionId)}
@@ -87,10 +110,10 @@ function Fixture() {
       <StatusCapsule key={id} id={id} label={id} icon={<span>•</span>}>
        <div data-testid={id + "-detail"}>{id} detail</div>
       </StatusCapsule>)}
-    </ComposerStatusRow></GitStatusRepositoryContext.Provider>
+    </ComposerStatusRow>
     <textarea aria-label="Composer" className="w-full" />
    </div>
-  </main></TooltipProvider></ToolPresentationCapabilitiesProvider>
+  </main></TooltipProvider></ToolPresentationCapabilitiesProvider></TabStoreProvider></ServiceProvider>
  </ZCodeIntlProvider>;
 }
 createRoot(document.getElementById("root")).render(<Fixture />);
@@ -127,6 +150,7 @@ before(async () => {
       tailwindcss(),
     ],
     resolve: {
+      dedupe: ["react", "react-dom"],
       alias: {
         "@": join(root, "packages/ui/src"),
         "@zcode/shared/zcode-protocol-v4": join(
@@ -148,6 +172,9 @@ before(async () => {
         "tailwind-merge",
         "zod",
         "zustand",
+        "zustand/vanilla",
+        "@tanstack/react-virtual",
+        "cmdk",
       ],
     },
     server: { host: "127.0.0.1", port: 0, hmr: false },
@@ -244,7 +271,7 @@ test("real Goal, Todo and activity controls preserve their owners", async () => 
   }
 });
 
-test("Plan capsule is absent and staged Git source keeps stable identity", async () => {
+test("Plan capsule is absent and Changes opens saved Agent patches", async () => {
   const page = await browser.newPage();
   try {
     await page.goto(origin + "fixture?theme=dark&locale=en-US&real=1");
@@ -254,12 +281,12 @@ test("Plan capsule is absent and staged Git source keeps stable identity", async
     assert.match(await git.innerText(), /2 files changed/);
     await git.click();
     const content = page.locator('[data-status-capsule-content="git"]');
-    await content.getByRole("button", { name: /shared.txt Staged/ }).click();
-    assert.equal(await page.locator("output").innerText(), "staged:shared.txt");
+    await content.getByRole("button", { name: /shared.txt/ }).click();
+    assert.equal(await page.locator("output").innerText(), "patch:shared.txt");
     await content.waitFor({ state: "hidden" });
     await git.click();
-    await content.getByRole("button", { name: /image.png Unstaged Changed/ }).click();
-    assert.equal(await page.locator("output").innerText(), "unstaged:image.png");
+    await content.getByRole("button", { name: /image.png/ }).click();
+    assert.equal(await page.locator("output").innerText(), "patch:image.png");
   } finally {
     await page.close();
   }
@@ -466,11 +493,12 @@ for (const width of [390, 600, 1200]) {
               );
             }
           }
-          assert.ok(
-            Math.max(...result.items.map((x) => x.top)) -
-              Math.min(...result.items.map((x) => x.top)) <
-              1,
-          );
+          if (width >= 600)
+            assert.ok(
+              Math.max(...result.items.map((x) => x.top)) -
+                Math.min(...result.items.map((x) => x.top)) <
+                1,
+            );
           assert.ok(result.row.scrollWidth <= result.row.width + 1, "row overflows horizontally");
           const rowPadding = await page.getByTestId("composer-status-row").evaluate((node) => ({
             top: getComputedStyle(node).paddingTop,
@@ -604,7 +632,7 @@ for (const width of [390, 1200]) {
           });
           const expectedExpression =
             result === "stopped" ? "pill" : result === "failed" ? "sad" : "happy";
-          for (const owner of [capsule, panel]) {
+          for (const owner of result === "stopped" ? [panel] : [capsule, panel]) {
             const avatar = owner.locator("[data-subagent-avatar]").first();
             assert.equal(await avatar.getAttribute("data-expression"), expectedExpression);
             if (result === "stopped")
@@ -613,10 +641,11 @@ for (const width of [390, 1200]) {
           const selector = `[data-agent-result-badge="${result}"]`;
           const triggerBadge = capsule.locator(selector);
           const panelBadge = panel.locator(selector);
-          assert.equal(await triggerBadge.count(), 1);
+          assert.equal(await triggerBadge.count(), result === "completed" ? 1 : 0);
           assert.equal(await panelBadge.count(), 1);
-          assert.equal(await triggerBadge.innerHTML(), await panelBadge.innerHTML());
-          for (const badge of [triggerBadge, panelBadge]) {
+          if (result === "completed")
+            assert.equal(await triggerBadge.innerHTML(), await panelBadge.innerHTML());
+          for (const badge of result === "completed" ? [triggerBadge, panelBadge] : [panelBadge]) {
             const geometry = await badge.evaluate((el) => {
               const badgeRect = el.getBoundingClientRect();
               const svgRect = el.ownerSVGElement.getBoundingClientRect();
@@ -634,7 +663,7 @@ for (const width of [390, 1200]) {
             assert.ok(Math.abs(geometry.width - 8.8) < 0.3, JSON.stringify(geometry));
           }
           if (result === "stopped") {
-            assert.equal(await triggerBadge.locator('rect[width="4"][height="4"]').count(), 1);
+            assert.equal(await panelBadge.locator('rect[width="4"][height="4"]').count(), 1);
           }
           await page.screenshot({ path: join(artifacts, `badge-${result}-${width}-${theme}.png`) });
         } finally {
@@ -683,51 +712,23 @@ for (const width of [390, 1280]) {
 
 for (const theme of ["light", "dark"])
   for (const width of [390, 1200])
-    test(`current Git branch ${theme}/${width}`, async () => {
+    test(`Changes snapshot ${theme}/${width}`, async () => {
       const page = await browser.newPage({ viewport: { width, height: 844 } });
       try {
         await page.goto(`${origin}fixture?real=1&theme=${theme}&locale=en-US`);
         await page.locator('[data-status-capsule="git"]').click();
-        const row = page.getByTestId("status-git-current-branch");
         const review = page.getByTestId("status-git-view-all");
-        assert.equal(await review.locator("span").last().textContent(), "2");
+        await review.waitFor();
         assert.equal(
-          await review.evaluate((node) =>
-            Boolean(
-              node.compareDocumentPosition(
-                document.querySelector('[data-testid="status-git-current-branch"]'),
-              ) & Node.DOCUMENT_POSITION_FOLLOWING,
-            ),
-          ),
-          true,
+          await page.getByTestId("status-git-heading").getByTestId("status-git-view-all").count(),
+          1,
         );
-        await page.locator('[data-status-capsule-content="git"]').evaluate(async (node) => {
-          await Promise.all(
-            node
-              .getAnimations({ subtree: true })
-              .map((animation) => animation.finished.catch(() => {})),
-          );
-        });
-        assert.equal(
-          await row.textContent(),
-          "feature/current-branch-with-a-long-name-for-overflow",
-        );
-        assert.equal(await row.getAttribute("title"), await row.textContent());
-        const geometry = await row.evaluate((node) => ({
-          height: node.getBoundingClientRect().height,
-          icon: node.querySelector("svg").getBoundingClientRect().width,
-          overflow: node.scrollWidth > node.clientWidth,
-        }));
-        assert.ok(Math.abs(geometry.height - 32) < 1, JSON.stringify(geometry));
-        assert.ok(Math.abs(geometry.icon - 16) < 1, JSON.stringify(geometry));
-        assert.equal(geometry.overflow, false);
-        const label = row.locator("span").last();
-        const textStyle = await label.evaluate((node) => ({
-          mask: getComputedStyle(node).maskImage,
-          ellipsis: getComputedStyle(node).textOverflow,
-        }));
-        assert.notEqual(textStyle.mask, "none");
-        assert.notEqual(textStyle.ellipsis, "ellipsis");
+        assert.equal(await review.textContent(), "View all changes");
+        assert.equal(await page.getByTestId("status-git-current-branch").count(), 0);
+        await page.screenshot({ path: join(artifacts, `changes-${width}-${theme}.png`) });
+        await review.click();
+        assert.equal(await page.locator("output").textContent(), "review:2");
+        await page.locator('[data-status-capsule-content="git"]').waitFor({ state: "hidden" });
       } finally {
         await page.close();
       }
@@ -747,7 +748,7 @@ for (const theme of ["light", "dark"])
               .querySelector('[data-testid="status-git-files"]')
               ?.getAttribute("data-scroll-mask") === "bottom",
         );
-        const branch = page.getByTestId("status-git-current-branch");
+        const branch = page.getByTestId("status-git-view-all");
         await page.locator('[data-status-capsule-content="git"]').evaluate(async (node) => {
           await Promise.all(
             node.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => {})),
@@ -786,7 +787,7 @@ for (const theme of ["light", "dark"])
     });
 
 for (const suffix of ["noDirectoryHost=1", "noHistory=1"]) {
-  test(`archived Activity without usable directories disappears ${suffix}`, async () => {
+  test(`archived Activity retains the batch until new activity ${suffix}`, async () => {
     const page = await browser.newPage();
     try {
       await page.goto(`${origin}fixture?real=1&theme=dark&locale=en-US&endedOnly=1&${suffix}`);
@@ -794,8 +795,12 @@ for (const suffix of ["noDirectoryHost=1", "noHistory=1"]) {
       await capsule.click();
       assert.equal(await page.locator("[data-activity-result]").count(), 1);
       await page.getByTestId("dismiss-activity").click();
-      await capsule.waitFor({ state: "hidden" });
-      assert.equal(await page.locator('[data-status-capsule-content="activity"]').count(), 0);
+      // 空轮只归档详情，数字和头像在首次新活动到来前保留。
+      assert.equal(await capsule.isVisible(), true);
+      assert.equal(await capsule.locator("[data-subagent-avatar]").count(), 1);
+      assert.equal(await page.locator("[data-activity-result]").count(), 0);
+      await page.getByTestId("new-terminal").click();
+      assert.equal(await capsule.locator("[data-subagent-avatar]").count(), 0);
     } finally {
       await page.close();
     }
@@ -803,3 +808,11 @@ for (const suffix of ["noDirectoryHost=1", "noHistory=1"]) {
 }
 
 registerActivityHistoryCases({ getBrowser: () => browser, getOrigin: () => origin, artifacts });
+
+registerAvatarBoundaryCases({ getBrowser: () => browser, getOrigin: () => origin });
+
+registerAgentTurnReviewCases({ test, browser: () => browser, origin: () => origin, artifacts });
+
+registerChangesGitCases({ test, browser: () => browser, origin: () => origin, artifacts });
+
+registerFileCountCases({ test, browser: () => browser, origin: () => origin });

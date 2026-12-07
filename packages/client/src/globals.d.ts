@@ -21,6 +21,10 @@ import type {
   BrowserViewRestoreTabsRequest,
   BrowserViewportSize,
   ChromeBrowserDataImportResult,
+  ChromeExtensionBridgeStatus,
+  ChromeExtensionDirectoryOpenResult,
+  BrowserExtensionsPageOpenResult,
+  BrowserUseExtensionBrowser,
   DockerContainerInfo,
   EmbeddedBrowserOpenUrlRequest,
   EmbeddedBrowserPermissionPromptEvent,
@@ -128,6 +132,7 @@ declare global {
       log(level: "info" | "warn" | "error", args: unknown[]): void;
       /** 打开系统目录选择框，返回选中路径或 null */
       selectDirectory(): Promise<string | null>;
+      updateDataBaseDir(dataBaseDir: string | undefined): Promise<void>;
       /** 打开系统多目录选择框；取消时返回空数组 */
       selectDirectories(): Promise<string[]>;
       /** 打开系统文件选择框，返回选中文件路径或 null */
@@ -318,6 +323,8 @@ declare global {
       }>;
       /** 截取当前窗口，用于错误反馈携带现场画面 */
       captureWindowScreenshot?(): Promise<WindowScreenshotResult | null>;
+      /** main 验签后把本地预览地址还原为源 HTML 的 file URL；不可信或非 HTML 为 null */
+      resolveBrowserPreviewSource?(url: string): Promise<string | null>;
       browserViewAttachGuest?(payload: {
         key: string;
         webContentsId: number;
@@ -348,6 +355,18 @@ declare global {
       ): Promise<ChromeBrowserDataImportResult>;
       /** 清理内置浏览器缓存或全部站点数据。 */
       clearEmbeddedBrowserData?(mode: "cache" | "all"): Promise<EmbeddedBrowserDataClearResult>;
+      /** 读取 Chrome 扩展连接器状态。 */
+      getChromeExtensionBridgeStatus?(): Promise<ChromeExtensionBridgeStatus>;
+      /** Chrome 扩展连接或断开时回调最新状态，返回 disposer。 */
+      onChromeExtensionBridgeStatusChanged?(
+        callback: (status: ChromeExtensionBridgeStatus) => void,
+      ): () => void;
+      /** 同步并打开 Chrome 扩展目录。 */
+      openChromeExtensionDirectory?(): Promise<ChromeExtensionDirectoryOpenResult>;
+      /** 打开所选浏览器的扩展页；macOS 直接打开，其他平台复制地址。 */
+      openBrowserExtensionsPage?(
+        browser: BrowserUseExtensionBrowser,
+      ): Promise<BrowserExtensionsPageOpenResult>;
       /** 注册新版本已下载完毕的回调，返回 disposer */
       onUpdateReady(callback: (version: string) => void): () => void;
       /** 注册"手动检查更新"结果的回调，返回 disposer */
@@ -406,6 +425,8 @@ declare global {
       setReplyLanguage(language: string): Promise<void>;
       /** 读取宿主系统语言 */
       getSystemLocale?(): Promise<Locale>;
+      /** 读取操作系统首选语言的原始标签 */
+      getSystemLanguageTag?(): Promise<string | null>;
       /** 同步标题栏亮暗色 */
       setTitleBarTheme(theme: DesktopTitleBarTheme): Promise<void>;
     };

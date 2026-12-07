@@ -16,6 +16,14 @@
   不回传匹配内容、不承诺恢复原文的全部诊断能力。状态、耗时和关联 ID 保持不变。
 - `agent_step.error_code`（2026-11-17）：工具失败原因码，本地按白名单把 CLI 的错误码归一成
   CoreErrorType 小写值 / `h<数字>` / `other` / `unknown`，出网前再按同一白名单兜底；不带错误原文。
+- `message_completion.error_reason` / `error_status_code` / `error_provider_code`（2026-11-30）：
+  失败原因、上游 HTTP 状态码、供应商错误码，只取 CLI 已算好的结构化归因，不带错误原文。CLI 与出网前
+  都按形状放行：reason 为小写枚举、状态码为三位 HTTP 码、供应商码为 1–64 位 `[A-Za-z0-9_.:-]` 且
+  通过文本脱敏检查；不合规写 `other`。供应商码此前已作为 `error_type` 上报，不新增暴露面。
+- `message_completion.interrupt_source`（2026-12-04）：App 本地的固定枚举（停止按钮、Esc、立即发送等），
+  不带任何用户内容。
+- `app_login_result`（2026-12-04）：结局、固定原因码、回调路径、provider 标签和等待毫秒数；错误原文
+  （含服务端 `msg`）只用于本地归类，不上报，归不进固定码的记 `other`。
 - `workflow_run_result`（2026-11-18）：只带 run 终态与停止原因的白名单值、子代理数和 ID；run-settled fact 的
   `errorMessage` 不进事件。
 - 处理只作用于 telemetry 副本，不改 OAuth 浏览器地址、登录 state、工具结果或业务错误展示。

@@ -152,14 +152,22 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   return { ...actual, stat };
 });
 
+const FILTER_DISCOVERY_COMMAND = [
+  "config",
+  "--includes",
+  "--null",
+  "--name-only",
+  "--get-regexp",
+  "^filter\\..*\\.(clean|smudge|process|required)$",
+];
+const STATUS_COMMAND = ["--no-optional-locks", "status", "--short", "--ignore-submodules=dirty"];
 const SNAPSHOT_COMMANDS = [
   ["symbolic-ref", "--short", "-q", "HEAD"],
   ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
   ["config", "user.name"],
-  ["--no-optional-locks", "status", "--short", "--ignore-submodules=dirty"],
+  FILTER_DISCOVERY_COMMAND,
   ["--no-optional-locks", "log", "--oneline", "-n", "5"],
 ];
-const STATUS_COMMAND = SNAPSHOT_COMMANDS[3]!;
 const GIT_EXECUTABLE_NAME = process.platform === "win32" ? "git.exe" : "git";
 
 let root: string;
@@ -611,6 +619,60 @@ describe("resolveGitSnapshot command semantics", () => {
     );
     expect(gitCalls.length).toBeGreaterThan(2);
     expect(gitCalls.every(({ options }) => options.signal === controller.signal)).toBe(true);
+  });
+
+  it("overrides discovered filter drivers via GIT_CONFIG_COUNT and -c (omitting '=' from -c)", async () => {
+    setGitResponse(FILTER_DISCOVERY_COMMAND, {
+      code: 0,
+      stdout: "filter.MyFilter.clean\0filter.Has=Eq.process\0filter.Has=Eq.required\0",
+    });
+    setGitResponse(["--version"], { code: 0, stdout: "git version 2.39.5\n" });
+    setGitResponse(STATUS_COMMAND, { code: 0, stdout: " M a.ts\n" });
+
+    const { resolveGitSnapshot } = await import("../src/context/git-snapshot.js");
+    const snapshot = await resolveGitSnapshot(repoDirectory);
+    expect(snapshot.gitStatusLines).toEqual(["M a.ts"]);
+
+    const statusCall = gitCalls.find(
+      (call) => call.args.join("\0") === STATUS_COMMAND.join("\0"),
+    );
+    expect(statusCall).toBeDefined();
+    expect(statusCall!.rawArgs).toContain("filter.MyFilter.clean=");
+    expect(statusCall!.rawArgs).toContain("filter.MyFilter.required=false");
+    expect(statusCall!.rawArgs.some((arg) => arg.includes("Has=Eq"))).toBe(false);
+
+    const env = statusCall!.options.env ?? {};
+    const count = Number.parseInt(env.GIT_CONFIG_COUNT ?? "0", 10);
+    const pairs = Array.from({ length: count }, (_, index) => [
+      env[`GIT_CONFIG_KEY_${index}`],
+      env[`GIT_CONFIG_VALUE_${index}`],
+    ]);
+    expect(pairs).toContainEqual(["filter.MyFilter.clean", ""]);
+    expect(pairs).toContainEqual(["filter.MyFilter.process", ""]);
+    expect(pairs).toContainEqual(["filter.MyFilter.smudge", ""]);
+    expect(pairs).toContainEqual(["filter.MyFilter.required", "false"]);
+    expect(pairs).toContainEqual(["filter.Has=Eq.clean", ""]);
+    expect(pairs).toContainEqual(["filter.Has=Eq.process", ""]);
+    expect(pairs).toContainEqual(["filter.Has=Eq.smudge", ""]);
+    expect(pairs).toContainEqual(["filter.Has=Eq.required", "false"]);
+  });
+
+  it("fails closed without running status when filter discovery fails or Git < 2.31 sees '='", async () => {
+    const { resolveGitSnapshot } = await import("../src/context/git-snapshot.js");
+
+    setGitResponse(FILTER_DISCOVERY_COMMAND, { code: 128, stderr: "bad config" });
+    setGitResponse(STATUS_COMMAND, { code: 0, stdout: " M should-not-run.ts\n" });
+    const broken = await resolveGitSnapshot(repoDirectory);
+    expect(broken.gitStatusLines).toEqual([]);
+    expect(gitCalls.some((call) => call.args.join("\0") === STATUS_COMMAND.join("\0"))).toBe(false);
+
+    resetGitMock();
+    setGitResponse(FILTER_DISCOVERY_COMMAND, { code: 0, stdout: "filter.Has=Eq.clean\0" });
+    setGitResponse(["--version"], { code: 0, stdout: "git version 2.30.2\n" });
+    setGitResponse(STATUS_COMMAND, { code: 0, stdout: " M should-not-run.ts\n" });
+    const legacy = await resolveGitSnapshot(repoDirectory);
+    expect(legacy.gitStatusLines).toEqual([]);
+    expect(gitCalls.some((call) => call.args.join("\0") === STATUS_COMMAND.join("\0"))).toBe(false);
   });
 });
 

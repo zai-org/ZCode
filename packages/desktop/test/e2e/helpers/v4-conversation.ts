@@ -1557,12 +1557,8 @@ export async function editFirstV4UserQuery(newText: string) {
   return rowId;
 }
 
-/** 提交编辑态状态条中的“对话 + 文件重置”路径。 */
-export async function clickV4EditWorkspaceReset(rowId: string) {
-  await clickTestIdByDom(testId(TID_V4_EDIT_REWIND_WORKSPACE, rowId), {
-    timeout: 15000,
-    timeoutMsg: `v4 对话 + 文件重置按钮没有出现或不可点击: rowId=${rowId}`,
-  });
+export function v4EditWorkspaceCheckbox(rowId: string) {
+  return $(`[data-testid="${testId(TID_V4_EDIT_REWIND_WORKSPACE, rowId)}"][role="checkbox"]`);
 }
 
 export async function waitForV4EditWorkspaceConflict(timeout = 30000) {

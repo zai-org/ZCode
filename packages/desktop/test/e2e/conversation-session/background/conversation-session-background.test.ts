@@ -104,6 +104,18 @@ const BG08_LAUNCHER_SCRIPT = [
   'writeFileSync(process.argv[3], String(worker.pid) + "\\n");',
   "setInterval(() => {}, 1000);",
 ].join("\n");
+const BG06_CHILD_BASH_RELEASE_FILE = resolveE2ERuntimePath(
+  "conversation-session-background",
+  "bg06-child-bash-release",
+);
+const BG48_CHILD_BASH_RELEASE_FILE = resolveE2ERuntimePath(
+  "conversation-session-background",
+  "bg48-child-bash-release",
+);
+const BG48_CHILD_BASH_PID_FILE = resolveE2ERuntimePath(
+  "conversation-session-background",
+  "bg48-child-bash.pid",
+);
 const BG21_RELEASE_FILE = resolveE2ERuntimePath(
   "conversation-session-background",
   "bg21-child-tool-release",
@@ -278,9 +290,12 @@ describe("会话区 Background Runtime Task E2E", () => {
   });
 
   afterEach(async () => {
-    // BG21 / send-now 的 child Bash 使用文件 barrier；失败收尾也要先释放，
-    // 避免遗留后台进程。
+    // BG06 / BG21 / BG48 / send-now 的 child Bash 使用文件 barrier；失败收尾也要先释放，
+    // 避免遗留后台进程。BG06 / BG48 的 release 文件不在这里删除：Bash 每 0.1 秒才检查一次，
+    // 紧接着删除它可能看不到，进程会留下来；用例开头会先删除。
     await Promise.all([
+      writeFile(BG06_CHILD_BASH_RELEASE_FILE, "release\n", "utf-8").catch(() => undefined),
+      writeFile(BG48_CHILD_BASH_RELEASE_FILE, "release\n", "utf-8").catch(() => undefined),
       writeFile(BG21_RELEASE_FILE, "release\n", "utf-8").catch(() => undefined),
       writeFile(BACKGROUND_SEND_NOW_QUEUE_RELEASE_FILE, "release\n", "utf-8").catch(
         () => undefined,
@@ -2062,12 +2077,15 @@ describe("会话区 Background Runtime Task E2E", () => {
     await assertNoVisibleTaskNotification();
   });
 
-  it("background subagent 内部 background Bash 完成后只做 child cleanup", async function () {
+  it("background subagent 在自己的 background Bash 运行时 parked，Bash 完成后开始新的一轮再通知父会话", async function () {
     this.timeout(BACKGROUND_E2E_TIMEOUT_MS);
+    // 07-subagent.md「子代理自己的后台工作」：child 一轮结束时还有自己的后台 Bash 就 parked，
+    // 父会话先收到中间通知；Bash 结束的通知让 child 开始新的一轮，父会话再收到同一 task-id 的终态通知。
+    await rm(BG06_CHILD_BASH_RELEASE_FILE, { force: true });
 
     await startNewBackgroundDraft();
     const prompt =
-      "E2E_BACKGROUND_NESTED_BASH: Launch a background agent that starts a background Bash command and then finishes.";
+      "E2E_BACKGROUND_NESTED_BASH: Launch a background agent that starts a background Bash command and reports after it completes.";
     const requestCountBefore = await getUpstreamRequestRecordCount();
     await sendV4Prompt(prompt);
     await waitForV4ComposerText("", "nested background Bash prompt 发送后输入框没有清空");
@@ -2082,45 +2100,194 @@ describe("会话区 Background Runtime Task E2E", () => {
       requestCountBefore,
       "nested background Agent launch tool result 没有进入父模型请求",
     );
-    const notificationIndex = await waitForFirstRequestIndex(
-      {
-        includes: ["<task-notification>", "E2E_BACKGROUND_NESTED_BASH_CHILD_DONE"],
-      },
+    // 通知都限定在 latest user message：TaskOutput 的工具描述本身含 `<task-notification>`，查整个请求会把
+    // child 首次请求里的工具 schema 误当成通知。child 的新一轮只认 child 的请求（父请求都带 Agent 的启动回执），
+    // 并且由这个 Bash 的通知开始；两次父通知都是同一个 Agent 的 tool-use-id。
+    const childNewTurnQuery = {
+      excludes: ["Async agent launched successfully"],
+      lastUserMessageIncludes: [
+        "<task-notification>",
+        "<tool-use-id>toolu_e2e_background_nested_child_bash</tool-use-id>",
+      ],
+    };
+    const interimQuery = {
+      includes: ["<task-notification>", "is waiting on its own background work"],
+      lastUserMessageIncludes: [
+        "<task-notification>",
+        "<tool-use-id>toolu_e2e_background_nested_agent</tool-use-id>",
+        // 中间通知的 status 是 parked：崩溃后的对账靠它区分中间通知和终态通知。
+        "<status>parked</status>",
+        "<result>E2E_BACKGROUND_NESTED_BASH_CHILD_WAITING</result>",
+      ],
+    };
+    const finalQuery = {
+      includes: ["<task-notification>"],
+      lastUserMessageIncludes: [
+        "<task-notification>",
+        "<tool-use-id>toolu_e2e_background_nested_agent</tool-use-id>",
+        'Agent "Nested background Bash" finished',
+        "<result>E2E_BACKGROUND_NESTED_BASH_CHILD_DONE</result>",
+      ],
+    };
+    const interimIndex = await waitForFirstRequestIndex(
+      interimQuery,
       launchIndex,
-      "nested background Agent completion notification 没有进入父模型请求",
+      "子代理 parked 后中间通知没有进入父模型请求",
     );
+    await waitForV4AssistantMessageContaining("background-nested-bash-interim-consumed-ok");
+    // parked 期间子代理仍在运行、可停止，行上显示 parked 的状态文字；barrier 未释放，child 不能提前开始新的一轮。
+    await waitForParkedBackgroundAgentRow(
+      "Nested background Bash",
+      "parked 期间 Agent 行没有在统一 background control UI 显示为 parked",
+    );
+    // 控制行查询只读浮层 DOM，浮层关掉时「已不运行」也会通过；结束时再用 pane 的运行中子代理列表确认。
+    // pane 不在或换了会话时属性为空，也像「已不运行」，所以同时核对 pane 仍是这个会话。
+    const parked = await getBackgroundTaskProjectionSnapshot();
+    expect(parked.sessionId).toBeTruthy();
+    const parkedChildSessionIds = (parked.runningSubagentIds ?? "").split(",").filter(Boolean);
+    expect(parkedChildSessionIds).toHaveLength(1);
+    expect(await countUpstreamRequests(childNewTurnQuery, { afterIndex: launchIndex })).toBe(0);
 
-    expect(notificationIndex).toBeGreaterThan(launchIndex);
-    await waitForV4AssistantMessageContaining("background-nested-bash-notification-consumed-ok");
-    await waitForIdle("nested background Agent notification 后会话没有回到 idle");
-    await browser.pause(2500);
-    // Bug 根因：TaskOutput 的工具 description 本身包含 `<task-notification>`；旧断言扫描
-    // 整条 model-io JSONL，会把正常 child 首次请求里的工具 schema 与 Bash tool call ID
-    // 拼成一次伪 wake。这里改查 provider 实际请求，并把通知限定在 latest user message；
-    // 唯一 Bash tool call ID 与时间边界仍保留，真实的 sealed-child wake 仍会被准确捕获。
-    const unexpectedChildWakeCount = await countUpstreamRequests(
-      {
-        includes: ["toolu_e2e_background_nested_child_bash"],
-        lastUserMessageIncludes: ["<task-notification>"],
-      },
-      { afterIndex: launchIndex },
+    await writeFile(BG06_CHILD_BASH_RELEASE_FILE, "release\n", "utf-8");
+    const childNewTurnIndex = await waitForFirstRequestIndex(
+      childNewTurnQuery,
+      interimIndex,
+      "child Bash 完成后 parked 的 child 没有开始新的一轮",
     );
-    if (unexpectedChildWakeCount > 0) {
-      throw new Error(
-        "sealed child runtime 不应被 nested background Bash completion 重新唤起; " +
-          `count=${unexpectedChildWakeCount}`,
-      );
-    }
-    expect(unexpectedChildWakeCount).toBe(0);
+    await waitForFirstRequestIndex(
+      finalQuery,
+      childNewTurnIndex,
+      "child 最后一轮的报告没有作为终态通知进入父模型请求",
+    );
+    await waitForV4AssistantMessageContaining("background-nested-bash-notification-consumed-ok");
+    await waitForIdle("nested background Agent 终态通知后会话没有回到 idle");
+    await waitForNoBackgroundTaskControlRow(
+      "agent",
+      "Nested background Bash",
+      "子代理运行结束后 Agent row 仍留在统一 background control UI",
+    );
+    await browser.waitUntil(
+      async () => {
+        const snapshot = await getBackgroundTaskProjectionSnapshot();
+        return (
+          snapshot.sessionId === parked.sessionId &&
+          snapshot.runningSubagentIds !== null &&
+          !snapshot.runningSubagentIds.split(",").includes(parkedChildSessionIds[0]!)
+        );
+      },
+      { interval: 250, timeout: 30000, timeoutMsg: "子代理运行结束后 pane 仍把它列为运行中" },
+    );
+    await browser.pause(2500);
+    // 中间通知、child 的新一轮、终态通知各一次；nested Bash 不单独通知父会话。
+    expect(await countUpstreamRequests(interimQuery, { afterIndex: requestCountBefore })).toBe(1);
+    expect(await countUpstreamRequests(childNewTurnQuery, { afterIndex: launchIndex })).toBe(1);
+    expect(await countUpstreamRequests(finalQuery, { afterIndex: requestCountBefore })).toBe(1);
+    // nested Bash 的完成通知不带 stdout，只能按 tool-use-id 查：它漏进父会话时，之后每个父请求都会带它。
     expect(
       await countUpstreamRequests(
         {
-          includes: ["<task-notification>", "E2E_BACKGROUND_NESTED_BASH_CHILD_DONE"],
-          lastUserMessageIncludes: ["<task-notification>"],
+          includes: ["Async agent launched successfully", "toolu_e2e_background_nested_child_bash"],
         },
         { afterIndex: requestCountBefore },
       ),
-    ).toBe(1);
+    ).toBe(0);
+    await assertNoVisibleTaskNotification();
+  });
+
+  it("parked 的 background Agent 可以从统一 background control UI 停止，并停止它的 background Bash", async function () {
+    this.timeout(BACKGROUND_E2E_TIMEOUT_MS);
+    // BG48：子代理 parked 时仍在运行、可停止；停止后它自己的后台 Bash 一并停止
+    // （07-subagent.md「子代理自己的后台工作」）。barrier 全程不释放，Bash 只能被停止。
+    await Promise.all([
+      rm(BG48_CHILD_BASH_RELEASE_FILE, { force: true }),
+      rm(BG48_CHILD_BASH_PID_FILE, { force: true }),
+    ]);
+
+    await startNewBackgroundDraft();
+    const prompt =
+      "E2E_BACKGROUND_PARKED_STOP: Launch a background agent that waits on its own background Bash, then stop it from the background control UI.";
+    const requestCountBefore = await getUpstreamRequestRecordCount();
+    await sendV4PromptAndWaitAccepted(
+      prompt,
+      "E2E_BACKGROUND_PARKED_STOP",
+      "parked Agent stop prompt 没有被 composer 接受",
+    );
+    await waitForToolCallBlockByToolCallId("toolu_e2e_background_parked_stop_agent", 60000);
+    await respondToBackgroundBlockers();
+
+    const launchIndex = await waitForFirstRequestIndex(
+      {
+        includes: ["E2E_BACKGROUND_PARKED_STOP", "Async agent launched successfully"],
+      },
+      requestCountBefore,
+      "parked Agent stop launch tool result 没有进入父模型请求",
+    );
+    const interimIndex = await waitForFirstRequestIndex(
+      {
+        includes: ["<task-notification>", "is waiting on its own background work"],
+        lastUserMessageIncludes: [
+          "<task-notification>",
+          "<tool-use-id>toolu_e2e_background_parked_stop_agent</tool-use-id>",
+          "<result>E2E_BACKGROUND_PARKED_STOP_CHILD_WAITING</result>",
+        ],
+      },
+      launchIndex,
+      "子代理 parked 后中间通知没有进入父模型请求",
+    );
+    await waitForV4AssistantMessageContaining("background-parked-stop-interim-consumed-ok");
+    await waitForIdle("parked Agent 的中间通知后会话没有回到 idle");
+    await waitForParkedBackgroundAgentRow(
+      "Parked stop agent",
+      "parked 的 Agent 行没有在统一 background control UI 显示为 parked",
+    );
+    // Windows 的 Bash 写下的是 MSYS PID，process.kill 查不到，只在 POSIX 上核对进程。
+    const childBashPid =
+      process.platform === "win32"
+        ? null
+        : await waitForRunningPidFile(BG48_CHILD_BASH_PID_FILE, "BG48 child background Bash");
+
+    await clickStopBackgroundTaskControlRow("agent", "Parked stop agent");
+
+    const notificationIndex = await waitForFirstRequestIndex(
+      {
+        includes: [
+          "E2E_BACKGROUND_PARKED_STOP",
+          "<task-notification>",
+          "<tool-use-id>toolu_e2e_background_parked_stop_agent</tool-use-id>",
+          // 停止状态词是 killed，summary 写明是用户停止的。
+          "<status>killed</status>",
+          "was stopped by user</summary>",
+        ],
+        lastUserMessageIncludes: ["<task-notification>", "<status>killed</status>"],
+      },
+      interimIndex,
+      "parked Agent 的 stop notification 没有进入父模型请求",
+    );
+
+    expect(notificationIndex).toBeGreaterThan(interimIndex);
+    await waitForV4AssistantMessageContaining("background-parked-stop-stopped-ok");
+    await waitForNoBackgroundTaskControlRow(
+      "agent",
+      "Parked stop agent",
+      "被停止的 parked Agent 仍留在统一 background control UI",
+    );
+    await waitForIdle("parked Agent 的 stop notification 后会话没有回到 idle");
+    if (childBashPid !== null) {
+      await waitForProcessExit(childBashPid, "BG48 child background Bash");
+    }
+    // Bash 是被停止的，不是自然结束：child 不应因为它再开始新的一轮。
+    expect(
+      await countUpstreamRequests(
+        {
+          excludes: ["Async agent launched successfully"],
+          lastUserMessageIncludes: [
+            "<task-notification>",
+            "<tool-use-id>toolu_e2e_background_parked_stop_child_bash</tool-use-id>",
+          ],
+        },
+        { afterIndex: launchIndex },
+      ),
+    ).toBe(0);
     await assertNoVisibleTaskNotification();
   });
 
@@ -2645,6 +2812,8 @@ async function assertNoVisibleTaskNotification() {
     "E2E_BACKGROUND_QUEUE_DRAIN_AFTER_MAIN_END_CHILD_DONE",
   );
   await assertVisibleV4UserMessagesNotContaining("E2E_BACKGROUND_NESTED_BASH_CHILD_DONE");
+  await assertVisibleV4UserMessagesNotContaining("E2E_BACKGROUND_NESTED_BASH_CHILD_WAITING");
+  await assertVisibleV4UserMessagesNotContaining("E2E_BACKGROUND_PARKED_STOP_CHILD_WAITING");
 }
 
 async function assertNoMainFakeLoading(timeoutMsg: string) {
@@ -2768,6 +2937,61 @@ async function waitForBackgroundTaskControlRow(
       interval: 250,
       timeout: 30000,
       timeoutMsg: `${timeoutMsg}; latest=${JSON.stringify(latest)}; projection=${JSON.stringify(projection)}`,
+    },
+  );
+}
+
+interface ParkedAgentControlRowSnapshot {
+  parkedLabel: string | null;
+  status: string | null;
+  stopEnabled: boolean;
+  text: string;
+}
+
+/** 等 Agent 行显示为 parked：状态属性是 parked、状态文字可见，停止按钮可用。 */
+async function waitForParkedBackgroundAgentRow(textIncludes: string, timeoutMsg: string) {
+  let latest: ParkedAgentControlRowSnapshot[] = [];
+  await browser.waitUntil(
+    async () => {
+      await openV4ComposerRunningBackgroundWorks();
+      latest = await browser.execute(() => {
+        // display: contents 祖先没有布局盒但子元素仍可见，不能用祖先零尺寸判隐藏。
+        const isElementVisible = (element: HTMLElement) =>
+          element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+        return Array.from(
+          document.querySelectorAll<HTMLElement>('[data-background-task-kind="agent"]'),
+        )
+          .filter(isElementVisible)
+          .map((row) => {
+            const label = row.querySelector<HTMLElement>(
+              '[data-testid="v4-running-subagent-parked"]',
+            );
+            const stop = row.querySelector<HTMLButtonElement>(
+              '[data-testid="v4-running-subagent-stop"]',
+            );
+            return {
+              parkedLabel:
+                label && isElementVisible(label)
+                  ? label.innerText.replace(/\u00a0/g, " ").trim()
+                  : null,
+              status: row.getAttribute("data-subagent-status"),
+              stopEnabled: Boolean(stop && !stop.disabled && isElementVisible(stop)),
+              text: row.innerText.replace(/\u00a0/g, " ").trim(),
+            };
+          });
+      });
+      return latest.some(
+        (row) =>
+          row.text.includes(textIncludes) &&
+          row.status === "parked" &&
+          Boolean(row.parkedLabel) &&
+          row.stopEnabled,
+      );
+    },
+    {
+      interval: 250,
+      timeout: 30000,
+      timeoutMsg: `${timeoutMsg}; latest=${JSON.stringify(latest)}`,
     },
   );
 }

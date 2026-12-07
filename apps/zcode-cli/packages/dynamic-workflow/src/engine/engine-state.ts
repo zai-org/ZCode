@@ -88,6 +88,12 @@ export interface EngineState {
    */
   holdForReplay(instance: InstanceRef, release: () => void): void;
 
+  /**
+   * 脚本声明的 world.run 命令集（见 `EngineConfig.worldRunCommands`），`readWorld` 准入 `run` 之前查它。
+   * 只读方法：集合只有一份，`fillHole` 时整份替换，没有原地改的写法。
+   */
+  worldRunCommands(): ReadonlySet<string>;
+
   /** 本 run 已发布的报告条数与 item 字节数（REPORT_CAPS 两个 run 级上限的计数器，跨 resume 连续）。 */
   reportTally(): ReportTally;
   /** 一条报告过了上限检查、即将落库：条数 +1，字节数加上这条 item 的序列化字节数。 */

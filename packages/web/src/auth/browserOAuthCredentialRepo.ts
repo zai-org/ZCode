@@ -398,7 +398,7 @@ export class BrowserOAuthCredentialRepo {
    *
    * 修复：原先 nonce/provider/回调地址存在发起页的 sessionStorage。部分手机浏览器的 OAuth
    * 回调不在发起登录的标签页里，或标签页被系统回收后重建，回调页读不到 nonce，换 token 前
-   * 就报 “OAuth CSRF 检测失败”，重新登录也一样失败。改存同源 localStorage 后，同一浏览器的
+   * 就报 OAuth CSRF 校验失败，重新登录也一样失败。改存同源 localStorage 后，同一浏览器的
    * 任意标签页都能完成回调；nonce 仍随机且只用一次，CSRF 校验强度不变。
    */
   savePendingLogin(login: PendingOAuthLogin): void {

@@ -33,7 +33,8 @@ import {
 import { sel } from "#e2e/helpers/selectors";
 
 // DWG-23（docs/dynamic-workflow/launch.md「The user's choice」）：服务端下发 alwaysOn（文件名命中
-// always-on 档），用户在设置 › Agent 能力 › 行为与工具里选「关闭」后，自动化页退回「自动化」、新草稿的 + 菜单没有工作流；
+// always-on 档），用户在设置 › Agent 能力 › 行为与工具里选「关闭」后，自动化页退回「自动化」、
+// 改设置前已打开的草稿的 `/` 面板与 + 菜单没有工作流；
 // 再选回带「默认」标签的「始终开启」，设置文件里的选择被删除（跟随服务端），工作流入口回来。
 // E2E_DWF_GRAY：只读入口，不发送 prompt；空 provider fixture 是有意的合同。
 describe("动态工作流用户选择（服务端 alwaysOn）", () => {
@@ -61,6 +62,11 @@ describe("动态工作流用户选择（服务端 alwaysOn）", () => {
       async () => (await readDynamicWorkflowGrayMockStatus()).configRequests > 0,
       { timeout: 60000, timeoutMsg: "Host 没有向 case-local 配置网关请求 /client/configs" },
     );
+
+    // 0) 先打开草稿并让 `/` 面板列出 `workflow`：第 4 步回到的是这个改设置前就已打开、目录已缓存的草稿。
+    await startNewV4Draft();
+    expect(await openSlashPanelWithCatalogReady()).toContain(SLASH_WORKFLOW_OPTION_ID);
+    await closeSlashPanel();
 
     // 1) 设置 › Agent 能力 › 行为与工具：未选择时显示服务端下发的「始终开启」，「默认」标签只在它上面。
     await openAutomationsPage();
@@ -105,7 +111,9 @@ describe("动态工作流用户选择（服务端 alwaysOn）", () => {
     });
     await expectTestIdAbsentThroughout(automationsPageTabTestId("workflow"));
 
-    // 4) 新草稿的 + 菜单：目标仍在（正向对照），工作流不在——CLI 策略已按用户选择重发。
+    // 4) 回到第 0 步的草稿：`/` 面板与 + 菜单里都没有工作流，目标仍在（正向对照）。
+    // 草稿到草稿的「新任务」不清目录，这里看到的只能是模式变化后作废并重读的目录
+    // （launch.md「When it takes effect」）；旧实现在这里仍列出 `workflow`。
     // Bug 根因：旧写法在 waitUntil 里反复开关 + 菜单，每次打开都新发一次 Plugin catalog 请求，
     // 积压会饿死新 draft 的 catalog 读取；且 catalog 未送达时「没有工作流」会误判通过。
     // 修复：先用 `/` 面板等 catalog 送达，再只打开一次 + 菜单读快照。

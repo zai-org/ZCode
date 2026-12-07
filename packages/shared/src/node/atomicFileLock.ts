@@ -19,6 +19,20 @@ function isFileExistsError(error: unknown): boolean {
   return getErrorCode(error) === "EEXIST";
 }
 
+/**
+ * Bug 原因（ZCT-2122552075569373184 / ZCT-2125086026615971840）：Windows 上锁目录被上一持有者
+ * rmdir 后，若仍有句柄打开（等待方 stat/readdir、杀软、索引），目录处于 delete-pending，
+ * 此时 mkdir 同名目录返回 EPERM/EACCES 而不是 EEXIST。旧实现只把 EEXIST 当锁竞争，
+ * 直接抛出，Host 换取模型鉴权失败、整轮以 retryable=false 结束。
+ * 修复：仅 Windows 且仍在建锁 mkdir 阶段时按锁占用处理，走同一等待循环并受 maxWaitMs 约束；
+ * 耗尽后抛原始错误，真实 ACL 拒绝仍可见。POSIX 上这两个码是持久权限问题，保持立即抛出。
+ */
+function isWindowsLockPathBusyError(error: unknown): boolean {
+  if (process.platform !== "win32") return false;
+  const code = getErrorCode(error);
+  return code === "EPERM" || code === "EACCES";
+}
+
 interface FileLockMetadata {
   createdAt: number | null;
   pid: number | null;
@@ -228,7 +242,8 @@ export async function acquireFileLock(
         await rmdir(lockFile).catch(() => {});
       }
       const lostCreatedLock = createdLock && getErrorCode(error) === "ENOENT";
-      if (!isFileExistsError(error) && !lostCreatedLock) {
+      const lockPathBusyOnWindows = !createdLock && isWindowsLockPathBusyError(error);
+      if (!isFileExistsError(error) && !lostCreatedLock && !lockPathBusyOnWindows) {
         throw error;
       }
 
@@ -240,6 +255,7 @@ export async function acquireFileLock(
         // 旧顺序会在达到 maxWaitMs 后仍先做一次 stale 回收。
         // 损坏 ownerless 锁可能恰好在这次检查跨过 grace，导致超时 waiter 越过
         // 等待上限删除后来 writer 的锁。达到上限后直接超时，避免跨实例误删。
+        if (lockPathBusyOnWindows) throw error;
         const removalErrorCode = getErrorCode(lastRemovalError);
         if (removalErrorCode === "EACCES" || removalErrorCode === "EPERM") {
           throw lastRemovalError;
@@ -260,6 +276,7 @@ export async function acquireFileLock(
 
       const remainingMs = Math.max(maxWaitMs - elapsedMs, 0);
       if (retryDelaysMs.length === 0 || remainingMs === 0) {
+        if (lockPathBusyOnWindows) throw error;
         const removalErrorCode = getErrorCode(lastRemovalError);
         if (removalErrorCode === "EACCES" || removalErrorCode === "EPERM") {
           throw lastRemovalError;

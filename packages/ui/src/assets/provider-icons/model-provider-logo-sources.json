@@ -16,7 +16,12 @@
       "brand": "OpenCode",
       "file": "model-provider-opencode-light.svg",
       "darkFile": "model-provider-opencode-dark.svg",
-      "providerIds": ["opencode-zen-responses", "opencode-zen-messages", "opencode-zen-chat"],
+      "providerIds": [
+        "opencode-zen-responses",
+        "opencode-zen-messages",
+        "opencode-zen-chat",
+        "opencode-zen-google"
+      ],
       "sourceUrl": "https://opencode.ai/brand",
       "sourceOwner": "OpenCode",
       "normalization": "Official 300x300 square SVG downloads, unchanged. Decoded logoLightSquareSvg / logoDarkSquareSvg from brand page asset index-CmefrukV.js. Retrieved 2026-09-07."
@@ -119,6 +124,14 @@
       "sourceUrl": "https://avatars.githubusercontent.com/u/130314967?v=4",
       "sourceOwner": "xAI",
       "normalization": "Official GitHub organization avatar downsampled from 460x460 to 80x80 RGB."
+    },
+    {
+      "brand": "Google",
+      "file": "model-provider-google.png",
+      "providerIds": ["google"],
+      "sourceUrl": "https://avatars.githubusercontent.com/u/1342004?v=4",
+      "sourceOwner": "Google",
+      "normalization": "Official verified GitHub organization (google, id 1342004) avatar downsampled from 460x460 to 80x80 with alpha kept; no redraw. Retrieved 2026-12-01."
     },
     {
       "brand": "Tencent Cloud",

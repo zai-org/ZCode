@@ -11,9 +11,9 @@ export function BrowserUseTabIcon({ tab }: { tab: BrowserUseSidePaneTab }) {
       <span
         aria-hidden="true"
         data-browser-use-operation-indicator="active"
-        className="browser-use-operation-breathe inline-flex size-3.5 shrink-0 items-center justify-center"
+        className="browser-use-operation-breathe inline-flex size-4 shrink-0 items-center justify-center"
       >
-        <MousePointer2Icon className="size-3.5" />
+        <MousePointer2Icon className="size-4" />
       </span>
     );
   }

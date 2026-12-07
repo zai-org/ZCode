@@ -135,13 +135,13 @@ CTP-16 启动夹具保存旧商品 ID，订阅和 pricing 返回当前商品 ID�
 
 ### Composer 连接回归补充（2026-10-08）
 
-| Case   | 场景与断言                                                                                                         | 验证范围                                                      |
-| ------ | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
-| CTP-21 | 调思考后挂起 Host 选择解析，再主动选模型；新模型档位非空，同连接操作不触发连接 loading。                           | macOS Electron、隔离 mock，已通过                             |
-| CTP-22 | 个人→普通 API→团队、团队→普通 API→个人；两段各显示 loading，目标思考完整；loading 期间模型列表与思考展示保持稳定。 | 双向 macOS Electron 已通过，共 41 次加载 DOM 采样，无不稳定帧 |
-| CTP-23 | 团队激活时补充的个人入口跟随语言：zh-CN 显示“个人”、en-US 显示 Individual；团队实际名称不变。                      | 中英文 macOS Electron 已通过                                  |
-| CTP-32 | 个人→API→个人、团队→API→同一团队；切回不改写设置版本与连接映射，思考完整，无错误。                                 | 双向 macOS Electron 已通过                                    |
-| CTP-33 | 另一窗口把团队 A 改成 B，本窗口点 B 行；根 Host 身份与标签变为 B，设置版本不变，无错误。                           | macOS Electron 已通过                                         |
+| Case   | 场景与断言                                                                                                         | 验证范围                                                                                                                                                         |
+| ------ | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CTP-21 | 调思考后挂起 Host 选择解析，再主动选模型；新模型档位非空，同连接操作不触发连接 loading。                           | macOS Electron、隔离 mock，已通过                                                                                                                                |
+| CTP-22 | 个人→普通 API→团队、团队→普通 API→个人；两段各显示 loading，目标思考完整；loading 期间模型列表与思考展示保持稳定。 | 双向 macOS Electron 已通过，共 41 次加载 DOM 采样，无不稳定帧；2026-11-24 起改断言 Effort 无空档位标记：Linux 容器正式入口 blocked，macOS 未回放，见下方断言维护 |
+| CTP-23 | 团队激活时补充的个人入口跟随语言：zh-CN 显示“个人”、en-US 显示 Individual；团队实际名称不变。                      | 中英文 macOS Electron 已通过                                                                                                                                     |
+| CTP-32 | 个人→API→个人、团队→API→同一团队；切回不改写设置版本与连接映射，思考完整，无错误。                                 | 双向 macOS Electron 已通过；2026-11-24 起改断言 Effort 无空档位标记：Linux 容器正式入口 blocked，macOS 未回放，见下方断言维护                                    |
+| CTP-33 | 另一窗口把团队 A 改成 B，本窗口点 B 行；根 Host 身份与标签变为 B，设置版本不变，无错误。                           | macOS Electron 已通过                                                                                                                                            |
 
 以上用例不发送模型请求；手机 Web、Windows/Linux 真机尚未验证。与现有 CTP-20 的直接个人/团队切换、不可用团队隐藏形成互补。
 
@@ -162,6 +162,16 @@ CTP-33 验证记录（2026-11-05，评审 CR-01）：
 - 修复前红测：点团队 B 行后 99ms 内完成，无错误，设置版本不变，但根 Host 的 `connectionKey` 仍是团队 A，连接标签仍是 Team Org。手动 refresh 后才变为团队 B。证据目录：`packages/desktop/.e2e-artifacts/cr01-probe/`、`packages/desktop/.e2e-artifacts/ctp33-red/`。
 - 修复后：CTP-33、CTP-32 双向、CTP-22 双向、CTP-24、CTP-28/29/31 共 9 条通过，证据目录 `packages/desktop/.e2e-artifacts/ctp33-green/`。
 - 既有失败：CTP-21 依赖前一条用例留下的草稿。单跑或接在 CTP-32 后时，起点是普通 API（`e2e-upstream`），选第二个模型不是 GLM-5.3-Flash。基线 hook 下失败特征相同（`ctp21-after32-base/`），与本次修改无关，未处理。
+
+CTP-22/32 断言维护（2026-11-24，空档位样式）：
+
+- 原因：2026-11-23 起，档位为空或弹层停在其他分组时，Effort 标题显示占位文案并带 `data-composer-thought-empty`，滑杆 `aria-valuetext` 也是占位文案，界面不再出现「—」（见[空档位样式](../composer-model-thinking.md#空档位样式)）。原断言「滑杆 `aria-valuetext` 不含 —」因此恒为真，发现不了“连接切换后 Effort 显示空档位”的回归（2026-10-08 那类问题）。
+- 改法：切回后断言 Effort 值区 `[data-testid="composer-thought-value"]` 存在，且没有 `data-composer-thought-empty`。`data-thought` 非空的断言保留；它只反映草稿状态，不检查弹层显示。这个标记在空档位时存在、选中档位后消失，由 ERL-03 实跑验证（见 [case catalog](../conversation-session-case-catalog.md#composer-空档位提示与新建任务补档erl2026-11-23-accepted)）。
+- 正式入口（Linux 容器 Electron，Xvfb 1440×900）：blocked。4 条都在新断言之前失败：`selectRegistryProviderModelById` 返回后，第 868、966 行等待模型按钮可点击，30 秒超时。证据 `packages/desktop/.e2e-artifacts/desktop-e2e-20261124-061727-919/`（含失败录屏）。改前基线（`5ae627d94b` 的界面源码 + 原断言）失败点与特征相同：`packages/desktop/.e2e-artifacts/desktop-e2e-20261124-063023-528/`。未执行的断言：切回后 `data-thought` 非空、Effort 值区没有空档位标记、CTP-22 的 loading 次数与加载期间展示稳定、CTP-32 的设置版本不变与无错误。
+- 阻塞原因（运行时采样，`packages/desktop/.e2e-artifacts/desktop-e2e-20261124-061040-449/diag-*.json` 与截图）：helper 点 Provider 分组后 40–60ms 就按 Escape（正式运行 4 条实测 41、57、42、41ms）。这时 Provider 子弹层还在播放退出动画（`duration-100`），仍然挂载，是最上层的 Radix 层，所以 Escape 由它处理。模型弹层保持打开，透明遮罩（`z-[19]`）和 `body { pointer-events: none }` 挡住模型按钮。1.5 秒后子弹层已卸载，模型弹层仍然打开。这是测试 helper 的时序问题，与本次界面改动无关；本次没有修改 helper。
+- 补充运行：本地临时让 helper 等 Provider 子弹层卸载后再按 Escape（未提交），CTP-22 双向、CTP-32 双向 4/4 通过。新断言 4 次都读到没有 `data-composer-thought-empty`；CTP-22 加载期间 55、56 次 DOM 采样的 Effort 都是 `Max`；CTP-32 设置版本前后不变。证据 `packages/desktop/.e2e-artifacts/desktop-e2e-20261124-061446-371/`。这只说明新断言在正常路径上成立，不算正式入口通过。正式通过需要先修复 helper 时序，或在 macOS 测试池运行。
+- 同一临时改动下，`conversation-session-v4-composer-toolbar` 的 10 条与 DB109 仍按原样失败（`packages/desktop/.e2e-artifacts/desktop-e2e-20261124-062150-878/`）。它们的阻塞原因不是这个时序，仍未定位。
+- 未验证：macOS / Windows 桌面、手机 `/remote`。
 
 - CTP-24：当前选中团队订阅明确 EXPIRED 时，先调用真实 Provider 服务刷新并断言 unavailable，再验证 Composer Provider 子菜单不展示该团队，但同 Provider 下第二个有效团队仍可见，点击后完整身份更新并完成切换；未知状态由投影单测覆盖并保留。设置页不隐藏详情。macOS Electron 隔离 mock、1100px/390px、Zai Light/Zai Dark 已通过；手机真实远控和 Windows/Linux 真机未验证。
 

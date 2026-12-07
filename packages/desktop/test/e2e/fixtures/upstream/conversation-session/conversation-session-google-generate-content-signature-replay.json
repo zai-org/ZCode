@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "caseName": "conversation-session-google-generate-content-signature-replay",
+  "spec": "./test/e2e/conversation-session/models/conversation-session-google-generate-content-signature-replay.test.ts",
+  "fixtures": [
+    {
+      "id": "google-generate-title",
+      "description": "P0-21 标题生成固定响应（非流式 generateContent）。",
+      "metadata": {
+        "kind": "common",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "标题 sidecar 只需稳定返回 JSON 标题，避免严格 case-local replay 依赖其他 case。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "gemini-4-argon:generateContent",
+        "bodyIncludes": ["Generate a concise title"]
+      },
+      "response": {
+        "statusCode": 200,
+        "statusMessage": "OK",
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": "{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"{\\\"title\\\":\\\"Gemini Signature\\\"}\"}]},\"finishReason\":\"STOP\",\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":64,\"candidatesTokenCount\":8,\"totalTokenCount\":72}}"
+      }
+    },
+    {
+      "id": "google-generate-tool-call-main",
+      "description": "P0-21 首轮：文字 + 两个并行 Read，只有第一个 functionCall 带 thoughtSignature。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "核心断言在第二轮请求体对首轮签名的原样回传；首轮响应按 2026-12-01 实测的 Gemini 并行调用形状构造。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "gemini-4-argon:streamGenerateContent",
+        "bodyIncludes": ["E2E_GOOGLE_GENERATE_SIGNATURE"],
+        "bodyExcludes": ["functionResponse", "Generate a concise title"]
+      },
+      "response": {
+        "statusCode": 200,
+        "statusMessage": "OK",
+        "headers": {
+          "content-type": "text/event-stream; charset=utf-8"
+        },
+        "body": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Reading both files.\",\"thoughtSignature\":\"E2E_GEMINI_SIG_TEXT_opaque\"},{\"functionCall\":{\"id\":\"e2e_google_call_a\",\"name\":\"Read\",\"args\":{\"file_path\":\"{{e2eRuntimeRoot}}/shared/readonly-tool.txt\"}},\"thoughtSignature\":\"E2E_GEMINI_SIG_CALL_opaque\"},{\"functionCall\":{\"id\":\"e2e_google_call_b\",\"name\":\"Read\",\"args\":{\"file_path\":\"{{e2eRuntimeRoot}}/shared/google-signature-b.txt\"}}}]},\"finishReason\":\"STOP\",\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":96,\"candidatesTokenCount\":16,\"totalTokenCount\":112},\"modelVersion\":\"gemini-4-argon\"}\n\n"
+      }
+    },
+    {
+      "id": "google-generate-final-main",
+      "description": "P0-21 工具完成后的第二轮：返回约定文本。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "第二轮只需稳定完成；签名与 functionResponse 配对由 spec 读取抓包断言。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "gemini-4-argon:streamGenerateContent",
+        "bodyIncludes": ["E2E_GOOGLE_GENERATE_SIGNATURE", "functionResponse"],
+        "bodyExcludes": ["Generate a concise title"]
+      },
+      "response": {
+        "statusCode": 200,
+        "statusMessage": "OK",
+        "headers": {
+          "content-type": "text/event-stream; charset=utf-8"
+        },
+        "body": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"upstream-e2e-ok\",\"thoughtSignature\":\"E2E_GEMINI_SIG_DONE_opaque\"}]},\"finishReason\":\"STOP\",\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":96,\"candidatesTokenCount\":16,\"totalTokenCount\":112},\"modelVersion\":\"gemini-4-argon\"}\n\n"
+      }
+    }
+  ]
+}

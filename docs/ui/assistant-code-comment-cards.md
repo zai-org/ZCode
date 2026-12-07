@@ -31,7 +31,17 @@
 - `priority` 仅接受 `0`、`1`、`2`、`3`；非法值降级为无优先级，不丢弃整条评论。
 - 暂时忽略其他语法正确的参数。
 - 支持单/双引号、引号与反斜杠转义、Unicode、空格、Windows 盘符和 UNC 路径。
-- 指令语法错误、缺少必填字段，或 latest Assistant row 进入 `failed` 时不生成卡片；failed turn 的整轮 directive 都不从正文删除，避免早段评论被静默丢失。
+- 模型输出兼容（与 `zcode-file-citation` 一致）：`::code-comment{...}` 仍是 prompt 输出的标准写法，
+  Renderer 另外接受 `:code-comment{...}`（单冒号）、`:::code-comment{...}`（三冒号），以及参数值外层
+  成对的中文弯引号 `“…”` / `‘…’`。这几种写法共用同一参数解析、必填校验、正文投影和卡片生成规则；
+  四个及以上冒号不识别。流式尾部出现单/三冒号的半截前缀时同样暂时隐藏，避免协议原文闪现；
+  单冒号名称前缀从 `:code-` 起才暂存（与 `:zcode` 共用阈值 6 个字符），更短的 `:c`…`:code`
+  仍会短暂可见，以免误隐藏 `10:c` 这类普通正文。
+- 弯引号值不能跨换行：`“` / `‘` 开始的值在遇到对应 `”` / `’` 之前先遇到换行，即视为该条未闭合。
+  终态时这条按语法错误保留原文，不与下一条 directive 合并成一张卡片；流式时也不再把它之后的正文
+  当作参数前缀隐藏。ASCII 引号的值不受此限制。
+- 指令语法错误或缺少必填字段时不生成卡片，原文保留在正文。
+- Turn 失败（provider 不可重试错误等，turn header 为 `failed`）时，Agent 投影把仍在流式的 Assistant text row 收口为 `interrupted`，因此与用户 Stop 一样：已完整输出的合法评论照常出卡，正文隐藏其原文。评论不会因失败而丢失，也不会以协议原文出现在正文里。2026-11-25 按实际协议行为确认此契约；此前文本写的「failed row 不出卡、整轮恢复原文」对应的 `assistantText.state = "failed"` 在 Agent 投影中从未产生（`closeTextRow` 只接受 `complete` / `interrupted`）。
 - fenced code、inline code、HTML code/pre 内的示例不作为真实指令。
 
 ## 正文投影与卡片归属
@@ -48,9 +58,9 @@ raw assistant text rows
 ```
 
 - 灰度开启后，完整有效 directive 不进入正文 Markdown；独占一行时删除整行，内联时以一个空格替代。
-- streaming 尾部未闭合的 `::code-comment{` 暂时从正文隐藏；只有 `complete` / `interrupted` 终态才形成卡片。`failed` row 和终态仍不合法的内容恢复为普通正文。
+- streaming 尾部未闭合的 `::code-comment{` 暂时从正文隐藏；只有 `complete` / `interrupted` 终态才形成卡片（turn 失败时 text row 也是 `interrupted`）。终态仍不合法的内容恢复为普通正文。
 - 仅当未闭合内容仍是合法参数前缀时才隐藏；若缺失 `}` 的输出已经接着普通正文、参数格式已明显损坏，或协议位于代码示例中，则保留原文，避免模型异常输出吞掉后续回答。
-- 卡片只挂到同一 turn 最后一条终态 Assistant text row：流式期间即使指令已经闭合，也只更新正文投影，不提前生成卡片；`complete` / `interrupted` 时一次性重建全部合法卡片。未闭合流式尾部、`failed`、非轮尾 row 不展示。轮尾 failed 时整轮正文关闭 directive 投影并恢复原文。
+- 卡片只挂到同一 turn 最后一条终态 Assistant text row：流式期间即使指令已经闭合，也只更新正文投影，不提前生成卡片；`complete` / `interrupted` 时一次性重建全部合法卡片。未闭合流式尾部、非轮尾 row 不展示。协议允许的 `assistantText.state = "failed"` 若出现，仍按非终态处理：不出卡、正文关闭 directive 投影并恢复原文；当前 Agent 投影不会产生该状态。
 - 卡片按 directive 在正文中的正序排列，不沿用 Assistant Preview Cards 的逆序规则。
 - 默认折叠，点击标题行后一次性展示全部评论；单轮最多投影 50 条，超过部分不展示。
 - 不调用 `fileChanges`、`fileService.checkFilesExist`。目标文件只在点击后由 Preview Pane 通过当前 workspace service 读取。
@@ -162,10 +172,12 @@ card click
 | ACC01 | 开关开启，complete turn 含两条合法 directive | 渲染与框选卡片文字 | 正文无原始语法；卡片按正序以单行展示 priority/title/path/range，不展示 body；文字可选择且框选不触发导航 | accepted |
 | ACC02 | workspace 中存在目标文件和合法行范围 | 点击卡片 | 打开 `code-review` CodeViewer、高亮并滚动目标范围；用现有评论样式只读展示 body；没有添加/删除交互且不写 Composer store | accepted |
 | ACC03 | 开关关闭 | 渲染同一文本 | 不展示卡片，原始 directive 保持现状 | accepted |
-| ACC04 | streaming 半截、已闭合 directive、complete、interrupted、failed | 推进状态 | 流式半截不闪现；流式期间不出卡；complete/interrupted 才出卡；failed 整轮和非法终态恢复正文 | accepted |
+| ACC04 | streaming 半截、已闭合 directive、complete、interrupted、turn failed | 推进状态 / Stop / provider 不可重试错误 | 流式半截不闪现；流式期间不出卡；complete/interrupted 才出卡；turn failed 时 text row 收口为 interrupted，已输出的合法评论照常出卡且正文无原文；非法终态恢复正文 | accepted |
 | ACC05 | 已持久化历史 turn | cold resume/虚拟行重挂 | 从 row text 重建同一正文与卡片，不新增 RPC | accepted |
 | ACC06 | 文件无 Git 变更、没有行号、行号越界、文件不存在，或同一文件有多条评论 | 点击 | Git 状态不影响打开；无行号/越界时在顶部展示只读评论且越界有提示；缺失文件显示读取错误；同文件复用 code-review tab 并更新锚点，不切换 workspace | accepted |
 | ACC07 | Desktop Host 已持久化含合法 directive 的终态 turn，手机通过 external relay 或 token/WebSocket `/remote` bridge hydration，并切换 local/remote workspace | 查看同一 turn 并点击卡片 | 两条手机 bridge Root 都开启 capability；正文不泄露原始 directive，卡片与 Desktop 确定性一致；workspace 切换后仍开启且导航保留 `workspaceIdentity` / `remoteSessionId`；普通 Web Server 入口仍关闭 | accepted |
+| ACC08 | 灰度开启，complete assistant text 依次含单冒号、三冒号、弯引号参数值的合法 `code-comment`，以及四冒号、弯引号开/ASCII 闭的错位写法（后接一条合法弯引号 directive）、撇号提前闭合 `‘Fix user’s check’` 三条非法写法 | 渲染完成、展开卡片并点击单冒号卡片 | 三种兼容写法都生成卡片并按正文正序展示 priority/title/path:range，正文不残留其原始语法；四冒号、错位弯引号、撇号三条按语法错误保留原文且不出卡，错位那条不与下一条合并，下一条单独出卡；点击单冒号卡片打开 `code-review` CodeViewer 并只读展示其 body | accepted |
+| ACC09 | Desktop 已持久化含 ACC08 同款兼容写法的终态 turn，手机通过 `/remote` 配对查看该 task | 手机展开卡片并点击单冒号卡片 | 手机卡片的 priority/title/path:range 与 Desktop 一致；正文不残留兼容写法原文，四冒号原文保留；点击后经手机 code-viewer overlay 只读展示 body | accepted |
 
 剪枝：首版不做 Git diff 或历史 diff snapshot；不把 desktop/web/mobile 与所有 priority/path/source 做全排列；Windows/UNC 路径由 focused tests 覆盖，Desktop local 作为首批窗口 E2E 代表。E2E fixture 只需准备真实存在/缺失的 workspace 代码文件，不要求 Git 变更，也不 fake 卡片生成阶段的文件存在性检查。
 

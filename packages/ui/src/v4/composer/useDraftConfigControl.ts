@@ -57,8 +57,20 @@ import { isComposerEditScopeId } from "@/composer-edit-mode/contract.js";
 import { logger } from "@/logger.js";
 import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
 
-/** 目录水合单飞（per workspaceKey）：draft、已有 session 和严格模式双挂载共享一次 RPC。 */
-const workspaceCatalogHydrationFlights = new Map<string, Promise<void>>();
+/**
+ * 目录水合单飞（per workspaceKey）：draft、已有 session 和严格模式双挂载共享一次 RPC。
+ * `version` 是发起时的 draftRuntimeInvalidationVersion；作废后旧代的结果不再写回。
+ */
+const workspaceCatalogHydrationFlights = new Map<
+  string,
+  { version: number; promise: Promise<void> }
+>();
+
+function readCatalogVersion(workspaceKey: string): number {
+  return (
+    useZCodeSessionStore.getState().workspaces[workspaceKey]?.draftRuntimeInvalidationVersion ?? 0
+  );
+}
 
 export function applyDraftModelSelection(
   current: Partial<SessionConfigState>,
@@ -243,6 +255,10 @@ export function useDraftConfigControl(params: {
   );
   const draftFocusVersion = useZCodeSessionStore((state) =>
     sessionId === null ? (state.workspaces[workspaceKey]?.draftFocusVersion ?? 0) : 0,
+  );
+  // 目录水合的代际：作废（如动态工作流模式变化）会清空目录并递增它，effect 据此重读。
+  const catalogVersion = useZCodeSessionStore(
+    (state) => state.workspaces[workspaceKey]?.draftRuntimeInvalidationVersion ?? 0,
   );
   // New Task 可以复用同一个 pane；无文字时必须重新取 Recent，不能只清磁盘留旧内存。
   const scopeKey = JSON.stringify([
@@ -1085,16 +1101,20 @@ export function useDraftConfigControl(params: {
       sessionId,
       slashCommands: workspaceState.slashCommands,
     });
+    const existingFlight = workspaceCatalogHydrationFlights.get(workspaceKey);
     logger.debug("[v4-workspace-catalog] hydration check", {
       catalogScope: isDraft ? "draft" : "known-session",
+      catalogVersion,
       hasModePresentation,
       hasSlashCommandCatalog,
-      flightInProgress: workspaceCatalogHydrationFlights.has(workspaceKey),
+      flightInProgress: existingFlight !== undefined,
+      flightVersion: existingFlight?.version ?? null,
       configOptionsStatus: workspaceState.configOptionsStatus,
       workspaceKey,
     });
-    const existingFlight = workspaceCatalogHydrationFlights.get(workspaceKey);
-    if (existingFlight) {
+    // 修复原因：作废前发出的读取拿到的是旧模式的目录（slash 目录里的 `workflow` 由 CLI 当时的
+    // 策略决定）。同代的读取共享一次 RPC；旧代仍在飞时另起新代，旧代结果在 then 里丢弃。
+    if (existingFlight?.version === catalogVersion) {
       return;
     }
     if (!shouldHydrateCatalog) {
@@ -1102,13 +1122,22 @@ export function useDraftConfigControl(params: {
     }
 
     store.setConfigOptionsStatus(workspacePath, "loading", workspaceIdentity);
-    const flight = prepareWorkspaceWithZCodeSessionService({
+    const flightVersion = catalogVersion;
+    const isCurrentGeneration = () => readCatalogVersion(workspaceKey) === flightVersion;
+    const promise = prepareWorkspaceWithZCodeSessionService({
       workspacePath,
       workspaceIdentity,
       provider: displayProvider,
       zcodeSessionService,
     })
       .then((prepareResult) => {
+        if (!isCurrentGeneration()) {
+          logger.info("[v4-workspace-catalog] 目录已作废，丢弃旧代读取结果", {
+            flightVersion,
+            workspaceKey,
+          });
+          return;
+        }
         const baseOptions = prepareResult.configOptions ?? [];
         logger.debug("[v4-workspace-catalog] hydration done", {
           catalogScope: isDraft ? "draft" : "known-session",
@@ -1130,17 +1159,22 @@ export function useDraftConfigControl(params: {
         );
       })
       .catch((error) => {
+        logger.warn(`[v4-workspace-catalog] workspace 目录水合失败: ${String(error)}`);
+        if (!isCurrentGeneration()) return;
         useZCodeSessionStore
           .getState()
           .setConfigOptionsStatus(workspacePath, "error", workspaceIdentity);
-        logger.warn(`[v4-workspace-catalog] workspace 目录水合失败: ${String(error)}`);
       })
       .finally(() => {
-        workspaceCatalogHydrationFlights.delete(workspaceKey);
+        // 新代可能已经占了这个 key；只清自己。
+        if (workspaceCatalogHydrationFlights.get(workspaceKey)?.promise === promise) {
+          workspaceCatalogHydrationFlights.delete(workspaceKey);
+        }
       });
-    workspaceCatalogHydrationFlights.set(workspaceKey, flight);
+    workspaceCatalogHydrationFlights.set(workspaceKey, { version: flightVersion, promise });
   }, [
     agentStartupAllowed,
+    catalogVersion,
     displayProvider,
     sessionId,
     workspaceIdentity,

@@ -26,6 +26,7 @@ Configured、Plugin MCP 共用一套失败展示：按 `failureKind` 国际化�
 错误状态只由 status dot 使用红色。原始 `error` 通过摘要后方的小型信息按钮按需在 Popover 中显示；
 服务端 request id 已作为 ` - <requestId>` 后缀合并到这段可选择复制的详情文本，不再单独展示或提供第二个复制按钮。不得从 error 文本反解业务分类。
 连接成功、重新连接或 workspace 切换必须清除旧诊断。
+官方 HTTP MCP 的设置页诊断最多读取 1 MiB 的 JSON 响应副本。MCP SDK 通过原始响应解析工具目录。
 
 ### 失败处理建议与进程诊断
 
@@ -56,6 +57,24 @@ ANSI 不出现在 UI。MCP-DIAG-02：桌面/手机、中英文与深浅主题；
 官方 Server MCP 的 JSON-RPC 错误码会先转换为稳定的设置页分类：`1006` 显示“未登录，请先登录
 ZCode”，`3101` 显示“当前账号没有 Coding Plan，请先购买或配置 Coding Plan”；这两类提示不再
 显示为笼统的“协议请求失败”。
+
+### 同项目会话共用进程开关
+
+添加和编辑 MCP 的表单（超时、协议版本下方）提供开关「同项目会话共用进程」
+（Share process across sessions in this project），testId `mcp-form-isolation-switch`。
+
+- 打开：配置写入 `isolation: "workspace"`，Agent 在同一项目的多个会话间复用一个 MCP 连接/进程；stdio、http、sse 都生效。
+- 关闭：配置不写 `isolation`，等价默认的 `session`（每个会话独立进程）。新建时默认关闭。
+- 开关下方一行 `text-ui-sm text-foreground-subtle` 提示：有状态的服务可能在会话间共享状态。
+- 只影响用户自配的 MCP（用户级与工作区级配置）。内置 `node_repl` 与插件 MCP 的 isolation 规则不变，
+  全局默认仍为 `session`。
+- 读取时只认 `"workspace"`；`"session"` 和非法值都显示为关闭，保存时不写字段。
+  JSON 模式粘贴的 `isolation: "workspace"` 经表单保存不能丢失。
+
+回归用例 MCP-ISO-01：`packages/desktop/test/e2e/settings/mcp/manual-review/pending/mcp-isolation-toggle.test.ts`。
+预置带 `isolation: "workspace"` 的 stdio MCP，编辑后不改直接保存仍为 `workspace`；开关显示为开，
+关掉保存后字段消失；再打开保存写回 `workspace`；新建表单开关默认关闭。尚未转正。2026-11-20 Linux 容器（xvfb）
+运行通过：`packages/desktop/.e2e-artifacts/desktop-e2e-20261120-024203-372`；macOS/Windows 与手机 Web 未运行。
 
 MCP、Skills、Commands 共用 `SettingsResourceGroupHeader` 与 `SettingsResourceList`：分组间
 `space-y-6`、组内 `space-y-4`、标题 `h-7 text-ui-base`、数量 `text-ui-sm`、列表

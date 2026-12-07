@@ -33,6 +33,14 @@
       "syntheticReason": "先建立 compact coverage，再验证 edit 使用 same-session branch cut。"
     },
     {
+      "id": "v4-edit-side-replacement",
+      "description": "Side after edit receives the kept prefix but not the removed turn.",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "Check that the child first input is executed against the rewound parent branch."
+    },
+    {
       "id": "v4-edit-new",
       "description": "M4 editUserQuery 门禁：编辑后 newText 的回复。",
       "kind": "main",

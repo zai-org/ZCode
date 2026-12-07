@@ -1623,12 +1623,14 @@ describe("GetWorkflowRun declaration", () => {
     expectV2CommonContract(getWorkflowRunToolEntry);
   });
 
-  it("steers the model to TaskOutput for blocking waits and away from polling", () => {
+  // main 没有 TaskOutput（07-subagent.md「ZCode 当前实现」）：要等就结束本轮、等完成通知。
+  it("steers the model to end its turn for waits and away from polling", () => {
     const description = getWorkflowRunToolEntry.metadata.description ?? "";
 
     expect(description).toMatch(/do not poll/i);
     expect(description).toMatch(/notification/i);
-    expect(description).toContain("TaskOutput");
+    expect(description).toMatch(/end your turn/i);
+    expect(description).not.toContain("TaskOutput");
     expect(description).toMatch(/wait/i);
     expect(description).toContain("ListWorkflowRuns");
   });

@@ -326,6 +326,9 @@ WebFetch/WebSearch/TodoWrite 转为常驻后保留 searchHint，但不参与关�
 | CronDelete    | cancel a scheduled cron job                                 |
 | CronPauseSelf | pause the automation that triggered this run                |
 
+TaskOutput 只出现在 workflow actor 的目录里（2026-11-20，main 与 subagent 不注册，见
+[07-subagent.md](07-subagent.md)「ZCode 当前实现」）。下文「Loaded」示例里的 deferred 工具由 `TaskOutput` 改为 `TaskStop`。
+
 Native 发送常驻及已发现 deferred 的完整 schema，仅后者 deferLoading；其他工具只公告名称。
 目录变化才追加增删公告。关闭去掉 ToolSearch/DeferredToolCall/公告/字段，删除引用块，空结果替换为
 `[Tool references removed - tool search not enabled]`，保留 call/result 配对。开启时删除
@@ -777,7 +780,7 @@ Local 反馈全部位于 tool_result 内，不再派生结果外的 `Tool loaded
 
 ```text
 <system-reminder>
-Loaded: TaskOutput. Call it now with DeferredToolCall {"name":"<tool name>","input":{...}}, using the exact tool name and filling input according to its schema above. No additional ToolSearch is needed before calling these tools.
+Loaded: TaskStop. Call it now with DeferredToolCall {"name":"<tool name>","input":{...}}, using the exact tool name and filling input according to its schema above. No additional ToolSearch is needed before calling these tools.
 </system-reminder>
 ```
 
@@ -785,7 +788,7 @@ Loaded: TaskOutput. Call it now with DeferredToolCall {"name":"<tool name>","inp
 
 ```text
 <system-reminder>
-Loaded: TaskOutput, TodoRead. Call them now with DeferredToolCall {"name":"<tool name>","input":{...}}, using the exact tool name and filling input according to its schema above. No additional ToolSearch is needed before calling these tools.
+Loaded: TaskStop, TodoRead. Call them now with DeferredToolCall {"name":"<tool name>","input":{...}}, using the exact tool name and filling input according to its schema above. No additional ToolSearch is needed before calling these tools.
 </system-reminder>
 ```
 

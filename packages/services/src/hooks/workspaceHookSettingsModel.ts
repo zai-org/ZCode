@@ -192,6 +192,9 @@ export function fromProjectSnapshot(input: {
                 ? ("trusted_persistent" as const)
                 : ("pending_trust" as const),
             }),
+        // ZP-20261110-06 复测：识别不到入口（如 Windows 上的 command 写法）时信任只覆盖声明文本，
+        // 脚本被替换不会要求重新信任。识别规则不能靠补规则放宽（spec §12.9 维护约束），所以把差异告诉用户。
+        ...(entry.scriptEntry ? {} : { scriptUnbound: true as const }),
       },
     });
   });

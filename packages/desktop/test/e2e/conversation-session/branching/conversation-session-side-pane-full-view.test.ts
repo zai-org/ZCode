@@ -3,6 +3,7 @@ import {
   TID_SIDE_PANE_FULL_VIEW_ANSWER_BUBBLE,
   TID_SIDE_PANE_FULL_VIEW_ANSWER_BUBBLE_CLOSE,
   TID_SIDE_PANE_FULL_VIEW_BUBBLE,
+  TID_SIDE_PANE_FULL_VIEW_CONVERSATION_TAB,
   TID_SIDE_PANE_FULL_VIEW_EXPAND,
   TID_SIDE_PANE_FULL_VIEW_HEADER,
   TID_SIDE_PANE_FULL_VIEW_HOST,
@@ -28,6 +29,8 @@ import {
 const SIDE_FRAME = '[data-workspace-side-frame="true"]';
 const HOST = `[data-testid="${TID_SIDE_PANE_FULL_VIEW_HOST}"]`;
 const FLOATING_INPUT = `${HOST}[data-side-pane-full-view-host="floating"] [data-testid="${TID_V4_COMPOSER_INPUT}"]`;
+const STATUS_ROW = `${HOST} [data-testid="composer-status-row"]`;
+const TODO = `${HOST} [data-status-capsule="todo"]`;
 const TAB = "[data-side-pane-tab-id]";
 const ELICITATION_BODY = '[data-elicitation-dialog-body="true"]';
 const RUNNING = `[data-testid="${TID_SIDE_PANE_FULL_VIEW_RUNNING}"]`;
@@ -54,10 +57,15 @@ describe("Side Pane 完整视图浮窗（SPFV provider）", () => {
         "首条消息后没有绑定真实会话",
       )
     ).sessionId!;
+    await $(TODO).waitForDisplayed({ timeout: 10_000 });
+    const originalPlanLabel = await $(TODO).getText();
+    expect(originalPlanLabel).toContain("1/1");
     await ensureSidePaneExpanded();
     await ensureTerminalTab();
     await $(`${SIDE_FRAME} [data-testid="${TID_SIDE_PANE_FULL_VIEW_TOGGLE}"]`).click();
     await waitForHostMode("floating");
+
+    expect(await $(STATUS_ROW).isExisting()).toBe(false);
 
     const floatingPrompt = `E2E_SPFV_FLOATING_SEND_${runId}: reply briefly.`;
     await typeIntoFloatingComposer(floatingPrompt);
@@ -100,6 +108,8 @@ describe("Side Pane 完整视图浮窗（SPFV provider）", () => {
         !(await $(ANSWER_BUBBLE).isExisting()),
       { timeout: 5_000, timeoutMsg: "点击气泡后没有展开消息流并清除气泡" },
     );
+    expect(await $(STATUS_ROW).isExisting()).toBe(false);
+    await saveThemeScreenshots("spfv-expanded-no-status");
     // 展开有高度过渡，按钮仍在移动时点击会落到消息正文上；等宿主过渡结束再点。
     await waitForHostTransitionsSettled();
     await $(`[data-testid="${TID_SIDE_PANE_FULL_VIEW_EXPAND}"]`).click();
@@ -111,6 +121,23 @@ describe("Side Pane 完整视图浮窗（SPFV provider）", () => {
       },
     );
     expect(await $(ANSWER_BUBBLE).isExisting()).toBe(false);
+    expect(await $(STATUS_ROW).isExisting()).toBe(false);
+    await $(`[data-testid="${TID_SIDE_PANE_FULL_VIEW_CONVERSATION_TAB}"]`).click();
+    await waitForHostMode("conversation");
+    await $(TODO).waitForDisplayed({ timeout: 10_000 });
+    expect(await $(TODO).getText()).toBe(originalPlanLabel);
+    await $(TODO).click();
+    await $('//*[contains(text(), "E2E_SPFV_RETAINED_PLAN")]').waitForDisplayed();
+    await browser.keys("Escape");
+    await saveThemeScreenshots("spfv-conversation-restored-status");
+    await $(`${SIDE_FRAME} [data-testid="${TID_SIDE_PANE_FULL_VIEW_TOGGLE}"]`).click();
+    await waitForHostMode("normal");
+    await $(TODO).waitForDisplayed({ timeout: 10_000 });
+    expect(await $(TODO).getText()).toBe(originalPlanLabel);
+    await $(`${SIDE_FRAME} [data-testid="${TID_SIDE_PANE_FULL_VIEW_TOGGLE}"]`).click();
+    await $(TAB).click();
+    await waitForHostMode("floating");
+    expect(await $(STATUS_ROW).isExisting()).toBe(false);
   });
 
   it("SPFV-E2E-008 最小化时出现 AskUserQuestion 会自动恢复浮窗并显示卡片", async function () {

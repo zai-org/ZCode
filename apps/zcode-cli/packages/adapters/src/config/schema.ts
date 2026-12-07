@@ -225,6 +225,8 @@ const modelAnomalyGuardSchema = z.object({
   toolCallWarningThreshold: positiveIntegerSchema.optional(),
   repeatedToolCallWarningThreshold: positiveIntegerSchema.optional(),
   maxBudgetWarningsPerTurn: z.number().int().nonnegative().optional(),
+  repeatedToolResultWarningThreshold: z.number().int().nonnegative().optional(),
+  repetitionLoopMaxResends: z.number().int().nonnegative().optional(),
 });
 
 // Hooks schema：

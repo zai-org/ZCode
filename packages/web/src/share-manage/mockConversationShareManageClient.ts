@@ -52,6 +52,9 @@ export class MockConversationShareManageClient implements ConversationShareManag
         status: index === 2 ? "revoked" : "active",
         created_at: now - index * HOUR_MS,
         expires_at: now + (7 * 24 - index) * HOUR_MS,
+        // 与服务端默认 preview_url_ttl（10 分钟）一致，供撤销/删除确认展示附件最长可下载时长；
+        // share-5 模拟没有附件的分享（服务端下发 0），确认框不提附件下载。
+        artifact_url_max_ttl_seconds: index === 4 ? 0 : 600,
       };
     });
   }

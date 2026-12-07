@@ -217,6 +217,12 @@ export type ResolveUnregisteredTool = (
 ) => Promise<ToolEntry | undefined>;
 
 export interface ToolExecuteOptions {
+  /** 文件落盘后先交回 runtime，再发送可能失败的工具事件。 */
+  onFileMutation?: (
+    toolCallId: string,
+    toolName: string,
+    mutation: import("../types.js").FileMutationRecord,
+  ) => void;
   toolSearch?: ToolSearchExecutionContext;
   pluginDiscoveryUi?: boolean;
   /** 产生这批调用的 assistant 回复；未注册 MCP 工具的等待预算按它共享。 */

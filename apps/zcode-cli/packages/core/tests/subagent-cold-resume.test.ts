@@ -150,6 +150,8 @@ describe("SendMessage after a cold resume", () => {
         sessionId: createSessionId(`subagent_${agentId}`),
       });
       expect((await port.waitForTask?.(agentId))?.status).toBe("completed");
+      // 收尾先认领终态再写结果文件：等收尾结束（close 等全部登记的工作）再读文件。
+      await port.close!();
       // 恢复的运行写回原来的输出目录：下次冷恢复按 transcript 记下的同一个路径读到最新状态。
       expect(await readFile(previous.outputFile, "utf8")).toContain("Resumed findings.");
       expect(await readSubagentRunMetadata(previous)).toMatchObject({ status: "completed" });
@@ -236,8 +238,14 @@ describe("SendMessage after a cold resume", () => {
     ]);
 
     expect(resumed).toHaveLength(1);
-    expect(results.map((result) => result.status)).toEqual(["success", "success"]);
     expect(results.filter((result) => result.delivery === "resumed_background")).toHaveLength(1);
+    // 另一条到达时恢复的运行还没注册 sink，接不了消息：返回失败，不排队（07-subagent.md「SendMessage 当前范围」）。
+    expect(results.find((result) => result.delivery !== "resumed_background")).toMatchObject({
+      status: "failed",
+      message: expect.stringContaining(
+        "agent_cold_race could not take the message right now. Nothing was queued;",
+      ),
+    });
   });
 
   it("continues the child history after the parent runtime is closed and opened again", async () => {

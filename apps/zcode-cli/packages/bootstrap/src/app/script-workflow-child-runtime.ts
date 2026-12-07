@@ -148,6 +148,13 @@ export async function createScriptWorkflowAgentRuntime(input: {
       // 父 Shell 在首条输入才解析，子会话须继承父 runtime 已初始化的 shell。
       bashShellSelection: input.deps.runtime.getSessionShellSelection(),
       parentSessionId: input.deps.sessionId,
+      // 子会话里不能再起子代理，也是子代理目录「登记表判据」的前提（docs/design/v2/tool/
+      // 07-subagent.md「上一代 runtime 遗留的 Agent」）：目录只看得到父会话 runtime 的登记表，
+      // 而 workflow child 是 detached live session、不在这份会话表里——它能起后台 Agent 的话，
+      // 那个 Agent 一启动就会被判成遗留（lost）。core 以 subagentPort 在场为准注册 Agent，所以
+      // 这一片必须整体保持关闭。它排在下面的 `...input.configOverrides` 之前：调用方不得在覆盖里
+      // 再带 `subagents`，否则整片被冲掉。回归用例见 script-workflow-child-runtime.test.ts
+      // 「子会话里没有 Agent 工具」。
       subagents: { enabled: false },
       taskType: "workflow_child",
       // actor 只存在于一次 run 之下，天然「已激活」（launch.md「On demand: activation」Children 段）：

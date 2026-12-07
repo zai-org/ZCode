@@ -1,5 +1,15 @@
 # 工作区独立面板布局
 
+## 标签总览间距
+
+Side Pane 顶部标签总览（双下箭头）按钮右侧内边距为 4px，与紧随其后的标签保持紧凑间距；左侧及上下内边距仍为 8px。桌面和手机共用此尺寸，不改变按钮热区和总览交互。
+
+验证：2026-11-24 macOS Electron SPT-E2E-000/001 2/2 通过，实际按钮到首个标签间距为 4px，覆盖深浅主题。证据 `packages/desktop/.e2e-artifacts/desktop-e2e-20261124-074517-792/`。typecheck、typecheck:e2e、lint、架构及源码格式检查通过；Windows/Linux 与手机实机未运行。
+
+## 面板切换图标
+
+左右面板按钮使用自定义 Lucide 图标 `PanelLeftExpanded`、`PanelLeftCollapsed`、`PanelRightExpanded`、`PanelRightCollapsed`，分别表示当前展开和收起状态。四个图标复用用户提供的 24×24 path 外框；左侧长线 `M9 3V21`、短线 `M7 7V17`，右侧长线 `M15 3V21`、短线 `M17 7V17`。线宽默认从全局 `LucideProvider` 继承 1.5；面板切换与完整视图图标的 path 不单独声明 `strokeWidth`，允许组件传入 `strokeWidth` 覆盖。圆端点与圆连接，颜色继承 `currentColor`；按钮保留现有 16px 图标尺寸、文案、快捷键和切换行为。Windows/Linux 保留 Logo 悬停显示左侧图标的规则。
+
 ## 目标
 
 桌面和宽屏 Web 保持侧栏，将原本共用外框的会话与 Side Pane 拆成独立面板；窗口根背景、侧栏保持原语义。
@@ -12,7 +22,7 @@ SPT-E2E-000 的圆角 token 验收区分 Side Pane 状态：展开时仅检查 S
 
 - Windows 工作区右侧、底部、顶部额外间隔和 Sidebar 收起后的左留白均为 6px；Linux 均保留 4px，主面板圆角保留 12px。
 - Windows 设置页同步右侧、底部和顶部 6px 留白与 6px 圆角；导航与内容相接的左侧不增加间距。macOS、Web、手机保持现有规则。
-- 新任务、会话、插件、Automations 复用共享工作区边界，终端和 Side Pane 同步圆角；对话与 Side Pane 之间为 3px 拖动热区，Sidebar 和 Terminal 保留 4px。
+- 新任务、会话、插件、Automations 复用共享工作区边界，终端和 Side Pane 同步圆角；对话与 Side Pane 之间为 4px 拖动热区，Sidebar 和 Terminal 保留 4px。
 - 拖动指示线保留 2px、foreground-subtlest/50、沿边延伸及现有显隐规则。Sidebar 指示线端点按平台外沿留白加圆角内缩，Windows 为 12px，Linux 为 16px。
 - SPT-E2E-000 验证平台尺寸、收起左留白和拖动，UP-00 验证设置页；平台函数单测覆盖 Linux、Windows 能力未知、普通和最大化窗口。
 
@@ -20,7 +30,7 @@ macOS 版本必须通过 `IPlatformService.getDesktopWindowChromeState` 查询�
 
 ```text
 Window / Sidebar / transparent body layout
-                  + conversation frame ---+ 3px + side frame --------+
+                  + conversation frame ---+ 4px + side frame --------+
                   | WorkspaceHeader       |     | Side Pane tab bar  |
                   | conversation          |     | preview/browser    |
                   +-----------------------+     |                    |
@@ -34,8 +44,8 @@ Window / Sidebar / transparent body layout
 - macOS 窗口根背景使用 `bg-background-alt`；Windows、Linux 和 Web 继续使用 `bg-background-win-alt`。
 - Side Pane 的 launcher/标签栏/内容共用独立 `bg-background` 外框，两个面板顶部底部对齐。
 - 内部面板默认 `xl` 圆角、`border-border` 弱边框；贴 Windows 系统外沿的一侧继续遵循已有 native corner / maximized 规则。布局外框不计入内容圆角层级。
-- 对话与 Side Pane 间保留 3px 透明间距，间距承载 resize handle；2px 指示线严格居中于两面板边界之间（左右各 0.5px），复用手柄的 flex 居中，不加固定左偏移；关闭 Side Pane 时不保留间距，会话恢复填满。
-- 工作区 Sidebar、Terminal 保留 4px 透明拖拽热区，Side Pane 使用 3px，指示线宽 2px，使用第三层文字色 `foreground-subtlest/50`（在主题色基础上再降低至 50% 不透明度）。默认隐藏，hover、键盘聚焦和拖动时显示。指示线不使用 mask，竖线恢复沿面板高度延伸、横线恢复沿面板宽度延伸，两端按面板圆角内缩，端点圆润，拖拽、间距和手机隐藏规则不变。
+- 对话与 Side Pane 间保留 4px 透明间距，间距承载 resize handle；2px 指示线严格居中于两面板边界之间（左右各 1px），复用手柄的 flex 居中，不加固定左偏移；关闭 Side Pane 时不保留间距，会话恢复填满。
+- 工作区 Sidebar、Terminal 保留 4px 透明拖拽热区，Side Pane 使用 4px，指示线宽 2px，使用第三层文字色 `foreground-subtlest/50`（在主题色基础上再降低至 50% 不透明度）。默认隐藏，hover、键盘聚焦和拖动时显示。指示线不使用 mask，竖线恢复沿面板高度延伸、横线恢复沿面板宽度延伸，两端按面板圆角内缩，端点圆润，拖拽、间距和手机隐藏规则不变。
 
 - 保留 `workspace-body-layout`、`conversation-column`、`browser` 和会话/终端的现有持久化 key、最小宽度、拖动和显式关闭边界。Side Pane 不因开关或主视图切换卸载，Browser Guest 截图承载保持原路径。
 - Windows/Linux 窗控属于最右侧 Header 的内联操作组：Side Pane 关闭时由 WorkspaceHeader 承载，打开时由 Side Header/空态顶部承载；不保留独立悬浮层和原生窗控占位。
@@ -57,7 +67,7 @@ Window / Sidebar / transparent body layout
 
 ## 桌面拖动指示线颜色（2026-10-09）
 
-Sidebar、Side Pane 和底部终端统一使用 `resize-handle` token：浅色主题 sky-500、深色主题 sky-400；覆盖 macOS、Windows、Linux 桌面端。Web 保留 foreground-subtlest/50，手机隐藏规则不变。保留 2px 粗细、圆润端点、沿边长度及 hover、键盘聚焦、拖动时显示，默认隐藏。Sidebar、Terminal 保留 4px 热区，Side Pane 为 3px；不改变拖动逻辑。SPT-E2E-000 在双主题验证三条指示线颜色、长度、显隐及实际拖动。
+Sidebar、Side Pane 和底部终端统一使用 `resize-handle` token：浅色主题 sky-500、深色主题 sky-400；覆盖 macOS、Windows、Linux 桌面端。Web 保留 foreground-subtlest/50，手机隐藏规则不变。保留 2px 粗细、圆润端点、沿边长度及 hover、键盘聚焦、拖动时显示，默认隐藏。Sidebar、Terminal 保留 4px 热区，Side Pane 为 4px；不改变拖动逻辑。SPT-E2E-000 在双主题验证三条指示线颜色、长度、显隐及实际拖动。
 
 ## 兼容边界
 
@@ -103,7 +113,7 @@ Windows/Linux 复用同一内联窗控组件，28px 按钮、16px 图标、2px �
 
 - Windows 与 macOS 主工作区统一保留顶部、右侧、底部 4px 外层 padding；侧栏收起后左侧同样保留 4px。侧栏拖拽线端点同步计入这层留白。Linux、Web 和手机布局保持原有规则，Windows caption 控制区仍按原规则预留。
 
-- 展开 Side Pane：Header 属于会话面板，两面板独立圆角与背景；顶部/底部差 <= 1px，面板间距 3px。
+- 展开 Side Pane：Header 属于会话面板，两面板独立圆角与背景；顶部/底部差 <= 1px，面板间距 4px。
 - 关闭 Side Pane：左面板恢复原宽度；反复展开不丢失 tab、终端内容或会话。
 
 - 两种主题分别验证背景与边框；现有手机远控、Windows/Linux caption 单测通过。

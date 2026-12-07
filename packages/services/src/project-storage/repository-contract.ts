@@ -129,9 +129,15 @@ export interface ProjectRepositoryContract {
   releaseReservedTask(input: { task: ProjectTaskRef }): "released" | "absent" | "kept";
   /**
    * 只读：本 Host 上运行在指定受管 worktree 中的未删除任务（按 worktree_root 精确匹配），
-   * 用于管理弹窗的"使用它的任务"与删除前占用检查（docs/git/worktree.md §6.6.1）。
+   * 用于设置页的"使用它的任务"与删除前占用检查（docs/git/worktree.md §6.6.1）。
    */
-  listTasksByWorktree(input: {
-    worktreeRoot: string;
-  }): Array<ProjectTaskRef & { projectId: string | null; title: string; archived: boolean }>;
+  listTasksByWorktree(input: { worktreeRoot: string }): Array<
+    ProjectTaskRef & {
+      projectId: string | null;
+      title: string;
+      archived: boolean;
+      /** 任务行创建时间（毫秒）；结果按它升序。 */
+      createdAt: number;
+    }
+  >;
 }

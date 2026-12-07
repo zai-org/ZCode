@@ -8,3 +8,11 @@ export async function exampleBrowserLocalPreview(
 ): Promise<string> {
   return contract.resolveNavigation("file:///Users/dev/preview/index.html");
 }
+
+/** 特权动作（外部打开、设计写回）用页面地址换源文件：只用验签结果，null 时不执行。 */
+export async function exampleBrowserPreviewSource(
+  contract: BrowserLocalPreviewContract,
+  pageUrl: string,
+): Promise<string | null> {
+  return contract.sourceUrl(pageUrl);
+}

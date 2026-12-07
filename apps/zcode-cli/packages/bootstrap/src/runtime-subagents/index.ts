@@ -31,10 +31,12 @@ export function parseRuntimeSubagentConfig(configuration: RuntimeSubagentConfigu
 /** Host 已完成纯解析；失败回退不能混入旧模板或磁盘覆盖。 */
 export function subagentProfilesFromSnapshot(snapshot: SubagentRuntimeConfig) {
   return snapshot.kind === "ready"
-    ? snapshot
+    ? // 旧 Host 不发 builtInModelInheritParent（CR-01），在这一处补成空列表，下游不用各自判空。
+      { ...snapshot, builtInModelInheritParent: snapshot.builtInModelInheritParent ?? [] }
     : {
         profiles: [],
         builtInModelSelectionOverrides: {},
+        builtInModelInheritParent: [],
         pluginAgentModelSelectionOverrides: {},
       };
 }

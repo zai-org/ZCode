@@ -130,6 +130,7 @@ export function buildForkedSessionInput(
   return {
     id: forkedSessionId,
     projectID: placement.projectID,
+    ownerProjectPath: targetCwd?.ownerProjectPath ?? parentSession.ownerProjectPath,
     workspaceID: parentSession.workspaceID,
     parentID: runtime.sessionId,
     traceID: runtime.rootTraceContext.traceId,

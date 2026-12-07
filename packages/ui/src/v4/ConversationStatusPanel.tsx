@@ -1,5 +1,16 @@
+import { getPathLeaf } from "@/lib/path.js";
+import type { GitRepositorySummary } from "@zcode/shared";
+import { ServiceProvider } from "@/hooks/useServices.js";
+import { useWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
+import {
+  WorkspaceGitDirectoryGroup,
+  getDirectoryWorktreeId,
+  WorkspaceGitActionDialog,
+  useWorkspaceGitDirectories,
+} from "@/WorkspaceHeaderSections/WorkspaceContextPath.js";
+import { ConversationFileSummaryPanel } from "@/v4/ConversationFileSummaryPanel.js";
+import type { ConversationRowRenderContext } from "@/v4/conversationRowContext.js";
 import { stationLampClass } from "@/components/workflow-timeline/WorkflowTimelineLedge.js";
-import { FileDisplayIcon, resolveFileDisplayDescriptor } from "@/lib/fileDisplay.js";
 import {
   WorkflowAgentFace,
   AgentResultBadge,
@@ -21,16 +32,20 @@ import {
   useState,
   type MouseEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import {
   createLucideIcon,
   ArrowRightIcon,
   CheckCircle2Icon,
   ChevronRightIcon,
+  ChevronLeftIcon,
   CircleCheckBigIcon,
   CircleIcon,
+  CircleAlertIcon,
   FileDiffIcon,
-  GitBranchIcon,
+  FolderIcon,
+  FolderGit2,
   GoalIcon,
   ListChecksIcon,
   PauseIcon,
@@ -44,12 +59,7 @@ import {
   TID_V4_BACKGROUND_WORK_ITEM,
   testId,
 } from "@zcode/shared/test-ids";
-import type {
-  GitChangeSourceId,
-  GitRepositorySummary,
-  ZCodeSessionRunningSubagent,
-  ZCodeTaskChangeSummary,
-} from "@zcode/shared";
+import type { ZCodeSessionRunningSubagent } from "@zcode/shared";
 import type {
   BackgroundWorkSummary,
   ConversationSnapshot,
@@ -60,15 +70,10 @@ import type {
 } from "@zcode/shared/zcode-protocol-v4";
 import { cn } from "@/components/lib/utils.js";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover.js";
-import { GitStatusRepositoryContext } from "@/hooks/useGitRepository.js";
 import { Button } from "@/components/ui/button.js";
-import { ScrollFadeViewport } from "@/components/ui/scroll-fade-viewport.js";
 import { useNowTicker } from "@/components/workflow-graph/use-now-ticker.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { formatBackgroundTaskElapsedLabel } from "@/BackgroundTaskElapsedLabel.js";
-import { GitActionMenu } from "@/GitActionMenu.js";
-import { HostedGitBranchSwitcher } from "@/GitBranchSwitcher.js";
-import { resolveGitBranchTriggerLabel } from "@/git-branch-switcher/display.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import type {
   OpenSubagentDirectorySideTabRequest,
@@ -113,12 +118,17 @@ export function ComposerStatusRow({ children }: { children: ReactNode }) {
       const buttons = [...element.querySelectorAll<HTMLElement>("[data-status-capsule]")];
       const sizes = buttons.map((button) => {
         const css = getComputedStyle(button);
-        const title = button.querySelector("[data-capsule-label]");
+        const title = button.querySelector("[data-activity-summary-text], [data-capsule-label]");
         const range = document.createRange();
-        if (title) range.selectNodeContents(title.firstElementChild ?? title);
+        if (title)
+          range.selectNodeContents(
+            title.hasAttribute("data-activity-summary-text")
+              ? title
+              : (title.firstElementChild ?? title),
+          );
         const textWidth = title ? range.getBoundingClientRect().width : 0;
         const icon = button.firstElementChild?.getBoundingClientRect().width ?? 0;
-        const secondary = button.querySelector("[data-status-capsule-secondary]");
+        const secondary = button.querySelector(":scope > [data-status-capsule-secondary]");
         const fixed =
           icon +
           (secondary?.getBoundingClientRect().width ?? 0) +
@@ -164,7 +174,7 @@ export function ComposerStatusRow({ children }: { children: ReactNode }) {
           ref={row}
           data-testid="composer-status-row"
           // 与输入框底部 pb-4、滚动按钮 mb-4 对齐；不叠加顶部 padding。
-          className="flex min-w-0 max-w-full items-center justify-center gap-2 pb-4 empty:hidden @max-[640px]:gap-1"
+          className="flex min-w-0 max-w-full items-center justify-center gap-2 pb-4 empty:hidden @max-[640px]:gap-1 has-[[data-capsule-keep-label=true]]:flex-wrap"
         >
           {children}
         </div>
@@ -208,6 +218,8 @@ export function StatusCapsule({
   tone,
   attention = false,
   dataAttributes,
+  keepLabel = false,
+  hint,
 }: {
   id: string;
   label: ReactNode;
@@ -217,9 +229,11 @@ export function StatusCapsule({
   tone?: "warning" | "destructive";
   attention?: boolean;
   dataAttributes?: Record<`data-${string}`, string | number | undefined>;
+  keepLabel?: boolean;
+  hint?: string;
 }) {
   const shared = useContext(StatusCapsuleContext);
-  const hideLabel = shared?.hiddenLabels.includes(id) ?? false;
+  const hideLabel = !keepLabel && (shared?.hiddenLabels.includes(id) ?? false);
   const [localOpen, setLocalOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const setSharedOpen = shared?.setOpen;
@@ -234,62 +248,96 @@ export function StatusCapsule({
   useEffect(() => {
     if (attention) trigger.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [attention]);
+  const capsuleTrigger = (
+    <PopoverTrigger asChild>
+      <Button
+        ref={trigger}
+        type="button"
+        variant="outline"
+        size="sm"
+        data-status-capsule={id}
+        data-capsule-keep-label={keepLabel || undefined}
+        {...dataAttributes}
+        // Tooltip 与 Popover 共用触发器时会覆盖 data-state，导致已打开详情被误判为关闭。
+        // 此按钮的公开状态只属于详情浮层；提示使用自己的内容节点状态。
+        data-state={open ? "open" : "closed"}
+        aria-label={hint ?? (hideLabel && typeof label === "string" ? label : undefined)}
+        // 基础 Button 的 bg-clip-padding 会让边框下方缺少背景；胶囊局部覆盖以保持边缘连续。
+        className={cn(
+          "relative grid h-8 min-w-min max-w-64 shrink gap-1.5 rounded-full border-[0.5px] border-input-border bg-input bg-clip-border backdrop-blur-md pl-2 pr-2.5 text-ui-base shadow-(--shadow-composer-soft) @max-[640px]:gap-1",
+          // flex 的 min-w-0 会把外框缩得比固定图标与数字更窄；Grid 最小列宽保护这些槽位。
+          hideLabel
+            ? "grid-cols-[auto_auto] shrink-0"
+            : secondary != null && id !== "activity"
+              ? "grid-cols-[auto_minmax(0,1fr)_auto]"
+              : "grid-cols-[auto_minmax(0,1fr)]",
+          tone === "warning" && "text-warning",
+          tone === "destructive" && "text-destructive",
+          keepLabel && "h-auto min-h-8 min-w-0 max-w-full shrink-0 py-1",
+        )}
+      >
+        <span
+          className={cn(
+            "flex h-4 shrink-0 items-center justify-center",
+            id === "activity" ? "min-w-4" : "w-4",
+          )}
+        >
+          {icon}
+        </span>
+        {id === "activity" ? (
+          // 摘要使用内联文本；空格保持主字号，数字沿用其他胶囊的次要层级。
+          <span
+            data-activity-summary-text
+            className="whitespace-nowrap text-ui-base text-foreground tabular-nums"
+          >
+            <span data-capsule-label>{label}</span>
+            {secondary != null ? (
+              <>
+                {" "}
+                <span data-status-capsule-secondary className="text-ui-sm text-foreground-subtle">
+                  {secondary}
+                </span>
+              </>
+            ) : null}
+          </span>
+        ) : (
+          <>
+            <span
+              data-capsule-label
+              className={cn(
+                "min-w-0 text-ui-base",
+                hideLabel
+                  ? "pointer-events-none invisible absolute w-max whitespace-nowrap"
+                  : "overflow-hidden",
+              )}
+            >
+              {typeof label === "string" ? <StatusCapsuleTitle title={label} /> : label}
+            </span>
+            {secondary != null ? (
+              <span
+                data-status-capsule-secondary
+                className="flex shrink-0 items-center gap-1 text-ui-sm text-foreground-subtle tabular-nums"
+              >
+                {secondary}
+              </span>
+            ) : null}
+          </>
+        )}
+      </Button>
+    </PopoverTrigger>
+  );
   return (
     <Popover
       open={open}
       onOpenChange={(next) => (shared ? shared.setOpen(next ? id : null) : setLocalOpen(next))}
     >
-      <PopoverTrigger asChild>
-        <Button
-          ref={trigger}
-          type="button"
-          variant="outline"
-          size="sm"
-          data-status-capsule={id}
-          {...dataAttributes}
-          aria-label={hideLabel && typeof label === "string" ? label : undefined}
-          // 基础 Button 的 bg-clip-padding 会让边框下方缺少背景；胶囊局部覆盖以保持边缘连续。
-          className={cn(
-            "relative grid h-8 min-w-min max-w-64 shrink gap-1.5 rounded-full border-[0.5px] border-input-border bg-input bg-clip-border backdrop-blur-md pl-2 pr-2.5 text-ui-base shadow-(--shadow-composer-soft) @max-[640px]:gap-1",
-            // flex 的 min-w-0 会把外框缩得比固定图标与数字更窄；Grid 最小列宽保护这些槽位。
-            hideLabel
-              ? "grid-cols-[auto_auto] shrink-0"
-              : secondary != null
-                ? "grid-cols-[auto_minmax(0,1fr)_auto]"
-                : "grid-cols-[auto_minmax(0,1fr)]",
-            tone === "warning" && "text-warning",
-            tone === "destructive" && "text-destructive",
-          )}
-        >
-          <span
-            className={cn(
-              "flex h-4 shrink-0 items-center justify-center",
-              id === "activity" ? "min-w-4" : "w-4",
-            )}
-          >
-            {icon}
-          </span>
-          <span
-            data-capsule-label
-            className={cn(
-              "min-w-0 text-ui-base",
-              hideLabel
-                ? "pointer-events-none invisible absolute w-max whitespace-nowrap"
-                : "overflow-hidden",
-            )}
-          >
-            {typeof label === "string" ? <StatusCapsuleTitle title={label} /> : label}
-          </span>
-          {secondary != null ? (
-            <span
-              data-status-capsule-secondary
-              className="flex shrink-0 items-center gap-1 text-ui-sm text-foreground-subtle tabular-nums"
-            >
-              {secondary}
-            </span>
-          ) : null}
-        </Button>
-      </PopoverTrigger>
+      {hint ? (
+        <ControlHintTooltip title={hint} collisionPadding={12} triggerClassName="shrink">
+          {capsuleTrigger}
+        </ControlHintTooltip>
+      ) : (
+        capsuleTrigger
+      )}
       {open ? (
         <PopoverContent
           side="top"
@@ -310,21 +358,18 @@ export function StatusCapsule({
 }
 
 export interface ConversationStatusPanelProps {
+  latestFileChanges?: ConversationSnapshot["latestFileChanges"];
+  fileChangesContext?: ConversationRowRenderContext;
+  worktreeRoot?: string;
   workspacePath: string;
-  /** Git 操作所在目录；worktree 任务是会话 cwd，缺省为 workspacePath（docs/git/worktree.md §3.7）。 */
-  gitCwd?: string;
   workspaceIdentity?: string;
-  gitSummary?: GitRepositorySummary | null;
-  gitDirtyFileCount?: number;
-  gitWorktreeReviewSourceId?: GitChangeSourceId | null;
-  gitWorktreeChangeSummary?: { added: number; removed: number } | null;
-  activeTaskChangeSummary?: ZCodeTaskChangeSummary | null;
   goal?: GoalState | null;
   plan?: PlanState | null;
   backgroundWorks?: readonly BackgroundWorkSummary[];
   runningSubagents?: readonly ConversationStatusPanelRunningSubagent[];
   endedSubagents?: SubagentProjectionState["ended"];
   activitySummaryDismissed?: ConversationSnapshot["activitySummaryDismissed"];
+  activityAvatarDismissed?: ConversationSnapshot["activityAvatarDismissed"];
   pendingSubagentStops?: ReadonlySet<string>;
   /**
    * runtime 不在线时为 true：终端、工作流、智能体三个分区的运行项都在 runtime 里执行，此时都没有
@@ -339,13 +384,11 @@ export interface ConversationStatusPanelProps {
    * 仍然正确。
    */
   endedWorkflowRunCount?: number;
-  /** CLI 完整历史成功数，不含 Bash；缺席时兼容旧 CLI 的预览计数。 */
+  /** CLI 当前批次完整成功数，不含 Bash；缺席时兼容旧 CLI 的预览计数。 */
   completedActivityCount?: number | null;
   endedSubagentCount?: number;
   rootSessionId?: string;
   parentSessionId?: string;
-  onRefreshGit?: () => void;
-  onOpenGitReview?: (sourceId?: GitChangeSourceId) => void;
   onPauseGoal?: () => void;
   onResumeGoal?: () => void;
   onOpenBackgroundBash?: (work: BackgroundWorkSummary) => void;
@@ -809,6 +852,8 @@ function SubagentStatusSection({
           : null;
         const stopPending = Boolean(pendingStopKey && pendingSubagentStops?.has(pendingStopKey));
         const canStopSubagent = Boolean(stopControl && onStopSubagent);
+        // parked：后台子代理这一轮已结束，在等它自己的后台工作；仍在运行、可停止，用等待表情和状态文字区分。
+        const parked = subagent.parked === true;
         return (
           <li
             key={subagent.childSessionId}
@@ -817,6 +862,7 @@ function SubagentStatusSection({
             data-child-session-id={subagent.childSessionId}
             data-subagent-task-id={stopControl?.taskId}
             data-subagent-execution-id={stopControl?.executionId}
+            data-subagent-status={parked ? "parked" : subagent.status}
             data-work-status="running"
             className={cn(
               "group relative flex min-w-0 items-start gap-2 rounded-lg px-2 py-2 hover:bg-hover",
@@ -842,7 +888,7 @@ function SubagentStatusSection({
               <WorkflowAgentFace
                 avatarIndex={undefined}
                 name={subagent.subagentType}
-                status="running"
+                status={parked ? undefined : "running"}
                 color={configuredColor ? SUBAGENT_WORKFLOW_COLOR[configuredColor] : undefined}
                 className="size-4 min-h-4! min-w-4!"
               />
@@ -858,6 +904,14 @@ function SubagentStatusSection({
                     intl.formatMessage,
                   )}
                 </span>
+                {parked ? (
+                  <span
+                    data-testid="v4-running-subagent-parked"
+                    className="text-ui-sm text-foreground-subtle"
+                  >
+                    {intl.formatMessage({ id: "subagentDirectory.status.parked" })}
+                  </span>
+                ) : null}
                 {canStopSubagent && stopControl ? (
                   <Button
                     type="button"
@@ -934,6 +988,7 @@ function EndedDirectoryRow({
 }
 
 type ActivityResult = "completed" | "stopped" | "failed";
+
 function EndedActivityItem({
   title,
   summary,
@@ -1009,13 +1064,7 @@ function ConversationStatusPanelImpl(props: ConversationStatusPanelProps) {
   const presentation = useToolPresentationCapabilities();
   const capsuleContext = useContext(StatusCapsuleContext);
   const isOfficeMode = useIsOfficeMode();
-  const repository = useContext(GitStatusRepositoryContext);
   const {
-    workspacePath,
-    gitCwd,
-    workspaceIdentity,
-    gitSummary,
-    onRefreshGit,
     parentSessionId,
     rootSessionId,
     onCancelBackgroundWork,
@@ -1030,7 +1079,6 @@ function ConversationStatusPanelImpl(props: ConversationStatusPanelProps) {
           action(...args);
         }
       : undefined;
-  const onOpenGitReview = closeOnNavigate(props.onOpenGitReview);
   const onOpenBackgroundBash = closeOnNavigate(props.onOpenBackgroundBash);
   const onOpenWorkflowRun = closeOnNavigate(props.onOpenWorkflowRun);
   const onOpenSubagentSession = closeOnNavigate(props.onOpenSubagentSession);
@@ -1066,35 +1114,15 @@ function ConversationStatusPanelImpl(props: ConversationStatusPanelProps) {
     (work) =>
       work.kind === "bash" &&
       work.status !== "running" &&
-      !props.activitySummaryDismissed?.workIds.includes(work.workId),
+      !props.activityAvatarDismissed?.workIds.includes(work.workId),
   );
   const now = useNowTicker(
     !props.timersPaused &&
       (model.runningBashWorks.length + model.runningWorkflowRuns.length > 0 ||
         (model.goal?.status === "active" && model.goal.activeRunStartedAtMs != null)),
   );
-  const gitData = repository?.workspacePath === (gitCwd ?? workspacePath) ? repository : null;
-  const changes = gitData
-    ? ["unstaged", "staged"].flatMap((source) =>
-        gitData.state.datasets[source as "unstaged" | "staged"].sections.flatMap((section) =>
-          section.changes.map((change) => ({ change, source: source as "unstaged" | "staged" })),
-        ),
-      )
-    : [];
-  const files = [...new Set(changes.map(({ change }) => change.path))];
-  const branchLabel = gitSummary
-    ? resolveGitBranchTriggerLabel({
-        headRefType: gitSummary.headRefType,
-        currentBranchName: gitSummary.branchName,
-        detachedLabel: intl.formatMessage({ id: "git.head.detached" }),
-        fallbackLabel: intl.formatMessage({ id: "git.branchSwitcher.label" }),
-      })
-    : "";
-  const canGit = Boolean(
-    !isOfficeMode &&
-    gitSummary?.isRepository &&
-    (files.length || (props.gitDirtyFileCount ?? 0) > 0),
-  );
+  const fileSummary = props.latestFileChanges?.fileChanges;
+  const canShowChanges = !isOfficeMode && Boolean(fileSummary?.files && props.fileChangesContext);
   // 运行与已结束项来自权威投影；已结束摘要保留到下次成功发送边界。
   const activities = [
     ...model.runningBashWorks.map((work) => ({
@@ -1271,14 +1299,29 @@ function ConversationStatusPanelImpl(props: ConversationStatusPanelProps) {
     (props.endedWorkflowRunCount ?? 0) > 0,
   );
   const hasHistoryEntry = hasSubagentDirectory || hasWorkflowDirectory;
-  // 收起明细只清除旧失败；Bash 只保留本轮成功，独立 child/Workflow 跨轮保留。
-  const failedCount = endedActivities.filter((item) => item.result === "failed").length;
-  const completedBashCount = endedWorks.filter((work) => work.status === "resultPending").length;
+  // 数字和头像共用新活动边界；详情按输入收起，不能据此清掉空轮保留的数字。
+  const countBoundary = props.activityAvatarDismissed;
+  const countedAgents = (props.endedSubagents ?? []).filter(
+    (agent) =>
+      !workflowChildren.has(agent.childSessionId) &&
+      (!countBoundary?.subagentIds.includes(agent.childSessionId) ||
+        (agent.endedAt ?? 0) > countBoundary.at),
+  );
+  const countedRuns = workflowRuns.filter(
+    (run) => !countBoundary?.workflowRunIds.includes(run.runId),
+  );
+  const countedWorks = (props.backgroundWorks ?? []).filter(
+    (work) => work.kind === "bash" && !countBoundary?.workIds.includes(work.workId),
+  );
+  const failedCount =
+    countedAgents.filter((agent) => agent.status === "failed").length +
+    countedRuns.filter((run) => run.status === "errored").length +
+    countedWorks.filter((work) => work.status === "failed").length;
+  const stoppedCount = endedActivities.filter((item) => item.result === "stopped").length;
+  const completedBashCount = countedWorks.filter((work) => work.status === "resultPending").length;
   const previewCompletedCount =
-    workflowRuns.filter((run) => run.status === "completed").length +
-    (props.endedSubagents ?? []).filter(
-      (agent) => agent.status === "success" && !workflowChildren.has(agent.childSessionId),
-    ).length;
+    countedRuns.filter((run) => run.status === "completed").length +
+    countedAgents.filter((agent) => agent.status === "success").length;
   // null 只表示完整数量未知，不能抹掉已观察到的成功状态；undefined 兼容旧 CLI。
   const completedCount =
     props.completedActivityCount === null
@@ -1286,24 +1329,43 @@ function ConversationStatusPanelImpl(props: ConversationStatusPanelProps) {
       : completedBashCount + (props.completedActivityCount ?? previewCompletedCount);
   const hasCompletedResult =
     (completedCount ?? 0) > 0 || completedBashCount + previewCompletedCount > 0;
+  const finishedCount = completedCount === null ? null : completedCount + failedCount;
+  const hasFinishedResult = hasCompletedResult || failedCount > 0;
   const activityResult: ActivityResult = failedCount
     ? "failed"
-    : !hasCompletedResult && endedActivities.some((item) => item.result === "stopped")
+    : !hasCompletedResult && stoppedCount > 0
       ? "stopped"
       : "completed";
-  const activityLabel = activities.length
-    ? "chat.capsule.activity.running"
-    : activityResult === "stopped"
-      ? "chat.capsule.activityLabel"
-      : `chat.capsule.activity.${activityResult}`;
-  const activityCount = activities.length || failedCount || completedCount;
+  // 原先只取最高优先级会遮住运行中的失败和停止；各组直接从同一投影派生，不另存计数。
+  const activityStatuses: { status: ActivityResult | "running"; count: number | null }[] = [];
+  if (activities.length) activityStatuses.push({ status: "running", count: activities.length });
+  if (!activities.length && hasFinishedResult)
+    activityStatuses.push({ status: "completed", count: finishedCount });
+  if (failedCount) activityStatuses.push({ status: "failed", count: failedCount });
+  const primaryActivityStatus = activityStatuses[0];
+  const activityLabel =
+    primaryActivityStatus || endedActivities.length > 0
+      ? `chat.capsule.activity.${activities.length ? "running" : "finished"}`
+      : "chat.capsule.activity.history";
+  const compactActivity = activityStatuses.some(({ count }) => count !== null);
+  const mainActivityCount = activities.length || (hasFinishedResult ? finishedCount : null);
+  const activityHint = [
+    intl.formatMessage({ id: activityLabel }) +
+      (mainActivityCount === null ? "" : ` ${mainActivityCount}`),
+    ...(failedCount
+      ? [`${intl.formatMessage({ id: "chat.capsule.activity.failed" })} ${failedCount}`]
+      : []),
+  ].join(" · ");
   const avatarResult: ActivityResult | undefined = activities.length ? undefined : activityResult;
   // 头像组保留运行和成功项，不能复用摘要状态过滤；每个头像按自身事实显示徽标。
   const avatarAgents = [
     ...model.runningSubagentWorks,
     ...(activities.length || avatarResult === "completed"
       ? (props.endedSubagents ?? []).filter(
-          (agent) => agent.status === "success" && !workflowChildren.has(agent.childSessionId),
+          (agent) =>
+            agent.status === "success" &&
+            !workflowChildren.has(agent.childSessionId) &&
+            !props.activityAvatarDismissed?.subagentIds.includes(agent.childSessionId),
         )
       : endedAgents.filter((agent) =>
           avatarResult === "failed" ? agent.status === "failed" : agent.status === "cancelled",
@@ -1323,10 +1385,11 @@ function ConversationStatusPanelImpl(props: ConversationStatusPanelProps) {
         // 父 run 停止或失败不撤销 actor 已完成的事实；只补入本轮仍可见的结束 run。
         .filter(
           (run) =>
-            endedRuns.includes(run) ||
-            (activities.length
-              ? run.status === "running" || run.status === "pending" || run.status === "completed"
-              : avatarResult === "completed" && run.status === "completed"),
+            !props.activityAvatarDismissed?.workflowRunIds.includes(run.runId) &&
+            (endedRuns.includes(run) ||
+              (activities.length
+                ? run.status === "running" || run.status === "pending" || run.status === "completed"
+                : avatarResult === "completed" && run.status === "completed")),
         )
         .flatMap((run) =>
           run.actors
@@ -1454,118 +1517,23 @@ function ConversationStatusPanelImpl(props: ConversationStatusPanelProps) {
           <PlanStatusSection model={model} />
         </StatusCapsule>
       ) : null}
-      {canGit ? (
-        <StatusCapsule
-          id="git"
-          icon={<FileDiffIcon className="size-4" />}
-          label={intl.formatMessage(
-            { id: "chat.capsule.files" },
-            { count: files.length || props.gitDirtyFileCount || 0 },
-          )}
-          secondary={
-            <>
-              <span className="text-diff-added">+{props.gitWorktreeChangeSummary?.added ?? 0}</span>
-              <span className="text-diff-removed">
-                −{props.gitWorktreeChangeSummary?.removed ?? 0}
-              </span>
-            </>
-          }
-        >
-          {/* 滚动视口抵达面板边缘，留白放在内容内，避免滚动条随外层 p-2 内缩。 */}
-          <ScrollFadeViewport
-            data-testid="status-git-files"
-            className="-mx-2 max-h-64 flex-none overscroll-y-contain px-2"
-          >
-            {changes.map(({ change, source }) => (
-              <button
-                key={source + ":" + change.path}
-                type="button"
-                title={`${change.workspaceRelativePath || change.path} · ${intl.formatMessage({ id: "chat.capsule." + source })}`}
-                aria-label={`${change.workspaceRelativePath || change.path} ${intl.formatMessage({ id: "chat.capsule." + source })} ${change.added + change.removed > 0 ? `+${change.added} -${change.removed}` : intl.formatMessage({ id: "chat.capsule.fileChanged" })}`}
-                className="flex w-full items-center gap-2 rounded-lg p-2 text-left text-ui-base hover:bg-hover"
-                onClick={closeOnNavigate(() => gitData?.openChange(change.path, source))}
-              >
-                <FileDisplayIcon
-                  src={resolveFileDisplayDescriptor(change.path).fileIconSrc}
-                  size={16}
-                  className="shrink-0"
-                />
-                <span className="min-w-0 flex-1 truncate">
-                  {resolveFileDisplayDescriptor(change.path).fileName}
-                </span>
-                {change.added + change.removed > 0 ? (
-                  <span className="shrink-0">
-                    <span className="text-diff-added">+{change.added}</span>{" "}
-                    <span className="text-diff-removed">-{change.removed}</span>
-                  </span>
-                ) : null}
-              </button>
-            ))}
-          </ScrollFadeViewport>
-          {gitSummary ? (
-            <div>
-              {/* 分隔线独立留白，避免操作区单侧 padding 造成上下间距不均。 */}
-              {changes.length > 0 ? (
-                <div aria-hidden="true" className="my-1 border-t-[0.5px] border-border/50" />
-              ) : null}
-              <Button
-                data-testid="status-git-view-all"
-                variant="ghost"
-                className="h-8 w-full justify-start gap-2 rounded-lg border-0 px-2 text-left text-ui-base"
-                disabled={!onOpenGitReview}
-                onClick={() => onOpenGitReview?.(props.gitWorktreeReviewSourceId ?? undefined)}
-              >
-                <FileDiffIcon className="size-4" />
-                <span className="min-w-0 flex-1 text-left">
-                  {intl.formatMessage({ id: "chat.statusPanel.viewAllChanges" })}
-                </span>
-                <span className="shrink-0 text-ui-sm text-foreground-subtle">
-                  {files.length || props.gitDirtyFileCount || 0}
-                </span>
-              </Button>
-              {onRefreshGit ? (
-                <div data-testid="status-git-current-branch">
-                  <HostedGitBranchSwitcher
-                    restoreFocusToTrigger
-                    workspacePath={gitCwd ?? workspacePath}
-                    gitSummary={gitSummary}
-                    dirtyFileCount={files.length || props.gitDirtyFileCount || 0}
-                    onRefreshGit={onRefreshGit}
-                    onModalOpen={() => capsuleContext?.setOpen(null)}
-                    className="min-w-0 w-full p-0"
-                    triggerClassName="h-8 w-full justify-start gap-2 rounded-lg border-0 px-2 text-left text-ui-base [&_svg]:shrink-0 [&_[data-branch-switcher-primary-icon]]:text-foreground"
-                    renderTriggerLabel={(label) => (
-                      <span className="min-w-0 flex-1">
-                        <StatusCapsuleTitle title={label} />
-                      </span>
-                    )}
-                  />
-                </div>
-              ) : (
-                <div
-                  data-testid="status-git-current-branch"
-                  title={branchLabel}
-                  className="flex h-8 w-full min-w-0 items-center gap-2 px-2 text-ui-base"
-                >
-                  <GitBranchIcon className="size-4 shrink-0" />
-                  <StatusCapsuleTitle title={branchLabel} />
-                </div>
-              )}
-              {onRefreshGit ? (
-                <GitActionMenu
-                  workspacePath={gitCwd ?? workspacePath}
-                  workspaceIdentity={workspaceIdentity}
-                  gitSummary={gitSummary}
-                  activeTaskChangeSummary={props.activeTaskChangeSummary ?? null}
-                  onRefreshGit={onRefreshGit}
-                  triggerLayout="status-row"
-                />
-              ) : null}
-            </div>
-          ) : null}
-        </StatusCapsule>
+      {canShowChanges && props.latestFileChanges && props.fileChangesContext ? (
+        <ChangesStatusCapsule
+          key={JSON.stringify([
+            props.fileChangesContext.workspacePath,
+            props.fileChangesContext.workspaceIdentity,
+            props.fileChangesContext.workspaceRemoteSessionId,
+            props.fileChangesContext.sessionId,
+          ])}
+          worktreeRoot={props.worktreeRoot}
+          header={props.latestFileChanges}
+          context={props.fileChangesContext}
+        />
       ) : null}
-      {activities.length > 0 || endedActivities.length > 0 || hasHistoryEntry ? (
+      {activities.length > 0 ||
+      endedActivities.length > 0 ||
+      hasFinishedResult ||
+      hasHistoryEntry ? (
         <StatusCapsule
           id="activity"
           // 计数与实际渲染共用去重模型；已结束摘要不计入运行数。
@@ -1591,7 +1559,8 @@ function ConversationStatusPanelImpl(props: ConversationStatusPanelProps) {
                         name={avatar.name}
                         color={avatar.color}
                         status={avatar.status}
-                        result={avatar.result}
+                        // 失败统一由摘要 CircleAlert 提示，左侧不再叠加失败红点。
+                        result={avatar.result === "completed" ? avatar.result : undefined}
                         idle={avatar.result === "stopped"}
                         motionPaused={Boolean(avatar.result)}
                         outlineColor="var(--color-input)"
@@ -1603,7 +1572,10 @@ function ConversationStatusPanelImpl(props: ConversationStatusPanelProps) {
               ) : (
                 <MonitorActivityIcon className="size-4" aria-hidden="true" />
               )}
-              {!activityAvatars.length && !activities.length && endedActivities.length > 0 ? (
+              {!activityAvatars.length &&
+              !activities.length &&
+              endedActivities.length > 0 &&
+              activityResult === "completed" ? (
                 <svg
                   aria-hidden
                   className="pointer-events-none absolute bottom-0 left-0 size-4 overflow-visible"
@@ -1614,14 +1586,43 @@ function ConversationStatusPanelImpl(props: ConversationStatusPanelProps) {
               ) : null}
             </span>
           }
+          keepLabel
+          hint={activityHint}
           label={intl.formatMessage({ id: activityLabel })}
           secondary={
-            activityCount ||
-            (endedActivities.length > 0 && activityResult === "stopped"
-              ? intl.formatMessage({ id: `chat.capsule.activity.${activityResult}` })
-              : activityCount === null
-                ? undefined
-                : 0)
+            compactActivity ? (
+              <span>
+                {activityStatuses
+                  .filter(({ count }) => count !== null)
+                  .map(({ status, count }, index) => {
+                    return (
+                      <span
+                        key={status}
+                        data-activity-summary-state={status}
+                        aria-hidden="true"
+                        className="whitespace-nowrap"
+                      >
+                        {index > 0 ? <span className="text-ui-base"> </span> : null}
+                        {status === "failed" ? (
+                          <>
+                            {/* 分隔点和数量不能继承失败文字的错误色。 */}
+                            <span className="text-foreground-subtlest">·</span>
+                            <span className="text-ui-base"> </span>
+                            <CircleAlertIcon
+                              className="inline-block size-3 align-[-0.125em] text-destructive"
+                              aria-hidden="true"
+                            />
+                            <span className="text-ui-base"> </span>
+                            <span className="text-foreground-subtle">{count}</span>
+                          </>
+                        ) : count !== null ? (
+                          <span className="text-foreground-subtle">{count}</span>
+                        ) : null}
+                      </span>
+                    );
+                  })}
+              </span>
+            ) : undefined
           }
         >
           <div className="max-h-72 overflow-y-auto">
@@ -1670,3 +1671,434 @@ function ConversationStatusPanelImpl(props: ConversationStatusPanelProps) {
 }
 
 export const ConversationStatusPanel = memo(ConversationStatusPanelImpl);
+
+// 对话框由身份隔离的胶囊宿主持有，不能放在随关闭卸载的 PopoverContent 中。
+function ChangesStatusCapsule({
+  worktreeRoot,
+  header,
+  context,
+}: {
+  worktreeRoot?: string;
+  header: NonNullable<ConversationSnapshot["latestFileChanges"]>;
+  context: ConversationRowRenderContext;
+}) {
+  const { intl } = useZCodeIntl();
+  const capsuleContext = useContext(StatusCapsuleContext);
+  const fileSummary = header.fileChanges;
+  const services = useWorkspaceServices(
+    context.workspacePath,
+    context.workspaceRemoteSessionId,
+    context.workspaceIdentity,
+  );
+  const [revision, setRevision] = useState(0);
+  const [action, setAction] = useState<{ summary: GitRepositorySummary; sequence: number } | null>(
+    null,
+  );
+  const sequence = useRef(0);
+  const refresh = () => setRevision((value) => value + 1);
+  const openReview = context.onOpenCodeViewer
+    ? (source: Parameters<NonNullable<ConversationRowRenderContext["onOpenCodeViewer"]>>[0]) => {
+        capsuleContext?.setOpen(null);
+        context.onOpenCodeViewer?.(source);
+      }
+    : undefined;
+  return (
+    <ServiceProvider services={services}>
+      <StatusCapsule
+        id="git"
+        icon={<FileDiffIcon className="size-4" />}
+        // 本地国际化只做参数替换，不解析 ICU；单文件须显式选择单数键。
+        label={intl.formatMessage(
+          { id: fileSummary?.files === 1 ? "chat.capsule.files.one" : "chat.capsule.files" },
+          { count: fileSummary?.files ?? 0 },
+        )}
+        secondary={
+          fileSummary?.discontinuous ? (
+            intl.formatMessage({ id: "chat.changeSummary.separateEdits" })
+          ) : (
+            <>
+              <span className="text-diff-added">+{fileSummary?.additions ?? 0}</span>
+              <span className="text-diff-removed">−{fileSummary?.deletions ?? 0}</span>
+            </>
+          )
+        }
+      >
+        <ChangesGitRepositories
+          worktreeRoot={worktreeRoot}
+          context={context}
+          revision={revision}
+          onRefresh={refresh}
+          onOpenReview={openReview}
+          onOpenGitAction={(summary) => {
+            setAction({ summary, sequence: ++sequence.current });
+            capsuleContext?.setOpen(null);
+          }}
+        >
+          <ConversationFileSummaryPanel
+            variant="capsule"
+            header={header}
+            context={{
+              ...context,
+              onOpenCodeViewer: openReview,
+            }}
+          />
+        </ChangesGitRepositories>
+      </StatusCapsule>
+      {action ? (
+        <WorkspaceGitActionDialog
+          key={action.sequence}
+          summary={action.summary}
+          revision={revision}
+          onRefresh={refresh}
+          workspaceIdentity={context.workspaceIdentity}
+        />
+      ) : null}
+    </ServiceProvider>
+  );
+}
+
+function ChangesGitRepositories({
+  worktreeRoot,
+  context,
+  revision,
+  onRefresh,
+  onOpenReview,
+  onOpenGitAction,
+  children,
+}: {
+  worktreeRoot?: string;
+  context: ConversationRowRenderContext;
+  revision: number;
+  onRefresh: () => void;
+  onOpenReview: ConversationRowRenderContext["onOpenCodeViewer"];
+  onOpenGitAction: (summary: GitRepositorySummary) => void;
+  children: ReactNode;
+}) {
+  const { intl } = useZCodeIntl();
+  const [selection, setSelection] = useState<{ path: string; inline: boolean } | null>(null);
+  const corridor = useRef<RepositoryHoverCorridor | null>(null);
+  const navigation = useRef<HTMLDivElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const restorePath = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (selection?.inline) back.current?.focus();
+    else if (restorePath.current) {
+      const path = restorePath.current;
+      restorePath.current = null;
+      Array.from(
+        navigation.current?.querySelectorAll<HTMLButtonElement>(
+          '[data-testid="status-git-repository-trigger"]',
+        ) ?? [],
+      )
+        .find((row) => row.title === path)
+        ?.focus();
+    }
+  }, [selection]);
+  const directories = useWorkspaceGitDirectories({
+    workspacePath: context.workspacePath,
+    workspaceIdentity: context.workspaceIdentity,
+    remoteSessionId: context.workspaceRemoteSessionId,
+    taskId: context.sessionId ?? null,
+    revision,
+    repositoriesOnly: true,
+  });
+  const group = (path: string) => (
+    <WorkspaceGitDirectoryGroup
+      worktreeId={getDirectoryWorktreeId(path, worktreeRoot)}
+      path={path}
+      variant="capsule"
+      workspaceIdentity={context.workspaceIdentity}
+      remoteSessionId={context.workspaceRemoteSessionId}
+      revision={revision}
+      onRefresh={onRefresh}
+      onOpenReview={onOpenReview}
+      onOpenGitAction={onOpenGitAction}
+    />
+  );
+  return (
+    <div ref={navigation}>
+      {selection?.inline ? (
+        <div data-testid="status-git-repository-inline">
+          <Button
+            ref={back}
+            data-testid="status-git-repository-back"
+            variant="ghost"
+            className="h-8 w-full justify-start gap-2 rounded-md border-0 px-2 text-ui-base"
+            onClick={() => {
+              restorePath.current = selection.path;
+              corridor.current = null;
+              setSelection(null);
+            }}
+          >
+            <ChevronLeftIcon className="size-4 text-foreground-subtle" />
+            {intl.formatMessage({ id: "common.back" })}
+          </Button>
+          {group(selection.path)}
+        </div>
+      ) : (
+        <>
+          {children}
+          {!directories ? (
+            <div className="px-2 py-2 text-ui-sm text-foreground-subtle">
+              {intl.formatMessage({ id: "common.loading" })}
+            </div>
+          ) : directories.error ? (
+            <div role="alert" className="px-2 py-2 text-ui-sm text-destructive">
+              {intl.formatMessage({ id: "git.error.title" })}
+            </div>
+          ) : directories.paths.length || directories.failures?.length ? (
+            <div
+              data-testid="status-git-repositories"
+              className="mt-2 border-t border-border/50 pt-2"
+            >
+              {directories.failures?.map(({ path }) => (
+                <div
+                  key={path}
+                  role="alert"
+                  className="break-all px-2 py-2 text-ui-sm text-destructive"
+                >
+                  {path}: {intl.formatMessage({ id: "git.error.title" })}
+                </div>
+              ))}
+              {directories.paths.map((path) =>
+                directories.paths.length === 1 ? (
+                  <div key={path}>{group(path)}</div>
+                ) : (
+                  <ChangesGitRepositoryMenu
+                    key={path}
+                    path={path}
+                    worktreeId={getDirectoryWorktreeId(path, worktreeRoot)}
+                    open={selection?.path === path}
+                    corridor={corridor}
+                    otherOpen={selection !== null && selection.path !== path}
+                    onInlineOpen={() => {
+                      corridor.current = null;
+                      setSelection({ path, inline: true });
+                    }}
+                    onOpenChange={(next) =>
+                      setSelection((current) =>
+                        next ? { path, inline: false } : current?.path === path ? null : current,
+                      )
+                    }
+                  >
+                    {group(path)}
+                  </ChangesGitRepositoryMenu>
+                ),
+              )}
+            </div>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+}
+
+// 以父面板外沿计算侧边空间；空间不足返回原位导航，不把二级菜单放到其他仓库的上方。
+function repositoryMenuPlacement(
+  row: HTMLElement | null,
+): { side: "left" | "right"; offset: number } | null {
+  const parent = row?.closest('[data-status-capsule-content="git"]');
+  if (!row || !parent) return null;
+  const rect = row.getBoundingClientRect(),
+    panel = parent.getBoundingClientRect();
+  const required = 18 * parseFloat(getComputedStyle(document.documentElement).fontSize) + 4 + 12;
+  if (document.documentElement.clientWidth - panel.right >= required)
+    return { side: "right", offset: panel.right - rect.right + 4 };
+  if (panel.left >= required) return { side: "left", offset: rect.left - panel.left + 4 };
+  return null;
+}
+
+type RepositoryHoverCorridor = {
+  path: string;
+  contains: (x: number, y: number) => boolean;
+};
+
+// 鼠标斜向穿过相邻仓库行会误切换；仅在离开点到菜单近侧边缘的三角形内保留原仓库。
+function repositoryHoverCorridor(
+  path: string,
+  x: number,
+  y: number,
+  menu: HTMLElement,
+): RepositoryHoverCorridor {
+  const rect = menu.getBoundingClientRect();
+  const side = menu.dataset.side;
+  type Point = [number, number];
+  const a: Point = [x, y];
+  const edge = side === "left" ? rect.right : rect.left;
+  const b: Point = [edge, rect.top - 4];
+  const c: Point = [edge, rect.bottom + 4];
+  const cross = (p: Point, q: Point, r: Point) =>
+    (p[0] - r[0]) * (q[1] - r[1]) - (q[0] - r[0]) * (p[1] - r[1]);
+  return {
+    path,
+    contains: (px, py) => {
+      if (Math.abs(cross(a, b, c)) < 1) return false;
+      const point: Point = [px, py];
+      const signs = [cross(point, a, b), cross(point, b, c), cross(point, c, a)];
+      return !(signs.some((value) => value < 0) && signs.some((value) => value > 0));
+    },
+  };
+}
+
+// 同一仓库行和 Portal 子树共享鼠标边界；不使用超时协调菜单关闭。
+// 嵌套 Popover 继续由 Radix 管理焦点与 Escape 顺序。
+function ChangesGitRepositoryMenu({
+  worktreeId,
+  path,
+  children,
+  open,
+  onOpenChange,
+  onInlineOpen,
+  corridor,
+  otherOpen,
+}: {
+  path: string;
+  worktreeId?: string;
+  children: ReactNode;
+  corridor: RefObject<RepositoryHoverCorridor | null>;
+  otherOpen: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onInlineOpen: () => void;
+}) {
+  const DirectoryIcon = worktreeId ? FolderGit2 : FolderIcon;
+  const pinned = useRef(false);
+  const pointer = useRef({ x: 0, y: 0 });
+  const content = useRef<HTMLDivElement>(null);
+  const [placement, setPlacement] = useState<{ side: "left" | "right"; offset: number }>({
+    side: "right",
+    offset: 13,
+  });
+  const trigger = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const next = repositoryMenuPlacement(trigger.current);
+      if (next) setPlacement(next);
+      else onInlineOpen();
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [open, onInlineOpen]);
+  useEffect(() => {
+    if (!open) {
+      if (corridor.current?.path === path) corridor.current = null;
+      return;
+    }
+    const move = (event: PointerEvent) => {
+      if (event.pointerType !== "mouse" || pinned.current) return;
+      const target = event.target;
+      if (
+        target instanceof Node &&
+        (trigger.current?.contains(target) || content.current?.contains(target))
+      ) {
+        if (corridor.current?.path === path) corridor.current = null;
+        return;
+      }
+      if (
+        corridor.current?.path === path &&
+        corridor.current.contains(event.clientX, event.clientY)
+      )
+        return;
+      onOpenChange(false);
+    };
+    document.addEventListener("pointermove", move);
+    return () => document.removeEventListener("pointermove", move);
+  }, [open, path, corridor, onOpenChange]);
+  // 进入相邻行时可能仍在旧菜单的路径保护区；继续移动离开保护区后必须重新判断，
+  // 否则 pointerenter 已消费，往返切换会留下高亮行但没有菜单。
+  const hoverRepository = (event: React.PointerEvent) => {
+    if (event.pointerType !== "mouse" || open) return;
+    const next = repositoryMenuPlacement(trigger.current);
+    if (!next) return;
+    setPlacement(next);
+    if (
+      corridor.current &&
+      corridor.current.path !== path &&
+      corridor.current.contains(event.clientX, event.clientY)
+    )
+      return;
+    corridor.current = null;
+    pointer.current = { x: event.clientX, y: event.clientY };
+    pinned.current = false;
+    onOpenChange(true);
+  };
+  return (
+    <div onPointerEnter={hoverRepository} onPointerMove={hoverRepository}>
+      <Popover
+        open={open}
+        onOpenChange={(next) => {
+          if (next) {
+            const target = repositoryMenuPlacement(trigger.current);
+            if (!target) {
+              onInlineOpen();
+              return;
+            }
+            setPlacement(target);
+            pinned.current = true;
+          }
+          onOpenChange(next);
+        }}
+      >
+        <PopoverTrigger asChild>
+          <Button
+            onPointerLeave={(event) => {
+              if (event.pointerType === "mouse" && open && !pinned.current && content.current) {
+                const direction = content.current.dataset.side;
+                const dx = event.clientX - pointer.current.x;
+                // 垂直移向下一仓库时不能应用右侧菜单的路径保护，否则正常切换也会被阻止。
+                const towardMenu = direction === "right" ? dx > 0 : dx < 0;
+                corridor.current = towardMenu
+                  ? repositoryHoverCorridor(path, event.clientX, event.clientY, content.current)
+                  : null;
+              }
+            }}
+            onPointerMove={(event) => {
+              pointer.current = { x: event.clientX, y: event.clientY };
+            }}
+            ref={trigger}
+            onClick={(event) => {
+              // hover 已打开时，第一次点击应固定菜单，而不是被 Popover 的 toggle 立即关闭。
+              if (open && !pinned.current) {
+                event.preventDefault();
+                pinned.current = true;
+              }
+            }}
+            data-testid="status-git-repository-trigger"
+            title={path}
+            variant="ghost"
+            className="h-8 w-full justify-start gap-2 rounded-md border-0 px-2 text-ui-base"
+          >
+            <DirectoryIcon className="size-4 shrink-0 text-foreground-subtle" />
+            <span className="min-w-0 flex-1 truncate text-left">Git · {getPathLeaf(path)}</span>
+            <ChevronRightIcon className="size-4 shrink-0 text-foreground-subtle" />
+          </Button>
+        </PopoverTrigger>
+        {open ? (
+          <PopoverContent
+            ref={content}
+            data-testid="status-git-repository-menu"
+            side={placement.side}
+            sideOffset={placement.offset}
+            onOpenAutoFocus={(event) => {
+              if (!pinned.current) event.preventDefault();
+            }}
+            onCloseAutoFocus={(event) => {
+              // 切换仓库时旧菜单恢复焦点会关闭新菜单；只在没有后继菜单时恢复。
+              if (!pinned.current || otherOpen) event.preventDefault();
+            }}
+            onPointerDownCapture={() => {
+              pinned.current = true;
+            }}
+            align="start"
+            collisionPadding={12}
+            className="data-open:animate-none data-closed:animate-none w-72 max-w-[calc(100vw-1.5rem)] max-h-[min(60dvh,var(--radix-popover-content-available-height))] overflow-y-auto gap-0 rounded-lg p-2"
+          >
+            {children}
+          </PopoverContent>
+        ) : null}
+      </Popover>
+    </div>
+  );
+}

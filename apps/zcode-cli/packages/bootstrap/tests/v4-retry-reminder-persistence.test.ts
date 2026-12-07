@@ -67,8 +67,8 @@ it.each([
           modelStreaming: "off",
           titleGeneration: { enabled: false },
           workspacePath: root,
-          // TaskOutput 是 deferred 工具，用于触发 ToolSearch 公告；TodoWrite 已常驻，只服务 todo 提醒。
-          toolAllowlist: ["ToolSearch", "Read", "TaskOutput", "TodoWrite"],
+          // TaskStop 是 deferred 工具，用于触发 ToolSearch 公告；TodoWrite 已常驻，只服务 todo 提醒。
+          toolAllowlist: ["ToolSearch", "Read", "TaskStop", "TodoWrite"],
         },
         {
           sessionStore: store,

@@ -116,3 +116,4 @@ token 不放入 URL query，避免被浏览器历史、日志、埋点和 Refere
 - 官网页是外部 https 站点；`will-attach-webview` 仍按 `isAllowedEmbeddedBrowserUrl` 做 protocol 白名单。
 - preload 暴露的 `window.zcodeBridge` 只包含业务最小面：`notifyPurchaseComplete`、`getLang`、`onLangChange`、`openExternal`，不暴露 `ipcRenderer` / Node 原语；`openExternal` 在 preload 和 main 进程都只允许 `http:` / `https:`。
 - WebView 使用 `persist:zcode-coding-plan` 独立持久 partition。App 注入凭据前和关闭购买页时会清理 `oauth:zai:access_token` / `zcodejwttoken` / `oauth:bigmodel:access_token`；退出登录或 Clear All Data 会通过桌面命令清理整个 partition，避免账号切换后官网首屏读到旧 token。
+- 导航引起的登录注入失效只由主 frame 的新文档提交触发；账号变化、新一轮注入和卸载仍使旧注入失效。`did-start-loading` 只更新加载指示；官网 hydration 的 `history.replaceState` 属于页内导航，不会重新触发 `dom-ready`，不得清掉 ready 或取消当前注入。新文档仍须等待自己的 `dom-ready`，并校验 URL 和账号快照后注入。

@@ -42,6 +42,20 @@
       "source": "synthetic",
       "timingPolicy": "fast-text",
       "syntheticReason": "固定上游回复以复现选区批注的 UI 与模型输入；真实 Agent、rewind、引用协议与 UI 不被替换。"
+    },
+    {
+      "id": "scm-many-seed",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "固定上游回复以复现选区批注的 UI 与模型输入；真实 Agent、rewind、引用协议与 UI 不被替换。"
+    },
+    {
+      "id": "scm-many-send",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "固定上游回复以复现选区批注的 UI 与模型输入；真实 Agent、rewind、引用协议与 UI 不被替换。"
     }
   ]
 }

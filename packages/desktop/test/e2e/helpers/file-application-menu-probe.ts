@@ -24,9 +24,11 @@ declare global {
 export async function installFileApplicationMenuProbe(
   targetPath: string,
   applications: FileApplicationInfo[],
+  // delayMs：模拟系统关联应用查询慢（Windows 冷启动常见），用于验证菜单不跳、不误点。
+  { delayMs = 0 }: { delayMs?: number } = {},
 ) {
   await browser.electron.execute(
-    (electron, channels, targetPath, applications) => {
+    (electron, channels, targetPath, applications, delayMs) => {
       if (globalThis.__apcFileApplications)
         throw new Error("File application probe already installed");
       const handlers = (electron.ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })
@@ -58,9 +60,11 @@ export async function installFileApplicationMenuProbe(
           delete globalThis.__apcFileApplications;
         },
       };
-      handlers.set(channels.GetFileApplications, (event, target) =>
-        samePath((target as FileApplicationTarget)?.path) ? applications : query(event, target),
-      );
+      handlers.set(channels.GetFileApplications, (event, target) => {
+        if (!samePath((target as FileApplicationTarget)?.path)) return query(event, target);
+        if (delayMs <= 0) return applications;
+        return new Promise((resolve) => setTimeout(() => resolve(applications), delayMs));
+      });
       handlers.set(channels.OpenFileWithApplication, (event, payload) => {
         const request = payload as { applicationId: string; target: FileApplicationTarget };
         if (!samePath(request?.target?.path)) return open(event, payload);
@@ -89,6 +93,7 @@ export async function installFileApplicationMenuProbe(
     PlatformChannels,
     targetPath,
     applications,
+    delayMs,
   );
 }
 

@@ -556,6 +556,21 @@ P3c-1 之后复跑（macOS，replay）：PLM-EXT-P3A `desktop-e2e-20261105161238
 - 第一次运行时 `sendToSession` 带 `model: "deepseek-v4-pro"`（只有 `modelId`）报 `invalid-input`。改用 `providerId/modelId` 后通过。这条报错是唯一匹配规则的结果，与 `createSession` 的 `model` 相同，产品行为不变。
 - 观察：`model` 只作用于这一条输入。时间线先显示「模型切换 flash → pro」，下一条不带 `model` 的输入（中断用的那条）又用会话原来的模型，显示「pro → flash」，回放记录也是 `deepseek-v4-flash`。
 
+## PLM-EXT-H10L：扩展 `sendToSession` 的 `model` 带档位后缀（候选，2026-11-26）
+
+候选入口：`packages/desktop/test/e2e/plugins/extensions/manual-review/pending/plugin-extension-sessions-reasoning-level.test.ts`，场景见 [case catalog](../plugin-management-lifecycle-case-catalog.md) 的 PLM-EXT-H10L。replay：`E2E_PROVIDER_REPLAY_FIXTURE_PATH=<upstream>/common.json,<upstream>/plugin-extension-sessions-reasoning-level.json`。模型输出使用 case-local synthetic fixture；`createSession`、`sendToSession`、`readSession` 都是扩展经 `ctx.sessions.*` 发出的真实命令。
+
+macOS arm64 回放 1/1 通过，无重试、无跳过，产物 `desktop-e2e-20261126085116326-p12211-f642cdba28f217b8`（分支变基到 `3735132890` 后复跑）。回放记录 `ext-level-busy`、`ext-level-low-queued`、`ext-level-low-idle`、`ext-level-resident` 的请求模型都是 `claude-opus-4-8`，`output_config.effort` 依次是 `high`、`low`、`low`、`high`。产品文件换回 `c0b1570a4a` 的红回放 `desktop-e2e-20261126071408731-p46055-faf3dd8af8a534d2` 在新建处失败：`createSession` 带 `$high` 得到 `invalid-input`。本用例与 SCT09 只加载四档模型目录，不初始化 Subagent 专项的内置模型覆盖和 profile；回放产物里不出现 `e2e-claude-catalog-reviewer`。保持 pending，未做人工审核、转正与 Docker 准入；未运行 Windows/Linux、手机与 live 模型。
+
+| 子项             | 状态    | 证据                                                                                                                                                         |
+| ---------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| a 新建与常驻档位 | pending | `createSession` 带 `$high` → `creation: created`、`firstInput: accepted`、`delivery: start_now`；配置锚点 `thought: high`，CLI 持久选择 `high`；首轮停在闸门 |
+| b 忙时入队       | pending | 忙碌时带 `$low` → `admission: accepted`、`delivery: queued`；放行后 `ext-level-low-queued` 的请求 `effort: low`                                              |
+| c 空闲立即执行   | pending | 空闲时带 `$low` → `delivery: start_now`；`ext-level-low-idle` 的请求 `effort: low`                                                                           |
+| d 单轮不改常驻   | pending | 两次 `low` 之后，锚点仍是 `thought: high`                                                                                                                    |
+| e 省略 `model`   | pending | `ext-level-resident` 的请求 `effort: high`；全部输入结束后锚点与持久选择仍是 `high`                                                                          |
+| f 非法档位       | pending | `$ultra` → `error=invalid-input`，没有接纳回执；`readSession(view=messages)` 的用户消息依次是首轮、入队、空闲、常驻四条，没有 `$ultra` 那条                  |
+
 ## PLM-JARVIS-1：示例插件 Jarvis 的核心（2026-11-06）
 
 > 已删除（2026-11-07）：示例迁到市场仓库 `zcode-plugins` 的 `ui-plugins/jarvis`，用例、helper 与夹具从 z-code 删除。下面是删除前的运行证据，保留作历史。宿主断言的去向见「示例插件迁出（2026-11-07）」。

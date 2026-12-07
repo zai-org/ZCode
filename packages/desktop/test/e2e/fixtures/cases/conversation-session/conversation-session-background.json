@@ -705,7 +705,7 @@
       "kind": "main",
       "source": "synthetic",
       "timingPolicy": "fast-tool-use",
-      "syntheticReason": "稳定触发 background Agent 内部启动 background Bash，验证 parent surface 只消费 Agent completion。"
+      "syntheticReason": "稳定触发 background Agent 内部启动 background Bash，验证 parent 先收到中间通知、再收到同一 task-id 的终态通知，nested Bash 不单独通知 parent。"
     },
     {
       "id": "upstream-background-nested-agent-launch-ack",
@@ -719,21 +719,77 @@
       "kind": "subagent",
       "source": "synthetic",
       "timingPolicy": "fast-tool-use",
-      "syntheticReason": "稳定触发 child runtime 内部 Bash(run_in_background=true)。"
+      "syntheticReason": "稳定触发 child runtime 内部 Bash(run_in_background=true)；命令等待文件 barrier，由测试在父模型消费中间通知后释放。"
     },
     {
       "id": "upstream-background-nested-child-stops-after-bash-launch",
       "kind": "subagent",
       "source": "synthetic",
       "timingPolicy": "fast-text",
-      "syntheticReason": "证明 parent Agent completion 不等待 nested Bash terminal。"
+      "syntheticReason": "child 首轮在自己的后台 Bash 仍运行时结束，子代理进入 parked，并给 parent 发中间通知。"
+    },
+    {
+      "id": "upstream-background-nested-interim-consumed",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "task-notification",
+      "syntheticReason": "验证子代理 parked 时 parent 先收到中间通知（is waiting on its own background work），结果是 child 首轮的报告。"
+    },
+    {
+      "id": "upstream-background-nested-child-woken-by-bash",
+      "kind": "subagent",
+      "source": "synthetic",
+      "timingPolicy": "task-notification",
+      "syntheticReason": "验证 child 自己的后台 Bash 结束后，它的通知让 parked 的 child 开始新的一轮并再请求一次模型。"
     },
     {
       "id": "upstream-background-nested-notification-consumed",
       "kind": "main",
       "source": "synthetic",
       "timingPolicy": "task-notification",
-      "syntheticReason": "验证 parent surface 只消费 Agent completion notification。 验证来源提示及非用户授权边界。"
+      "syntheticReason": "验证 parent 再收到同一 task-id 的终态通知，结果是 child 最后一轮的报告；nested Bash 不单独通知 parent。 验证来源提示及非用户授权边界。"
+    },
+    {
+      "id": "upstream-background-parked-stop-agent-tool-call",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-tool-use",
+      "syntheticReason": "稳定触发 background Agent 内部启动 background Bash，让子代理进入 parked，再由测试从统一 background control UI 停止。"
+    },
+    {
+      "id": "upstream-background-parked-stop-agent-launch-ack",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "父模型在 async Agent launch tool result 后结束当前 turn。"
+    },
+    {
+      "id": "upstream-background-parked-stop-child-bash-tool-call",
+      "kind": "subagent",
+      "source": "synthetic",
+      "timingPolicy": "fast-tool-use",
+      "syntheticReason": "稳定触发 child runtime 内部 Bash(run_in_background=true)；命令写下 PID 后等待文件 barrier，测试不释放它，用来验证停止 parked 的子代理会停止这个进程。"
+    },
+    {
+      "id": "upstream-background-parked-stop-child-first-turn-ends",
+      "kind": "subagent",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "child 首轮在自己的后台 Bash 仍运行时结束，子代理进入 parked，并给 parent 发中间通知。"
+    },
+    {
+      "id": "upstream-background-parked-stop-interim-consumed",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "task-notification",
+      "syntheticReason": "让父会话在子代理 parked 后回到 idle，随后由测试点击 stop。"
+    },
+    {
+      "id": "upstream-background-parked-stop-notification-consumed",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "task-notification",
+      "syntheticReason": "验证停止 parked 的子代理复用 local_agent stopped notification 链路。 验证来源提示及非用户授权边界。"
     },
     {
       "id": "upstream-background-snapshot-control-ready",

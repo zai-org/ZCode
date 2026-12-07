@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   SEND_MESSAGE_TOOL_NAME,
+  SessionEventType,
   createSessionId,
   createTraceId,
   createTurnId,
@@ -281,6 +282,7 @@ describe("subagent plan reminder after compact", () => {
       ["/compact", "manual"],
       ["Review again.", "after"],
     ] as const) {
+      await waitForPreviousRunEnd(runtime, first.agentId);
       await subagentPort.sendMessage({
         message,
         parentToolCallId: `call_plan_compact_${suffix}`,
@@ -575,3 +577,24 @@ describe("resumed subagent recomputes its mode from the parent", () => {
     ).toBe(true);
   });
 });
+
+// 上一次执行的工作（含终态事件）写完之前，SendMessage 拒绝恢复（07-subagent.md「SendMessage 当前范围」）；
+// waitForTask 在终态提交时就返回。这里等这次执行的 SubagentStopped 写进父级事件，再让收尾剩下的微任务走完。
+async function waitForPreviousRunEnd(runtime: any, agentId: string): Promise<void> {
+  const executionId = runtime.runtimeTaskRegistry.get(agentId)?.executionId;
+  const deadline = Date.now() + 2_500;
+  while (Date.now() < deadline) {
+    const events = await runtime.getSessionEventStore().getEvents(runtime.sessionId);
+    const ended = events.some(
+      (event: { payload?: { executionId?: string }; type: string }) =>
+        event.type === SessionEventType.SubagentStopped &&
+        event.payload?.executionId === executionId,
+    );
+    if (ended) {
+      await new Promise((resolve) => setImmediate(resolve));
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`Timed out waiting for the previous run of ${agentId} to end`);
+}

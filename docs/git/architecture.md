@@ -206,17 +206,42 @@ Git pane 左侧建议有一个变更来源下拉，不同模式切换不同的�
 - `未暂存`
   - 数据来源：Git worktree 相对 index 的改动
   - 主要接口：`getChanges` / `getDiff`
+  - 冲突文件（unmerged）：index 中没有 stage 0，`git diff` 会输出 `diff --cc` 合并格式，预览组件不支持。冲突文件统一比较 `HEAD` 到工作目录：patch 用 `git diff HEAD -- <path>`，全文对比用 `HEAD:<path>` 与工作文件，行数用同一范围的 numstat。冲突标记作为新增行显示
 - `已暂存`
   - 数据来源：Git index 相对 `HEAD` 的改动
   - 主要接口：`getChanges` / `getDiff`
 - `全部分支更改`
-  - 数据来源：当前分支相对远端跟踪分支的差异
+  - 数据来源：上游与 HEAD 共同基点到工作目录的净差异，包含已提交未推送与未提交修改；列表、行数及预览共用此范围。未跟踪文件沿用有界统计，忽略文件不计入
   - 主要接口：`getBranchComparison`
+  - 统计范围：workspace 是仓库子目录时，`numstat` 与截断时的 `--shortstat` 都把该子目录作为 pathspec 交给 Git，输出预算只花在当前 workspace 上。不能先对整个仓库读取再过滤，否则其他目录的改动会先占满上限，当前 workspace 的文件被静默丢掉。跨出 workspace 的重命名按范围内的新增或删除显示。pathspec 一律用 `:(top,literal)<path>` 字面匹配：Git 默认按通配解释，目录名为 `sub*` 时会匹配同级的 `subx/`，让同级目录占用输出预算并计入总数。冲突检测、冲突行数和冲突文件 diff 的单文件 pathspec 同样按字面传入
+  - 差异过大：`git diff --numstat` 输出超过 Git 输出上限（512 KB）时不报错。服务只保留已读到的完整记录，并返回 `truncation`：`limitBytes` 为触发的上限；`total` 为真实总数（`git diff --shortstat` 加未跟踪文件统计，只在截断时执行，读取失败为 `null`）。“删除后重建”的文件（基点里有、当前为未跟踪）按基点内容到工作文件比较。截断时读到的记录不完整，对不在已读记录里的未跟踪路径按路径向 Git 补查删除记录；列表与总数用同一结论：重建文件只算一个文件，行数用重建后的差异替换删除记录。列表顶部提示“改动文件过多，只显示了 N 个文件”，右侧 `?` 按钮的浮层说明原因、上限、已显示/总数、比较对象和处理方法。顶部 Changes 显示真实总行数；`total` 为 `null` 时显示“差异过大”，不把部分行数当总数。超时仍是读取失败
+  - 失败隔离：Review 面板的 `refresh` 仍是一次快照。分支对比失败时，服务返回 `branchComparison: null` 和结构化的 `branchComparisonError`，不让整个快照失败；未暂存、已暂存照常显示，只有选中“全部分支更改”时显示该错误。`git status` 失败仍使整个面板失败，因为所有来源都依赖它
+  - 没有共同历史：`git merge-base` 退出码 1 且无输出表示上游与当前分支没有共同提交（引用无效是退出码 128，按普通失败处理）。服务返回 `code: "no-common-history"` 和上游分支名；界面显示“无法和上游分支比较”，`?` 浮层说明常见原因（上游选错、force push、浅克隆）和处理方法。不自动退回比较 HEAD 或上游最新提交，避免隐藏上游选错的问题。其他失败为 `code: "failed"`，显示 Git 原始错误
+
+```text
+refresh ─┬─ getStatus            失败 → 整个面板错误
+         ├─ getIdentity
+         └─ getBranchComparison  失败 → branchComparisonError（只影响分支来源）
+                                   ├─ no-common-history（merge-base 退出码 1、无输出）
+                                   └─ failed（其他错误，带原始信息）
+                                 超限 → changes 部分 + truncation { limitBytes, total }
+```
+
 - `上一轮更改`
-  - 数据来源：当前 active task 最近一轮的文件变更快照
-  - 主要接口：优先复用现有 task/per-turn 变更数据，不强行塞进 `IGitService`
+  - 数据来源：当前会话投影 latestFileChanges 指向的最新有修改轮次，按现有 fileChanges 查询读取真实明细；运行中按版本更新，空轮保留
+  - 主要接口：现有 V4 会话共享订阅与 fileChanges 查询；与胶囊 View all changes 共用 Git Review 的 Last turn，不写入 `IGitService`
 
 这里建议把“Git pane”理解为“统一的改动审阅面板”，而不是把每一种视图都硬塞成 Git service 的职责。
+
+文件卡片各自展开、收起：展开一个文件不收起其他文件。切换来源时全部收起；刷新后已不存在的文件移出展开集合，仍存在的保持展开；查找跳到折叠文件里的命中时只展开该文件。
+
+```text
+expandedPaths: Set<path>
+  点击文件   → 只切换该文件
+  查找命中   → 加入命中文件
+  刷新       → 移除已消失的路径
+  切换来源   → 清空
+```
 
 其中：
 
@@ -276,7 +301,7 @@ Git pane 左侧建议有一个变更来源下拉，不同模式切换不同的�
   - `git diff --no-ext-diff --no-textconv -- <path>`
   - `git diff --cached --no-ext-diff --no-textconv -- <path>`
 - 分支比较
-  - `git diff --no-ext-diff --no-textconv @{upstream}...HEAD --`
+  - `git merge-base @{upstream} HEAD` 解析基点，再执行 `git diff --no-ext-diff --no-textconv <base> --`；无 upstream 使用 HEAD，unborn 使用空树
 - stage
   - `git add -- <path...>`
 - unstage
@@ -289,7 +314,7 @@ Git pane 左侧建议有一个变更来源下拉，不同模式切换不同的�
 ### Git 子进程安全调用约定
 
 产品构造的 git 子进程必须经过 `GitCommandProvider.run`（`packages/services/src/git/providers/gitCommandProvider.ts`）。
-调用方只传子命令与参数，不再自行拼接安全参数；入口统一做以下加固（`buildProductGitArgs`）：
+调用方只传子命令与参数，不再自行拼接安全参数；入口统一做以下加固（`buildProductGitArgs` 与只读 filter 覆写）：
 
 1. 固定前缀 `-c core.fsmonitor=`：自动查询不执行仓库配置的 fsmonitor 脚本。打开工作区不等于授权运行该脚本。
 2. 子命令为 `diff`、`show`、`log` 时，紧跟子命令追加 `--no-ext-diff --no-textconv`。
@@ -297,19 +322,30 @@ Git pane 左侧建议有一个变更来源下拉，不同模式切换不同的�
    - textconv 在输出 patch 时执行：`diff -p`、`--binary`、`--no-index`、`show`、`log -p`。
      `--numstat`、`--stat`、`--name-only`、`show <ref>:<path>` 不执行，追加参数对它们无副作用。
    - 两个参数必须同时带上，`--binary` 不会关闭 textconv。
-3. 调用方不重复声明上述参数，避免漏加。`GitCommandExecutionResult.args` 保留调用方原始参数，只有实际 spawn 的 argv 带前缀。
+3. 子命令为 `status`、`diff`、`diff-files`、`diff-index`、`diff-tree`、`show`、`log` 时，执行前按当前 `cwd` 与有效环境变量探测全部作用域（`local`、`worktree`、`global`、`system` 及 `include`/`includeIf`）下已声明的 filter driver，并在本次命令中全部禁用：
+   - 探测命令：`git config --includes --null --name-only --get-regexp '^filter\..*\.(clean|smudge|process|required)$'`。只读取键名，避免超大配置值触发输出截断绕过。
+   - 退出码 `1` 表示未配置任何 filter，直接执行目标命令；其他非 `0` 退出、超时、输出截断或键名不可解析时 fail-closed，不启动目标命令。
+   - 对每个发现的 `<driver>` 同时覆写 4 个键：`filter.<driver>.clean=""`、`filter.<driver>.process=""`、`filter.<driver>.smudge=""`、`filter.<driver>.required="false"`。Git 将该 filter 视为无副作用直通（no-op passthrough），不会因 `required=true` 报错，且差异统计与预览基于原始内容。
+   - 覆写通道：Git ≥ 2.31 通过环境变量 `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_<n>` / `GIT_CONFIG_VALUE_<n>` 注入（避免 `-c key=value` 按首个 `=` 切分导致含 `=` 的 driver 名绕过，也避免触碰 Windows 命令行长度限制）；Git < 2.31 或版本未知时，不含 `=` 的 driver 改用 `-c` 注入，含 `=` 的 driver 则 fail-closed。
+   - `getGitCommandEnv()` 大小写无关地清理继承的 `GIT_CONFIG_COUNT`、`GIT_CONFIG_KEY_<n>`、`GIT_CONFIG_VALUE_<n>` 等仓库级环境变量，防止外部注入干扰。
+   - 并发复用：仅在 `command.env` 为空时合并同一 `cwd` 的进行中探测请求（例如 `getStatus()` 的 3 条并行命令共用一次探测），请求结束后立即移除，不跨轮缓存。
+4. 调用方不重复声明上述参数，避免漏加。`GitCommandExecutionResult.args` 保留调用方原始参数，只有实际 spawn 的 argv 与环境带加固配置。
 
 预览与统计使用原始内容，worktree 补丁必须可应用到原始文件，不接受转换后的展示文本。
-此约束只针对产品构造的命令，不改写用户显式执行的终端/Bash 命令。
+显式用户写操作（`add`、`restore`、`commit`、`switch`、`push`、`worktree`、`apply`）与用户显式执行的终端/Bash 命令不禁用 filter，保留用户的 LFS / 自定义 clean 与 smudge 流程。
 
-范围外：
+已知边界与范围外：
 
-- CLI 工作流（`apps/zcode-cli` 的 `workflow-git-world-read.ts`）是独立进程，argv 在其构造模块内声明同样两个参数。
-  CLI 自动 git 快照（`git-snapshot.ts`）使用自己的固定环境与 `-c` 覆盖，不经过本入口。
+- Git LFS 仓库中，未修改且命中 index stat 缓存的文件仍显示干净；若 LFS 文件仅 `mtime` 变化而内容未变，自动 `status` 在禁用 filter 下会短暂将其标记为已修改，执行常规 Git 操作后恢复。
+- 子模块自带的 `.git/modules/<name>/config` 不在父仓库 `git config` 探测范围内。
+
+- CLI 工作流（`apps/zcode-cli` 的 `workflow-git-world-read.ts`）是非自动执行的独立进程，沿用其固定 argv 契约（`--no-ext-diff --no-textconv`）。
+- CLI 自动 git 快照（`apps/zcode-cli/packages/adapters/src/context/git-snapshot.ts`）使用自己的固定环境与配置覆写，并在执行自动 `status` 前采用同款全作用域 filter 探测与禁用逻辑。
 
 回归验收：`pnpm test:git-invocation`，在临时目录创建同时带 `diff.external`、`diff.<driver>.textconv`、`core.fsmonitor`
+以及 `filter.<driver>.clean` / `filter.<driver>.process`（覆盖 local、global、`include.path`、含 `=` 的 driver 名、`required=true`）
 脚本的仓库；脚本只写调用标记并输出可区分的文本。先用原生 git 确认未加防护时标记会出现，再经 provider 调用
-`diff`、`show`、`log -p`、`--no-index`、`status`，即使调用方自带 `--no-ext-diff`，断言无标记、patch 来自原文。
+`diff`、`diff --numstat`、`show`、`log -p`、`--no-index`、`status`，即使调用方自带 `--no-ext-diff`，断言无标记、patch 与统计来自原文；并验证显式写操作（如 `git add`）仍保留 filter 语义。
 
 ## 仓库根目录与 workspace 路径
 
@@ -403,3 +439,5 @@ Git pane 左侧建议有一个变更来源下拉，不同模式切换不同的�
 - 执行位置跟随 workspace 所在环境
 - Git UI 优先挂在右侧共享 pane
 - 先做 Git pane 的仓库级基础能力，再逐步扩展更细粒度 Git 功能
+
+待同步变更：getBranchComparison 有 upstream 时使用共同基点，无 upstream 时使用 HEAD，未有首个提交时使用空树；统计和 branch 预览使用同一规则，包含暂存、未暂存和未跟踪文件，不包含忽略文件。无 upstream 不推断已提交内容是否已同步。

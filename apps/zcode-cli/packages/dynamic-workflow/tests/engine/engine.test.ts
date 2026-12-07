@@ -48,6 +48,8 @@ interface SetupOpts {
   cwd?: string;
   toolCallId?: string;
   resumedFrom?: string;
+  /** 脚本声明的 world.run 命令集；缺席为空集，run 请求会被拒（docs/dynamic-workflow/authoring.md）。 */
+  worldRunCommands?: ReadonlySet<string>;
   /** 模拟 driver 侧的模型档位解析（会话创建时把解析结果写进 actor 记录）。 */
   resolveModel?: (persona: { model?: string }) => string;
 }
@@ -73,6 +75,7 @@ function setup(opts: SetupOpts = {}) {
     ...(opts.cwd === undefined ? {} : { cwd: opts.cwd }),
     ...(opts.toolCallId === undefined ? {} : { toolCallId: opts.toolCallId }),
     ...(opts.resumedFrom === undefined ? {} : { resumedFrom: opts.resumedFrom }),
+    ...(opts.worldRunCommands === undefined ? {} : { worldRunCommands: opts.worldRunCommands }),
   });
   return { journal, driver, engine };
 }
@@ -1267,7 +1270,7 @@ describe("WorkflowEngine — world reads", () => {
   it("journals a world.run dispatch under kind world-run (effects are not reads)", async () => {
     // docs/dynamic-workflow/authoring.md「Running commands: `world.run`」：op "run" 与其余 world-read
     // 机制同构，但落 journal 的 kind 是 world-run——审计面不把效应伪装成读。
-    const { engine, driver, journal } = setup();
+    const { engine, driver, journal } = setup({ worldRunCommands: new Set(["lean"]) });
     const p = engine.worldRead("world-read#1", "run", ["lean", ["a.lean"], { timeoutMs: 60000 }]);
     expect(driver.worldReads[0]?.op).toBe("run");
     driver.worldReads[0]?.deferred.resolve({ exitCode: 1, stdout: "", stderr: "boom" });

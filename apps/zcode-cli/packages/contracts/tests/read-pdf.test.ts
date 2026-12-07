@@ -7,7 +7,9 @@ import {
   ReadPdfInputJsonSchema,
   getReadInputValidationFailure,
   getReadPdfPagesValidationFailure,
+  modelReadsPdfPages,
   parseReadPdfPageRange,
+  rejectsPdfPagesForImages,
 } from "../src/tools/read.js";
 
 describe("Read PDF contract", () => {
@@ -79,5 +81,22 @@ describe("Read PDF contract", () => {
         'Page range "1-21" exceeds maximum of 20 pages per request. Please use a smaller range.',
     });
     expect(getReadPdfPagesValidationFailure("/tmp/notes.txt", "invalid")).toBeUndefined();
+  });
+});
+
+describe("PDF pages availability by model", () => {
+  it("lets a model read PDF pages by Read only with PDF input and image input", () => {
+    expect(modelReadsPdfPages({ supportsImage: true, supportsPdf: true })).toBe(true);
+    // 图片能力未声明按支持处理，只有显式的 false 才算不支持。
+    expect(modelReadsPdfPages({ supportsPdf: true })).toBe(true);
+    expect(modelReadsPdfPages({ supportsImage: true, supportsPdf: false })).toBe(false);
+    expect(modelReadsPdfPages({ supportsImage: true })).toBe(false);
+    expect(modelReadsPdfPages({})).toBe(false);
+  });
+
+  it("rejects the pages parameter only when image input is explicitly unsupported", () => {
+    expect(rejectsPdfPagesForImages({ supportsImage: false, supportsPdf: true })).toBe(true);
+    expect(rejectsPdfPagesForImages({ supportsImage: true, supportsPdf: true })).toBe(false);
+    expect(rejectsPdfPagesForImages({})).toBe(false);
   });
 });

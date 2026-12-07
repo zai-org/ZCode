@@ -38,7 +38,7 @@ describe("Activity Workflow retention candidate", () => {
     const item = `${panel} [data-activity-id="workflow:${runId}"]`;
     await $(item).waitForDisplayed({ timeout: 60000 });
     expect((await $$(`${panel} [data-activity-id]`)).length).toBe(1);
-    expect(await $(`${trigger} [data-status-capsule-secondary]`).getText()).toBe("1");
+    expect(await $(`${trigger} [data-activity-summary-state="running"]`).getText()).toBe("1");
     await browser.keys("Escape");
     await waitForV4AssistantMessageContaining("E2E_DWR_STARTED", 60000);
     await sendV4PromptAndWaitAccepted(
@@ -51,20 +51,21 @@ describe("Activity Workflow retention candidate", () => {
       timeout: 60000,
       timeoutMsg: "三类顶层活动未同时展示",
     });
-    expect(await $(`${trigger} [data-status-capsule-secondary]`).getText()).toBe("3");
+    expect(await $(`${trigger} [data-activity-summary-state="running"]`).getText()).toBe("3");
     await $(
       `${panel} [data-background-task-kind="bash"] [data-testid^="v4-background-work-cancel-"]`,
     ).click();
     await $(`${panel} [data-activity-result="stopped"]`).waitForDisplayed({ timeout: 30000 });
     await browser.waitUntil(
-      async () => (await $(`${trigger} [data-status-capsule-secondary]`).getText()) === "2",
+      async () => (await $(`${trigger} [data-activity-summary-state="running"]`).getText()) === "2",
       { timeout: 30000, timeoutMsg: "终端停止后计数未减一" },
     );
+    expect(await $(`${trigger} [data-activity-summary-state="stopped"]`).isExisting()).toBe(false);
     await releaseControlledReplay("activity-mixed-child");
     await $(
       `${panel} [data-activity-id^="agent:"] [data-activity-result="completed"]`,
     ).waitForDisplayed({ timeout: 60000 });
-    expect(await $(`${trigger} [data-status-capsule-secondary]`).getText()).toBe("1");
+    expect(await $(`${trigger} [data-activity-summary-state="running"]`).getText()).toBe("1");
     const order = await browser.execute(
       (selector) =>
         Array.from(document.querySelectorAll(`${selector} [data-activity-id]`)).map((el) =>
@@ -73,7 +74,7 @@ describe("Activity Workflow retention candidate", () => {
       panel,
     );
     expect(order[0]).toBe(`workflow:${runId}`);
-    // 下一轮收起已结束的 child/终端；仍运行的 Workflow 完成后不能遮掉子智能体目录。
+    // 空轮收起 child 明细到目录；Bash 停止明细仍属于保留批次，Workflow 不遮掉目录。
     await browser.keys("Escape");
     await sendV4PromptAndWaitAccepted(
       "E2E_ACTIVITY_WORKFLOW_CLEAR",
@@ -86,10 +87,11 @@ describe("Activity Workflow retention candidate", () => {
     await releaseControlledReplay("dwr-agent-c");
 
     await $(`${item} [data-activity-result="completed"]`).waitForDisplayed({ timeout: 30000 });
-    expect(await $$(`${panel} [data-activity-id]`).length).toBe(1);
-    // 一个 Workflow 加一个独立 child 成功；内部 actor 不重复计数。
-    expect(await $(`${trigger} [data-status-capsule-secondary]`).getText()).toBe("2");
-    expect(await $(trigger).getText()).toMatch(/Completed|已完成/);
+    expect(await $$(`${panel} [data-activity-id]`).length).toBe(2);
+    expect(await $$(`${panel} [data-activity-result="stopped"]`).length).toBe(1);
+    // 空轮没有新启动，保留该批 Workflow 与独立 child，内部 actor 不重复计数。
+    expect(await $(`${trigger} [data-activity-summary-state="completed"]`).getText()).toBe("2");
+    expect(await $(trigger).getAttribute("aria-label")).toMatch(/Finished|已结束/);
     expect(await $(trigger).isDisplayed()).toBe(true);
     await browser.saveScreenshot(
       join(process.env.ZCODE_E2E_ARTIFACT_DIR!, "activity-mixed-ended.png"),
@@ -112,9 +114,10 @@ describe("Activity Workflow retention candidate", () => {
     await $('[data-testid="activity-workflow-directory"]').waitForDisplayed({ timeout: 30000 });
     expect(
       (await $$('[data-status-capsule-content="activity"] [data-activity-result]')).length,
-    ).toBe(0);
-    expect(await $(trigger).getText()).toMatch(/Completed|已完成/);
-    expect(await $(`${trigger} [data-status-capsule-secondary]`).getText()).toBe("2");
+    ).toBe(1);
+    expect(await $$(`${panel} [data-activity-result="stopped"]`).length).toBe(1);
+    expect(await $(trigger).getAttribute("aria-label")).toMatch(/Finished|已结束/);
+    expect(await $(`${trigger} [data-activity-summary-state="completed"]`).getText()).toBe("2");
     // 目录是现有真实侧栏路由；两种历史入口须可达并复用同会话标签。
     for (const kind of ["subagent", "workflow"] as const) {
       for (let attempt = 0; attempt < 2; attempt += 1) {

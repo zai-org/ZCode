@@ -117,17 +117,45 @@ export function measureInputAdmissionBytes(
 ): number | null {
   const raw = envelope.payload as {
     text?: string;
+    newText?: string;
+    replacementKind?: import("@zcode/shared/zcode-protocol-v4").ReplacementInputKind;
+    target?: { rowId: number };
     displayText?: string;
     attachments?: QueueItem["attachments"];
     firstInput?: { text: string; attachments?: QueueItem["attachments"] };
   };
-  const input = envelope.type === "createSession" ? raw.firstInput : raw;
+  const editedRow =
+    envelope.type === "editUserQuery"
+      ? snapshot.rows.window.find(
+          (row) => row.kind === "userInput" && row.rowId === raw.target?.rowId,
+        )
+      : undefined;
+  const editKind =
+    envelope.type === "editUserQuery"
+      ? (raw.replacementKind ??
+        (editedRow?.kind === "userInput" ? editedRow.inputKind : undefined) ??
+        "sendText")
+      : undefined;
+  if (editKind === "createSelectionSideSession" || editKind === "resumeGoal") return null;
+  const effectiveKind = editKind ?? envelope.type;
+  const input =
+    envelope.type === "createSession"
+      ? raw.firstInput
+      : envelope.type === "editUserQuery"
+        ? {
+            text: raw.newText,
+            attachments:
+              raw.attachments ??
+              (editedRow?.kind === "userInput" ? editedRow.attachments : undefined),
+          }
+        : raw;
   if (
     !input ||
     (envelope.type !== "createSession" &&
       envelope.type !== "sendText" &&
       envelope.type !== "sendGoalCommand" &&
-      envelope.type !== "compact")
+      envelope.type !== "compact" &&
+      envelope.type !== "editUserQuery")
   ) {
     return null;
   }
@@ -136,16 +164,18 @@ export function measureInputAdmissionBytes(
     queueItemId: admission.queueItemId,
     clientId: envelope.clientId || "cli",
     kind:
-      envelope.type === "compact"
+      effectiveKind === "compact"
         ? "compact"
-        : envelope.type === "sendGoalCommand"
+        : effectiveKind === "sendGoalCommand"
           ? "sendGoalCommand"
           : "sendText",
     text:
-      envelope.type === "compact"
+      effectiveKind === "compact"
         ? "/compact"
-        : envelope.type === "sendGoalCommand"
-          ? raw.displayText?.trim() || `/goal ${(input.text ?? "").trim()}`
+        : effectiveKind === "sendGoalCommand"
+          ? raw.displayText?.trim() ||
+            (envelope.type === "editUserQuery" ? raw.newText?.trim() : undefined) ||
+            `/goal ${(input.text ?? "").trim()}`
           : (input.text ?? ""),
     attachments: input.attachments ?? [],
     delivery: { requested: "queue", admitted: "queue" },

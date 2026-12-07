@@ -1,5 +1,10 @@
 import { createHash } from "node:crypto";
-import { completeNewModelSelection, validateModelSelectionOptions } from "@zcode/provider";
+import {
+  completeNewModelSelection,
+  validateModelSelectionOptions,
+  type ModelSelectionView,
+} from "@zcode/provider";
+import { ZCODE_MODEL_REASONING_SEPARATOR } from "@zcode/shared";
 import {
   SessionControlError,
   type AccessGrant,
@@ -120,7 +125,8 @@ export async function resolveAppForkBoundary(
 }
 
 /**
- * 把 `modelId` 或 `providerId/modelId` 解析成完整选择（createSession 与客户端的 sendToSession 共用，§18.1 H10）。
+ * 把 `modelId` 或 `providerId/modelId` 解析成完整选择，两者都可以用 `$<level>` 指定推理档位
+ * （createSession 与客户端的 sendToSession 共用，§18.1 H10）。
  * 没给 model 时用偏好选择。必须唯一匹配、provider 不能隐藏、选项合法，否则不发命令。
  */
 async function resolveModelSelection(
@@ -130,17 +136,25 @@ async function resolveModelSelection(
   const view = await models.getView();
   let selection = view.preferredSelection;
   if (model) {
-    const matches = view.providers.flatMap((provider) =>
-      provider.models
-        .filter(
-          (candidate) =>
-            candidate.modelId === model || `${provider.providerId}/${candidate.modelId}` === model,
-        )
-        .map((candidate) => ({ providerId: provider.providerId, modelId: candidate.modelId })),
-    );
-    if (matches.length !== 1)
-      throw new SessionControlError("invalid_input", "Model selection is missing or ambiguous");
-    selection = completeNewModelSelection(view, matches[0]!);
+    // Bug 根因：这里原先拿整个字符串匹配模型 id，ListModels 说明里的 `$<level>` 后缀因此匹配不上，
+    // 调用方只能去掉后缀，于是永远拿到最高档。
+    // 同一个字符串有两种读法：整个字符串就是一个模型 id（模型 id 只校验非空，可以含 `$`），
+    // 或者「模型 id + `$<level>`」。两种都成立时拒绝，不替调用方选：选哪一种，它都会静默拿到
+    // 另一个模型。只剩一种成立时才用它。
+    const exact = catalogMatches(view, model);
+    const { reference, level } = splitReasoningLevel(model);
+    const suffix = level === undefined ? undefined : resolveLevelSuffix(view, reference, level);
+    const literal = exact.length === 1 ? exact[0] : undefined;
+    if (literal && suffix?.selection) {
+      throw new SessionControlError(
+        "invalid_input",
+        `\`${model}\` matches both the model \`${literal.providerId}/${literal.modelId}\` and the \`${level}\` level of \`${reference}\`. Pass the model without a level suffix, or pick a model whose id has no \`$\`.`,
+      );
+    }
+    if (suffix?.selection) selection = suffix.selection;
+    else if (literal) selection = completeNewModelSelection(view, literal);
+    else if (suffix?.error && exact.length === 0) throw suffix.error;
+    else throw new SessionControlError("invalid_input", "Model selection is missing or ambiguous");
   }
   const provider = view.providers.find((item) => item.providerId === selection?.providerId);
   const resolved = provider?.models.find((item) => item.modelId === selection?.modelId);
@@ -155,6 +169,80 @@ async function resolveModelSelection(
       "A complete executable model selection is required",
     );
   return { ...selection, options: { ...selection.options } };
+}
+
+/** 候选集：`modelId` 或 `providerId/modelId` 精确匹配；是否唯一由调用方判定。 */
+function catalogMatches(view: ModelSelectionView, reference: string) {
+  return view.providers.flatMap((provider) =>
+    provider.models
+      .filter(
+        (candidate) =>
+          candidate.modelId === reference ||
+          `${provider.providerId}/${candidate.modelId}` === reference,
+      )
+      .map((candidate) => ({ providerId: provider.providerId, modelId: candidate.modelId })),
+  );
+}
+
+/**
+ * 切出 `$<level>`。从第一个 `/` 之后开始找，避免把 `a$b/c` 这种畸形串切在错的位置；
+ * `$` 在开头、紧跟 `/` 或在末尾时一侧为空，不算档位。
+ */
+function splitReasoningLevel(text: string): { reference: string; level?: string } {
+  const searchFrom = text.indexOf("/") + 1;
+  const index = text.indexOf(ZCODE_MODEL_REASONING_SEPARATOR, searchFrom);
+  if (index <= searchFrom || index >= text.length - 1) return { reference: text };
+  return { reference: text.slice(0, index), level: text.slice(index + 1) };
+}
+
+type ModelIdentity = { providerId: string; modelId: string };
+
+/** 「模型 + `$<level>`」读法的两种结果。缺席的一侧显式标成 undefined，调用方可以直接读 `suffix?.selection`。 */
+type LevelSuffixResolution =
+  | { selection: ModelIdentity & { options: { reasoningLevel: string } }; error?: undefined }
+  | { error: SessionControlError; selection?: undefined };
+
+/**
+ * 「模型 + `$<level>`」这种读法。`reference` 不唯一匹配一个模型时返回 undefined，这种读法不成立。
+ * 模型唯一而档位不合法时返回 error，错误里列出该模型的档位，方便调用方直接改对。
+ */
+function resolveLevelSuffix(
+  view: ModelSelectionView,
+  reference: string,
+  level: string,
+): LevelSuffixResolution | undefined {
+  const matches = catalogMatches(view, reference);
+  // 裸 modelId 可以挂在多个 Provider 下。只取第一个等于替调用方挑了账单，新会话会静默跑在
+  // 它没有选的 Provider 上，所以必须唯一。
+  if (matches.length !== 1) return undefined;
+  const target = matches[0]!;
+  const model = view.providers
+    .find((provider) => provider.providerId === target.providerId)
+    ?.models.find((candidate) => candidate.modelId === target.modelId);
+  const values = model?.config.optionSpecs.reasoningLevel.values ?? [];
+  // 发出去的是目录里的拼写。模型可以同时声明 low 和 LOW（配置 schema 不禁止），取“第一个忽略
+  // 大小写后相等的”会让结果取决于目录顺序，调用方点名的那一档反而落空，所以原文优先，模糊匹配必须唯一。
+  const wanted = level.trim().toLowerCase();
+  const folded = values.filter((value) => value.trim().toLowerCase() === wanted);
+  const reasoningLevel = values.find((value) => value === level);
+  const id = `${target.providerId}/${target.modelId}`;
+  // 不换成别的档位：新会话会跑在调用方没有选的深度和成本上。
+  const fail = (message: string): LevelSuffixResolution => ({
+    error: new SessionControlError("invalid_input", message),
+  });
+  const resolve = (matched: string): LevelSuffixResolution => ({
+    selection: { ...target, options: { reasoningLevel: matched } },
+  });
+  if (values.length === 0) return fail(`${id} has no reasoning levels. Omit the \`$\` suffix.`);
+  if (reasoningLevel) return resolve(reasoningLevel);
+  if (folded.length > 1)
+    return fail(
+      `\`${level}\` matches more than one level of ${id}. Pass it exactly as listed: ${folded.join(", ")}.`,
+    );
+  if (folded.length === 1) return resolve(folded[0]!);
+  return fail(
+    `\`${level}\` is not a reasoning level of ${id}. Its levels are: ${values.join(", ")}.`,
+  );
 }
 
 export function createAppExecutionPorts(

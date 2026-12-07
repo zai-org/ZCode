@@ -31,6 +31,7 @@ import { ThemeHeroVisual } from "./openWorkspacePageThemeHero.js";
 import { useZCodeStore } from "./store/StoreProvider.js";
 import { DesktopOverlayWindowControls } from "@/DesktopOverlayWindowControls.js";
 import { toast } from "@/components/ui/toast.js";
+import { readNavigatorLanguage } from "@/lib/browserEnvironment.js";
 import type { useCredentialStoreRecovery } from "@/hooks/useCredentials.js";
 import {
   AlertDialog,
@@ -138,11 +139,24 @@ interface WelcomeScreenProps {
 export type LoginCompleteReason = "oauth" | "apiKey" | "skip";
 
 /** 登录页区域展示态；真实区域路由等 Z.ai 国内一方登录 provider 就绪后再接入。 */
-type SingleLoginRegion = "domestic" | "global";
+export type SingleLoginRegion = "domestic" | "global";
 
-/** 区域展示态跟随界面语言：英文默认海外，中文默认国内。 */
-export function resolveLoginRegionForLocale(locale: string): SingleLoginRegion {
-  return locale === "en-US" ? "global" : "domestic";
+/**
+ * 登录页打开时的默认区域，只看操作系统语言，不看 ZCode 界面语言：简体中文系统（含 zh-SG、zh-MY 这类简体地区）默认国内，
+ * 其余（含繁体中文：zh-Hant、zh-TW、zh-HK、zh-MO）默认海外。之后只由页面上的区域切换按钮改。
+ * 修复：原先按界面语言推算默认区域，日/俄/韩落到国内区，俄语用户只能看到微信和 +86 手机号登录（日表 1203 #5）；
+ * 切区域时还会反过来改界面语言。区域和界面语言现在互不影响。
+ */
+export function resolveLoginRegionForSystemLanguage(
+  tag: string | null | undefined,
+): SingleLoginRegion {
+  const subtags = (tag ?? "").trim().toLowerCase().replaceAll("_", "-").split("-").filter(Boolean);
+  if (subtags[0] !== "zh") return "global";
+  if (subtags.includes("hant")) return "global";
+  if (subtags.includes("hans")) return "domestic";
+  return subtags.some((part) => part === "tw" || part === "hk" || part === "mo")
+    ? "global"
+    : "domestic";
 }
 
 export function WelcomeScreen({ onComplete }: WelcomeScreenProps) {
@@ -216,7 +230,8 @@ export function shouldCompleteLoginFromExistingUser(params: {
 }
 
 export function LoginPanel({ active, onComplete }: LoginPanelProps) {
-  const { intl, locale, setLocalePreference } = useZCodeIntl();
+  const { intl } = useZCodeIntl();
+  const platform = usePlatform();
   const {
     startLogin,
     cancel,
@@ -238,10 +253,14 @@ export function LoginPanel({ active, onComplete }: LoginPanelProps) {
   const clearLoginEntryRequest = useZCodeStore((s) => s.clearLoginEntryRequest);
   const markLoginEntryAttemptStatus = useZCodeStore((s) => s.markLoginEntryAttemptStatus);
   const [loginMode, setLoginMode] = useState<"providers" | "apiKey">("providers");
+  // 先用 navigator.language 同步给出初值，再用宿主读到的系统首选语言校正（macOS 上前者可能不准）。
   const [loginRegion, setLoginRegion] = useState<SingleLoginRegion>(() =>
-    resolveLoginRegionForLocale(locale),
+    resolveLoginRegionForSystemLanguage(readNavigatorLanguage()),
   );
   const loginRegionUserSelectedRef = useRef(false);
+  // 宿主读到系统语言之前不放行登录：否则 navigator.language 与系统首选语言不一致时，
+  // 按钮会先按初值启动错误区域的 provider（评审 CR-01）。宿主不提供该接口（Web）时直接就绪。
+  const [loginRegionReady, setLoginRegionReady] = useState(() => !platform.getSystemLanguageTag);
   const wasActiveRef = useRef(active);
   const consumedLoginRequestRef = useRef<number | null>(null);
   const observedOAuthSuccessSeqRef = useRef(oauthSuccessSeq);
@@ -295,13 +314,27 @@ export function LoginPanel({ active, onComplete }: LoginPanelProps) {
     [visibleProviders, loginRegion],
   );
 
-  // 语言可能在挂载后才解析完成（如 system 偏好）；用户未手动切换区域前，让区域跟随语言。
   useEffect(() => {
-    if (loginRegionUserSelectedRef.current) {
-      return;
-    }
-    setLoginRegion(resolveLoginRegionForLocale(locale));
-  }, [locale]);
+    const readTag = platform.getSystemLanguageTag;
+    if (!readTag) return;
+    let cancelled = false;
+    void readTag()
+      .then((tag) => {
+        // 用户已经手动切过区域就不再覆盖。
+        if (cancelled) return;
+        if (!loginRegionUserSelectedRef.current) {
+          setLoginRegion(resolveLoginRegionForSystemLanguage(tag));
+        }
+        setLoginRegionReady(true);
+      })
+      // 读不到系统语言时保留初值，照常放行登录。
+      .catch(() => {
+        if (!cancelled) setLoginRegionReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [platform]);
 
   useEffect(() => {
     if (active) {
@@ -509,9 +542,9 @@ export function LoginPanel({ active, onComplete }: LoginPanelProps) {
                   className="h-11 w-full rounded-lg text-ui-base font-medium"
                   size="lg"
                   data-testid={TID_OAUTH_LOGIN_BUTTON}
-                  disabled={!loginProvider}
+                  disabled={!loginProvider || !loginRegionReady}
                   onClick={() => {
-                    if (loginProvider) void startTrackedLogin(loginProvider);
+                    if (loginProvider && loginRegionReady) void startTrackedLogin(loginProvider);
                   }}
                 >
                   <span className="min-w-0 truncate">
@@ -537,11 +570,9 @@ export function LoginPanel({ active, onComplete }: LoginPanelProps) {
                     data-testid={TID_LOGIN_REGION_SWITCH}
                     onClick={() => {
                       const nextRegion = loginRegion === "domestic" ? "global" : "domestic";
-                      // 用户手动切换后，区域不再跟随后续语言变化。
+                      // 区域只决定走国内还是海外登录，不改界面语言。
                       loginRegionUserSelectedRef.current = true;
                       setLoginRegion(nextRegion);
-                      // 区域切换与界面语言联动：国内入口使用中文，海外入口使用英文。
-                      setLocalePreference(nextRegion === "domestic" ? "zh-CN" : "en-US");
                     }}
                   >
                     {intl.formatMessage({

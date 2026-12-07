@@ -12,6 +12,8 @@ CLI 命令名继续保持 `zcode`，用于兼容现有 npm `bin`、脚本、help
 
 ZCode 的 slash command 入口放在 CLI/bootstrap 侧，而不是 TUI 侧。TUI 只把用户输入交给一个 `submitPrompt` 函数，并根据 runtime events 渲染进度。
 
+独立 CLI 的 `cli-default` 模型接纳会给原始输入补 `sendText` metadata；这不是 slash 解析结果，TUI 和 headless 仍保留 Core 的原始控制命令语法。结构化 V4 输入已经由协议层裁决 kind，转换成 runtime intent 时标记 `inputSyntax: "resolved"`；其中 `sendText` 固定按字面文本执行，不能再次被解释为 `/compact`、`/rewind` 或 `/fork`。队列提升和历史重放重新从 canonical kind 构造此执行标记，不新增持久化协议字段。
+
 TUI 的 slash command 候选列表见 [`tui-slash-command-suggestions.md`](./tui-slash-command-suggestions.md)。候选列表只消费 command center 暴露的只读命令面，不拥有命令执行逻辑。
 
 当前注册的内置命令：

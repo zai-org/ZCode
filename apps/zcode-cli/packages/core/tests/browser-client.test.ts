@@ -311,6 +311,47 @@ describe("browser-client facade", () => {
     await expect(empty.getDefault()).rejects.toMatchObject({ code: "backend_unavailable" });
   });
 
+  it("follows the user's default browser and refuses to substitute another one when it is absent", async () => {
+    const chromeDefault = { defaultBrowserName: "Google Chrome" };
+    const iab: BrowserInfo = { ...IAB_INFO, metadata: chromeDefault };
+    const extension = (id: string, browserName: string): BrowserInfo => ({
+      id,
+      generation: 1,
+      type: "extension",
+      name: browserName,
+      capabilities: {},
+      metadata: { ...chromeDefault, browserName },
+    });
+    const chrome = extension("extension-chrome", "Google Chrome");
+    const edge = extension("extension-edge", "Microsoft Edge");
+    const execute = vi.fn(
+      async (_browserId: string, _browserGeneration: number, command: BrowserCommand) =>
+        (command.method === "list"
+          ? { ok: true, tabs: [], elapsedMs: 1 }
+          : { ok: true, elapsedMs: 1 }) satisfies BrowserCommandResult,
+    );
+
+    const all = new BrowsersFacade({ list: async () => [iab, edge, chrome], execute });
+    await expect(all.getDefault()).resolves.toMatchObject({ browserId: chrome.id });
+    await expect(all.getForUrl("http://localhost:3000")).resolves.toMatchObject({
+      browserId: chrome.id,
+    });
+    await expect(all.get("iab")).resolves.toMatchObject({ browserId: iab.id });
+    await expect(all.get(edge.id)).resolves.toMatchObject({ browserId: edge.id });
+
+    const noChrome = new BrowsersFacade({ list: async () => [iab, edge], execute });
+    for (const select of [
+      () => noChrome.getDefault(),
+      () => noChrome.getForUrl("https://a.test/"),
+    ]) {
+      await expect(select()).rejects.toMatchObject({
+        code: "backend_unavailable",
+        message: expect.stringContaining("Google Chrome is not connected"),
+      });
+    }
+    await expect(noChrome.get("iab")).resolves.toMatchObject({ browserId: iab.id });
+  });
+
   it("open(url) navigates with direct-return SDK semantics", async () => {
     const { execute, calls } = fakeExecute();
     const tab = await createFacade(execute).open("https://example.com");

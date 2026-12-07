@@ -72,10 +72,8 @@ describe("process provider registry runtime", () => {
       await wait;
       return new Response(JSON.stringify(builtin));
     });
-    // 此用例验证 Registry 更新。使用测试密钥可在未解锁系统凭据库的机器上写入夹具令牌。
     const credentialStore = createSharedZCodeCredentialStore({
-      baseDir: root,
-      env: { ZCODE_CREDENTIAL_SECRET: "process-registry-test" },
+      env: { ZCODE_DATA_BASE_DIR: root, ZCODE_CREDENTIAL_SECRET: "process-registry-test" },
     });
     await credentialStore.save("zcodejwttoken", "fixture-cli-config");
     const env = {

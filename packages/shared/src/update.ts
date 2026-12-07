@@ -55,4 +55,5 @@ export type UpdateStatePayload =
       version: string;
       channel?: ElectronReleaseChannel;
       releaseNotes?: PostUpdateReleaseNotesPayload;
+      installVerification?: { kind: "verifying" | "invalid" | "unavailable" };
     };

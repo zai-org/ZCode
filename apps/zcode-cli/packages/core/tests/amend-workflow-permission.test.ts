@@ -247,7 +247,8 @@ describe("AmendWorkflow — owner rule", () => {
     expect(output.backgroundTaskId).toBe("dwfrun-amended");
     expect(output.response).toContain("dwfrun-prev had already settled");
     expect(output.response).toContain("run dwfrun-amended");
-    expect(output.response).toContain("Do not wait for it");
+    expect(output.response).toContain("Do not poll it");
+    expect(output.response).not.toContain("TaskOutput");
   });
 
   it("amends a RUNNING run this session started without a window and reports the supersede", async () => {

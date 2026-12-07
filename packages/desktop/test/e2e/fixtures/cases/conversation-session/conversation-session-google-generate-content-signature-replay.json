@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "caseName": "conversation-session-google-generate-content-signature-replay",
+  "spec": "./test/e2e/conversation-session/models/conversation-session-google-generate-content-signature-replay.test.ts",
+  "providerFixtures": [
+    "./test/e2e/fixtures/upstream/common.json",
+    "./test/e2e/fixtures/upstream/conversation-session/conversation-session-google-generate-content-signature-replay.json"
+  ],
+  "fileFixtures": [],
+  "requests": [
+    {
+      "id": "google-generate-title",
+      "kind": "common",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "标题 sidecar 只需稳定返回 JSON 标题，避免严格 case-local replay 依赖其他 case。"
+    },
+    {
+      "id": "google-generate-tool-call-main",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "核心断言在第二轮请求体对首轮签名的原样回传；首轮响应按 2026-12-01 实测的 Gemini 并行调用形状构造。"
+    },
+    {
+      "id": "google-generate-final-main",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "第二轮只需稳定完成；签名与 functionResponse 配对由 spec 读取抓包断言。"
+    }
+  ]
+}

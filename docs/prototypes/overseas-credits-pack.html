@@ -1,0 +1,1569 @@
+<!doctype html>
+<html lang="zh-CN" class="theme-zai-light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>ZCode · Coding Plan 加油包产品原型</title>
+    <style>
+      /* THEME_SOURCE: generated from packages/ui/src/styles.css; neutral dependencies from Tailwind. */
+      .theme-zai-light {
+        --color-background: #f8f8f8;
+        --color-border: rgba(13, 13, 13, 0.1);
+        --color-border-hover: rgba(13, 13, 13, 0.15);
+        --color-card: #ffffff;
+        --color-foreground: var(--color-neutral-900);
+        --color-foreground-subtle: color-mix(in oklab, var(--color-neutral-900) 70%, transparent);
+        --color-foreground-subtlest: color-mix(in oklab, var(--color-neutral-900) 40%, transparent);
+        --color-hover: rgba(13, 13, 13, 0.05);
+        --color-input: #ffffff;
+        --color-neutral-100: oklch(97% 0 0);
+        --color-neutral-300: oklch(87% 0 0);
+        --color-neutral-900: oklch(20.5% 0 0);
+        --color-panel: #ffffff;
+        --color-popover: #ffffff;
+        --color-popover-border: var(--color-border);
+        --color-primary: #000000;
+        --color-primary-foreground: #ffffff;
+        --color-remote-foreground-muted: #595959;
+        --color-secondary: #e6e6e6;
+        --color-selected: rgba(13, 13, 13, 0.05);
+        --color-sidebar: #f0f0f0;
+        --color-success: #1e8a3e;
+        --color-success-surface: #eaf7ee;
+        --color-success-surface-foreground: #166b32;
+        --color-surface: rgba(13, 13, 13, 0.03);
+        --color-toast: #ffffff;
+        --color-usage-chart-1: #0b7fff;
+        --color-usage-chart-2: #1e8a3e;
+        --color-usage-chart-3: #9e77ed;
+        --color-user-message-bubble: rgba(13, 13, 13, 0.05);
+        --color-warning: #e07b00;
+        --color-warning-surface: color-mix(in srgb, var(--color-warning) 12%, transparent);
+        --color-warning-surface-foreground: #914e00;
+      }
+      .theme-zai-dark {
+        --color-background: #161616;
+        --color-border: rgba(255, 255, 255, 0.1);
+        --color-border-hover: rgba(255, 255, 255, 0.15);
+        --color-card: #2b2b2b;
+        --color-foreground: var(--color-neutral-100);
+        --color-foreground-subtle: color-mix(in oklab, var(--color-neutral-300) 60%, transparent);
+        --color-foreground-subtlest: color-mix(in oklab, var(--color-neutral-300) 30%, transparent);
+        --color-hover: rgba(255, 255, 255, 0.05);
+        --color-input: #2b2b2b;
+        --color-neutral-100: oklch(97% 0 0);
+        --color-neutral-300: oklch(87% 0 0);
+        --color-neutral-900: oklch(20.5% 0 0);
+        --color-panel: #202020;
+        --color-popover: #2b2b2b;
+        --color-popover-border: var(--color-border);
+        --color-primary: #ffffff;
+        --color-primary-foreground: #000000;
+        --color-remote-foreground-muted: #b3b3b3;
+        --color-secondary: #363636;
+        --color-selected: rgba(255, 255, 255, 0.1);
+        --color-sidebar: #161616;
+        --color-success: #46bf72;
+        --color-success-surface: rgba(70, 191, 114, 0.16);
+        --color-success-surface-foreground: #87d9a4;
+        --color-surface: rgba(255, 255, 255, 0.05);
+        --color-toast: #2b2b2b;
+        --color-usage-chart-1: #4099ff;
+        --color-usage-chart-2: #46bf72;
+        --color-usage-chart-3: #7b5ce5;
+        --color-user-message-bubble: rgba(255, 255, 255, 0.08);
+        --color-warning: #ff8a30;
+        --color-warning-surface: color-mix(in srgb, var(--color-warning) 16%, transparent);
+        --color-warning-surface-foreground: #ffa159;
+      }
+      :root {
+        --ui-font-size: 14px;
+        --text-ui-base: var(--ui-font-size);
+        --text-ui-lg: calc(var(--ui-font-size) + 2px);
+        --text-ui-xl: calc(var(--ui-font-size) + 4px);
+        --text-ui-sm: calc(var(--ui-font-size) - 2px);
+        --text-ui-caption: calc(var(--ui-font-size) - 1px);
+        --text-ui-settings-title: calc(var(--ui-font-size) + 10px);
+        --text-ui-settings-title-lg: calc(var(--ui-font-size) + 16px);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font:
+          var(--text-ui-base)/1.5 ui-sans-serif,
+          system-ui,
+          sans-serif,
+          "Apple Color Emoji",
+          "Segoe UI Emoji",
+          "Segoe UI Symbol",
+          "Noto Color Emoji";
+        color: var(--color-foreground);
+        background: var(--color-sidebar);
+      }
+      button,
+      select,
+      textarea {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        cursor: pointer;
+      }
+      button:disabled {
+        cursor: default;
+        opacity: 0.5;
+      }
+      button,
+      select {
+        outline-offset: 3px;
+      }
+      button:focus-visible,
+      select:focus-visible,
+      textarea:focus-visible {
+        outline: 2px solid var(--color-usage-chart-1);
+      }
+      button svg {
+        pointer-events: none;
+      }
+      svg {
+        width: 16px;
+        height: 16px;
+        flex-shrink: 0;
+        vertical-align: middle;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h2 {
+        font-size: var(--text-ui-xl);
+        font-weight: 600;
+      }
+      h3 {
+        font-size: var(--text-ui-lg);
+        font-weight: 600;
+      }
+      .muted {
+        color: var(--color-foreground-subtle);
+      }
+      .small {
+        font-size: var(--text-ui-sm);
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .between {
+        justify-content: space-between;
+      }
+      .wrap {
+        flex-wrap: wrap;
+      }
+      .stack {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .grow {
+        flex: 1;
+        min-width: 0;
+      }
+      .line {
+        height: 1px;
+        background: var(--color-border);
+        margin: 16px 0;
+      }
+      .icon {
+        width: 32px;
+        padding: 0 !important;
+      }
+      .btn {
+        height: 32px;
+        padding: 0 10px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        border: 1px solid transparent;
+        border-radius: 8px;
+        background: var(--color-primary);
+        color: var(--color-primary-foreground);
+        white-space: nowrap;
+      }
+      .btn:hover:not(:disabled) {
+        opacity: 0.8;
+      }
+      .outline {
+        border-color: var(--color-border);
+        background: transparent;
+        color: var(--color-foreground);
+      }
+      .secondary {
+        background: var(--color-secondary);
+        color: var(--color-foreground);
+      }
+      .ghost {
+        background: transparent;
+        color: var(--color-foreground);
+      }
+      .ghost:hover:not(:disabled),
+      .outline:hover:not(:disabled) {
+        background: var(--color-hover);
+        opacity: 1;
+      }
+      .link {
+        border: 0;
+        background: transparent;
+        padding: 0;
+        color: var(--color-foreground);
+        text-decoration: none;
+      }
+      .link:hover {
+        text-decoration: underline;
+      }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-size: var(--text-ui-sm);
+        padding: 1px 6px;
+        border: 1px solid var(--color-border);
+        border-radius: 6px;
+        white-space: nowrap;
+      }
+      .success {
+        color: var(--color-success-surface-foreground);
+        background: var(--color-success-surface);
+        border-color: transparent;
+      }
+      .warning {
+        color: var(--color-warning-surface-foreground);
+        background: var(--color-warning-surface);
+        border-color: transparent;
+      }
+      .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--color-success);
+        flex-shrink: 0;
+      }
+      .reviewbar {
+        padding: 10px 16px;
+        border-bottom: 1px solid var(--color-border);
+        background: var(--color-panel);
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .reviewbar strong {
+        font-size: var(--text-ui-base);
+      }
+      .reviewbar label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: var(--text-ui-sm);
+        color: var(--color-foreground-subtle);
+      }
+      select {
+        height: 30px;
+        border: 1px solid var(--color-border);
+        border-radius: 8px;
+        background: var(--color-input);
+        padding: 0 8px;
+        max-width: 100%;
+      }
+      .review-note {
+        font-size: var(--text-ui-sm);
+        color: var(--color-foreground-subtle);
+      }
+      .segment {
+        display: inline-flex;
+        background: var(--color-surface);
+        padding: 3px;
+        border-radius: 10px;
+        gap: 2px;
+      }
+      .segment button {
+        background: transparent;
+        border: 0;
+        border-radius: 7px;
+        padding: 4px 10px;
+        color: var(--color-foreground-subtle);
+        font-size: var(--text-ui-sm);
+      }
+      .segment button.active {
+        background: var(--color-panel);
+        color: var(--color-foreground);
+      }
+      .viewport {
+        margin: 0 auto;
+        max-width: 1600px;
+        padding: 4px;
+        transition: max-width 0.15s;
+      }
+      .viewport.compact {
+        max-width: 398px;
+      }
+      .shell {
+        height: calc(100vh - 108px);
+        min-height: 680px;
+        display: grid;
+        grid-template-columns: 252px minmax(0, 1fr);
+        position: relative;
+      }
+      .sidenav {
+        display: flex;
+        flex-direction: column;
+        padding: 14px 8px 8px;
+        min-height: 0;
+      }
+      .window-dots {
+        display: flex;
+        gap: 8px;
+        height: 36px;
+        align-items: center;
+        padding-left: 12px;
+      }
+      .window-dots span {
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        background: var(--color-border);
+      }
+      .nav-action {
+        width: 100%;
+        height: 32px;
+        border: 0;
+        border-radius: 12px;
+        background: transparent;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 0 10px;
+        text-align: left;
+        color: var(--color-foreground);
+      }
+      .nav-action:hover {
+        background: var(--color-hover);
+      }
+      .nav-action.active {
+        background: var(--color-selected);
+      }
+      .nav-group-title {
+        font-size: var(--text-ui-sm);
+        color: var(--color-remote-foreground-muted);
+        padding: 16px 10px 6px;
+        font-weight: 500;
+      }
+      .nav-list {
+        overflow: auto;
+        flex: 1;
+      }
+      .search {
+        margin: 4px 4px 0;
+        border: 1px solid var(--color-border);
+        border-radius: 12px;
+        height: 34px;
+        color: var(--color-foreground-subtle);
+        padding: 6px 8px;
+      }
+      .profile {
+        padding: 12px 8px 0;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .avatar {
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        background: var(--color-primary);
+        color: var(--color-primary-foreground);
+        display: grid;
+        place-items: center;
+        font-size: var(--text-ui-sm);
+      }
+      .work {
+        background: var(--color-background);
+        border: 1px solid var(--color-border);
+        border-radius: 12px;
+        overflow: auto;
+        position: relative;
+        min-width: 0;
+      }
+      .help {
+        position: absolute;
+        right: 16px;
+        top: 12px;
+      }
+      .content {
+        max-width: 1240px;
+        margin: auto;
+        padding: 44px 48px 48px;
+      }
+      .content > h1 {
+        font-size: var(--text-ui-settings-title-lg);
+        line-height: 1.2;
+        letter-spacing: -0.025em;
+        margin: 4px 0 28px;
+        font-weight: 600;
+      }
+      .description {
+        margin-bottom: 16px;
+      }
+      .providers {
+        display: grid;
+        grid-template-columns: 224px minmax(0, 1fr);
+        min-height: 576px;
+        border: 1px solid var(--color-border);
+        border-radius: 12px;
+        background: var(--color-card);
+        overflow: clip;
+      }
+      .provider-nav {
+        border-right: 1px solid var(--color-border);
+        padding: 8px;
+      }
+      .provider-nav .nav-action {
+        border: 1px solid transparent;
+        margin-bottom: 4px;
+      }
+      .provider-nav .nav-action.active {
+        background: transparent;
+        border-color: var(--color-border);
+      }
+      .provider-nav img {
+        width: 20px;
+        height: 20px;
+        object-fit: contain;
+      }
+      .provider-nav .dot {
+        margin-left: auto;
+      }
+      .detail {
+        padding: 24px 24px 64px;
+        min-width: 0;
+      }
+      .provider-header {
+        margin-bottom: 16px;
+        min-height: 32px;
+      }
+      .provider-header img {
+        width: 20px;
+        height: 20px;
+        object-fit: contain;
+      }
+      .plan-card,
+      .pack-card {
+        position: relative;
+        padding: 16px;
+        border: 1px solid var(--color-border);
+        background: var(--color-surface);
+        border-radius: 12px;
+      }
+      .plan-actions {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+      }
+      .plan-meta {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        margin-top: 4px;
+        font-size: var(--text-ui-sm);
+      }
+      .metrics {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+        margin-top: 12px;
+      }
+      .metric {
+        min-width: 0;
+        background: var(--color-surface);
+        border-radius: 8px;
+        padding: 12px;
+      }
+      .metric .number {
+        font-weight: 600;
+        font-size: var(--text-ui-lg);
+      }
+      .metric .value {
+        display: flex;
+        gap: 6px;
+        align-items: baseline;
+        margin-top: 8px;
+        flex-wrap: wrap;
+      }
+      .bar {
+        height: 6px;
+        background: var(--color-secondary);
+        border-radius: 99px;
+        overflow: hidden;
+        margin-top: 8px;
+      }
+      .bar > span {
+        display: block;
+        height: 100%;
+        width: var(--pct);
+        background: var(--bar-color, var(--color-usage-chart-1));
+        border-radius: 99px;
+      }
+      .pack-card {
+        margin-top: 16px;
+        background: transparent;
+      }
+      .pack-card .meta {
+        margin-top: 8px;
+      }
+      .pack-summary {
+        padding-top: 12px;
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .pack-summary strong {
+        font-size: var(--text-ui-lg);
+      }
+      .pack-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .pack-actions {
+        display: flex;
+        gap: 4px;
+        flex-wrap: wrap;
+      }
+      .pack-info-trigger {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 20px;
+        height: 20px;
+        padding: 0;
+        border: 0;
+        border-radius: 50%;
+        background: transparent;
+        color: var(--color-foreground-subtle);
+        cursor: pointer;
+      }
+      .pack-info-trigger:hover {
+        color: var(--color-foreground);
+      }
+      .pack-tooltip {
+        position: absolute;
+        bottom: calc(100% - 8px);
+        left: 12px;
+        right: 12px;
+        max-width: 360px;
+        z-index: 8;
+        padding: 12px;
+        border: 1px solid var(--color-popover-border);
+        border-radius: 12px;
+        background: var(--color-popover);
+        color: var(--color-foreground-subtle);
+        box-shadow: 0 4px 16px var(--color-border);
+        line-height: 1.6;
+      }
+      .pack-tooltip::after {
+        content: "";
+        position: absolute;
+        top: 100%;
+        left: 0;
+        right: 0;
+        /* 提示与图标之间只桥接空隙，不能覆盖按钮，否则悬浮后点击会被拦截。 */
+        height: 8px;
+      }
+      .pack-tooltip[hidden] {
+        display: none;
+      }
+      .pack-tooltip a {
+        position: relative;
+        z-index: 1;
+        color: var(--color-usage-chart-1);
+        text-decoration: none;
+      }
+      .pack-tooltip a:hover {
+        text-decoration: underline;
+      }
+      .pack-summary {
+        margin-top: 16px;
+        padding-top: 0;
+      }
+      .pack-summary strong {
+        font-size: var(--text-ui-xl);
+        line-height: 1.3;
+      }
+      .pack-expiry {
+        margin-top: 12px;
+        overflow-wrap: anywhere;
+      }
+      .models {
+        margin-top: 16px;
+      }
+      .model-list {
+        margin-top: 8px;
+        border: 1px solid var(--color-border);
+        border-radius: 8px;
+        overflow: hidden;
+      }
+      .model {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--color-border);
+      }
+      .model:last-child {
+        border: 0;
+      }
+      .switch {
+        width: 28px;
+        height: 16px;
+        border-radius: 99px;
+        background: var(--color-primary);
+        padding: 2px;
+        display: flex;
+        justify-content: flex-end;
+      }
+      .switch:after {
+        content: "";
+        height: 12px;
+        width: 12px;
+        border-radius: 50%;
+        background: var(--color-primary-foreground);
+      }
+      .notice {
+        border: 1px solid var(--color-border);
+        background: var(--color-surface);
+        padding: 12px;
+        border-radius: 12px;
+        display: flex;
+        gap: 8px;
+        align-items: flex-start;
+      }
+      .mobile-top {
+        display: none;
+      }
+      .chat-content {
+        max-width: 800px;
+        margin: auto;
+        padding: 40px 32px 24px;
+        min-height: 100%;
+        display: flex;
+        flex-direction: column;
+      }
+      .chat-header {
+        height: 40px;
+      }
+      .messages {
+        flex: 1;
+        padding: 40px 0;
+      }
+      .user-message {
+        margin-left: auto;
+        max-width: 78%;
+        border-radius: 16px;
+        background: var(--color-user-message-bubble);
+        padding: 10px 16px;
+      }
+      .assistant-message {
+        margin-top: 30px;
+        max-width: 90%;
+        line-height: 1.8;
+      }
+      .chat-banner {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        flex-wrap: wrap;
+        border: 0.5px solid var(--color-border);
+        background: var(--color-surface);
+        padding: 8px 8px 8px 12px;
+        border-radius: 12px;
+        margin-bottom: 12px;
+      }
+      .chat-banner .copy {
+        flex: 1;
+        min-width: 140px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .chat-banner .btn {
+        height: 26px;
+        border-radius: 99px;
+        font-size: var(--text-ui-sm);
+      }
+      .composer {
+        padding: 12px;
+        border: 1px solid var(--color-border);
+        border-radius: 20px;
+        background: var(--color-input);
+      }
+      textarea {
+        width: 100%;
+        height: 76px;
+        resize: vertical;
+        background: transparent;
+        border: 0;
+        outline: 0;
+        color: var(--color-foreground);
+      }
+      textarea::placeholder {
+        color: var(--color-foreground-subtlest);
+      }
+      .composer .row {
+        gap: 6px;
+      }
+      .bottom-hint {
+        text-align: center;
+        color: var(--color-foreground-subtlest);
+        font-size: var(--text-ui-sm);
+        padding: 8px;
+      }
+      .overlay {
+        position: absolute;
+        inset: 0;
+        z-index: 5;
+        background: var(--color-background);
+        border: 1px solid var(--color-border);
+        border-radius: 12px;
+        overflow: auto;
+      }
+      .overlay-header {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        justify-content: space-between;
+        max-width: 1024px;
+        margin: 0 auto;
+        padding: 20px 24px 0;
+      }
+      .overlay-content {
+        max-width: 1024px;
+        margin: 0 auto;
+        padding: 36px 24px 48px;
+      }
+      .overlay-content > h1 {
+        font-size: var(--text-ui-settings-title);
+        line-height: 1.3;
+        margin-bottom: 8px;
+      }
+      .overlay-content > .muted {
+        margin-bottom: 28px;
+      }
+      .sku-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 16px;
+      }
+      .sku {
+        border: 1px solid var(--color-border);
+        border-radius: 12px;
+        background: var(--color-card);
+        padding: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+      }
+      .sku.selected {
+        border-color: var(--color-foreground);
+      }
+      .sku .btn {
+        width: 100%;
+        margin-top: 8px;
+      }
+      .sku-price {
+        font-size: var(--text-ui-xl);
+        font-weight: 600;
+      }
+      .detail-list {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .purchase-notes {
+        margin-top: 24px;
+        border-top: 1px solid var(--color-border);
+        padding-top: 20px;
+      }
+      .purchase-notes ul {
+        padding-left: 18px;
+        margin: 8px 0;
+      }
+      .confirm-card {
+        border: 1px solid var(--color-border);
+        border-radius: 12px;
+        padding: 24px;
+        background: var(--color-card);
+        max-width: 640px;
+        margin: 24px auto;
+      }
+      .summary-row {
+        display: flex;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 10px 0;
+        flex-wrap: wrap;
+      }
+      .demo-events {
+        margin: 24px auto 0;
+        max-width: 640px;
+        padding: 12px;
+        background: var(--color-surface);
+        border: 1px dashed var(--color-border-hover);
+        border-radius: 12px;
+      }
+      .result {
+        max-width: 640px;
+        margin: 24px auto;
+        text-align: center;
+        padding: 36px 24px;
+        border: 1px solid var(--color-border);
+        background: var(--color-card);
+        border-radius: 12px;
+      }
+      .result-icon {
+        width: 40px;
+        height: 40px;
+        display: grid;
+        place-items: center;
+        border-radius: 50%;
+        background: var(--color-success-surface);
+        color: var(--color-success);
+        margin: 0 auto 16px;
+      }
+      .result-icon svg {
+        width: 22px;
+        height: 22px;
+      }
+      .result h2 {
+        margin-bottom: 8px;
+      }
+      .result p {
+        margin-bottom: 20px;
+      }
+      .result .row {
+        justify-content: center;
+      }
+      .record {
+        border: 1px solid var(--color-border);
+        border-radius: 12px;
+        margin: 16px 0;
+        padding: 16px;
+        background: var(--color-card);
+      }
+      .empty {
+        padding: 56px 16px;
+        text-align: center;
+      }
+      .req-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 24px;
+      }
+      .req-card {
+        border: 1px solid var(--color-border);
+        padding: 20px;
+        border-radius: 12px;
+        background: var(--color-card);
+      }
+      .req-card ul {
+        padding-left: 18px;
+        margin-bottom: 0;
+      }
+      .req-card li + li {
+        margin-top: 8px;
+      }
+      .flow {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        margin-top: 16px;
+        flex-wrap: wrap;
+      }
+      .flow span {
+        padding: 8px 12px;
+        background: var(--color-surface);
+        border-radius: 8px;
+      }
+      .flow b {
+        font-weight: 400;
+        color: var(--color-foreground-subtle);
+      }
+      .toast {
+        position: fixed;
+        bottom: 28px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: var(--color-toast);
+        border: 1px solid var(--color-border);
+        border-radius: 16px;
+        padding: 12px 16px;
+        z-index: 20;
+        max-width: 90vw;
+        box-shadow: 0 4px 16px var(--color-border);
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .footer {
+        padding: 6px 16px 10px;
+        font-size: var(--text-ui-sm);
+        color: var(--color-foreground-subtle);
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .compact .shell {
+        grid-template-columns: 1fr;
+        height: 790px;
+        min-height: 0;
+      }
+      .compact .sidenav {
+        display: none;
+      }
+      .compact .mobile-top {
+        display: flex;
+      }
+      .compact .content {
+        padding: 16px;
+      }
+      .compact .content > h1 {
+        font-size: var(--text-ui-settings-title);
+      }
+      .compact .providers {
+        grid-template-columns: 56px minmax(0, 1fr);
+      }
+      .compact .provider-nav .label,
+      .compact .provider-nav .nav-group-title,
+      .compact .provider-nav .dot {
+        display: none;
+      }
+      .compact .provider-nav .nav-action {
+        padding: 0;
+        justify-content: center;
+      }
+      .compact .detail {
+        padding: 16px 12px 48px;
+      }
+      .compact .provider-header {
+        flex-wrap: wrap;
+      }
+      .compact .provider-header label {
+        font-size: var(--text-ui-sm);
+      }
+      .compact .plan-card > .row {
+        align-items: stretch;
+        flex-direction: column;
+      }
+      .compact .plan-actions {
+        justify-content: flex-start;
+      }
+      .compact .metrics {
+        grid-template-columns: 1fr;
+      }
+      .compact .pack-card > .row {
+        align-items: flex-start;
+        flex-wrap: wrap;
+      }
+      .compact .sku-grid,
+      .compact .req-grid {
+        grid-template-columns: 1fr;
+      }
+      .compact .overlay-content {
+        padding: 24px 16px;
+      }
+      .compact .overlay-header {
+        padding: 16px 12px 0;
+      }
+      .compact .chat-content {
+        padding: 16px 12px;
+      }
+      .compact .help {
+        display: none;
+      }
+      .compact .model {
+        padding: 10px 8px;
+        gap: 4px;
+      }
+      .compact .model .badge {
+        font-size: var(--text-ui-sm);
+      }
+      .compact textarea {
+        font-size: 16px;
+      }
+      .compact .description {
+        flex-wrap: wrap;
+      }
+      .compact .description > .muted {
+        width: 100%;
+      }
+      .compact .confirm-card {
+        padding: 16px;
+      }
+      .compact .bottom-hint {
+        font-size: var(--text-ui-sm);
+      }
+      @media (max-width: 1100px) and (min-width: 701px) {
+        .shell {
+          grid-template-columns: 68px minmax(0, 1fr);
+        }
+        .sidenav .label,
+        .sidenav .nav-group-title,
+        .profile .label,
+        .search {
+          display: none;
+        }
+        .sidenav .nav-action {
+          justify-content: center;
+          padding: 0;
+        }
+        .window-dots {
+          padding: 0;
+          justify-content: center;
+          gap: 4px;
+        }
+        .window-dots span {
+          width: 8px;
+          height: 8px;
+        }
+        .content {
+          padding: 40px 24px;
+        }
+        .providers {
+          grid-template-columns: 160px minmax(0, 1fr);
+        }
+      }
+      @media (max-width: 700px) {
+        .reviewbar {
+          gap: 8px;
+          padding: 8px;
+        }
+        .reviewbar .review-note {
+          width: 100%;
+        }
+        .shell {
+          grid-template-columns: 1fr;
+          height: calc(100vh - 180px);
+          min-height: 720px;
+        }
+        .sidenav {
+          display: none;
+        }
+        .mobile-top {
+          display: flex;
+        }
+        .content {
+          padding: 16px;
+        }
+        .content > h1 {
+          font-size: var(--text-ui-settings-title);
+        }
+        .providers {
+          grid-template-columns: 56px minmax(0, 1fr);
+        }
+        .provider-nav .label,
+        .provider-nav .nav-group-title,
+        .provider-nav .dot {
+          display: none;
+        }
+        .provider-nav .nav-action {
+          justify-content: center;
+          padding: 0;
+        }
+        .detail {
+          padding: 16px 12px 48px;
+        }
+        .provider-header {
+          flex-wrap: wrap;
+        }
+        .plan-card > .row {
+          flex-direction: column;
+          align-items: stretch;
+        }
+        .plan-actions {
+          justify-content: flex-start;
+        }
+        .metrics,
+        .sku-grid,
+        .req-grid {
+          grid-template-columns: 1fr;
+        }
+        .description,
+        .pack-card > .row {
+          flex-wrap: wrap;
+        }
+        .description > .muted {
+          width: 100%;
+        }
+        .overlay-content {
+          padding: 24px 16px;
+        }
+        .overlay-header {
+          padding: 16px 12px 0;
+        }
+        .chat-content {
+          padding: 16px 12px;
+        }
+        .help {
+          display: none;
+        }
+        .confirm-card {
+          padding: 16px;
+        }
+        textarea {
+          font-size: 16px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          transition: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header id="reviewbar" class="reviewbar" aria-label="原型评审控制"></header>
+    <div id="viewport" class="viewport"><div id="app" class="shell"></div></div>
+    <footer id="footer" class="footer"></footer>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <script>
+      "use strict";
+      // 所有数据均在本页内存中模拟。无请求、支付、认证或真实账户数据。
+      const ASSETS = {
+        zai: "data:image/png;base64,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",
+        bigmodel:
+          "data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTYiIGhlaWdodD0iMTYiIHZpZXdCb3g9IjAgMCAxNiAxNiIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KPGcgY2xpcC1wYXRoPSJ1cmwoI2NsaXAwXzQ5NjZfMTQxOTUpIj4KPHBhdGggZD0iTTguMDAzNTEgMC4xNDI1NzhMMTQuOTA4NCA4LjAxNDU4TDguMDAzNTEgMTUuODgzTDEuMTAyMTcgOC4wMTQ1OEw4LjAwMzUxIDAuMTQyNTc4WiIgZmlsbD0id2hpdGUiIHN0eWxlPSJmaWxsOndoaXRlO2ZpbGwtb3BhY2l0eToxOyIvPgo8cGF0aCBkPSJNMTQuOTA4NCA0LjA3ODU4VjguMDExMDJIMTMuODQxN0MxMy44NDE3IDguMDExMDIgMTEuNzAxMyA4LjEyMTI0IDkuODczNzIgNi4yNTgxM0M3Ljk2MDgzIDQuMzA2MTMgOC4wMDM1IDEuNzgxNjkgOC4wMDM1IDEuNzgxNjlWMC4xNDI1NzhMMTQuOTA4NCA0LjA3ODU4WiIgZmlsbD0idXJsKCNwYWludDBfbGluZWFyXzQ5NjZfMTQxOTUpIiBzdHlsZT0iIi8+CjxwYXRoIGQ9Ik0xLjEwMjE3IDQuMDc4NThWOC4wMTEwMkgyLjE2ODg0QzIuMTY4ODQgOC4wMTEwMiA0LjMwOTI4IDguMTIxMjQgNi4xMzY4NCA2LjI1ODEzQzguMDQ5NzMgNC4zMDYxMyA4LjAwNzA2IDEuNzgxNjkgOC4wMDcwNiAxLjc4MTY5VjAuMTQyNTc4TDEuMTAyMTcgNC4wNzg1OFoiIGZpbGw9InVybCgjcGFpbnQxX2xpbmVhcl80OTY2XzE0MTk1KSIgc3R5bGU9IiIvPgo8cGF0aCBkPSJNMS4xMDIxNyAxMS45NDc0VjguMDE0OTFIMi4xNjg4NEMyLjE2ODg0IDguMDE0OTEgNC4zMDkyOCA3LjkwNDY4IDYuMTM2ODQgOS43Njc3OUM4LjA0OTczIDExLjcxOTggOC4wMDcwNiAxNC4yNDQyIDguMDA3MDYgMTQuMjQ0MlYxNS44ODMzTDEuMTAyMTcgMTEuOTQ3NFoiIGZpbGw9InVybCgjcGFpbnQyX2xpbmVhcl80OTY2XzE0MTk1KSIgc3R5bGU9IiIvPgo8cGF0aCBkPSJNMTQuOTA4NCAxMS45NDc0VjguMDE0OTFIMTMuODQxN0MxMy44NDE3IDguMDE0OTEgMTEuNzAxMyA3LjkwNDY4IDkuODczNzIgOS43Njc3OUM3Ljk2MDgzIDExLjcxOTggOC4wMDM1IDE0LjI0NDIgOC4wMDM1IDE0LjI0NDJWMTUuODgzM0wxNC45MDg0IDExLjk0NzRaIiBmaWxsPSJ1cmwoI3BhaW50M19saW5lYXJfNDk2Nl8xNDE5NSkiIHN0eWxlPSIiLz4KPC9nPgo8ZGVmcz4KPGxpbmVhckdyYWRpZW50IGlkPSJwYWludDBfbGluZWFyXzQ5NjZfMTQxOTUiIHgxPSI4LjAwNDg0IiB5MT0iNC4wNzgzNCIgeDI9IjE0LjkwNzciIHkyPSI0LjA3ODM0IiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CjxzdG9wIHN0b3AtY29sb3I9IiM4QzhBRjQiIHN0eWxlPSJzdG9wLWNvbG9yOiM4QzhBRjQ7c3RvcC1jb2xvcjpjb2xvcihkaXNwbGF5LXAzIDAuNTQ5MCAwLjU0MTIgMC45NTY5KTtzdG9wLW9wYWNpdHk6MTsiLz4KPHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjMjU1NkQzIiBzdHlsZT0ic3RvcC1jb2xvcjojMjU1NkQzO3N0b3AtY29sb3I6Y29sb3IoZGlzcGxheS1wMyAwLjE0NTEgMC4zMzczIDAuODI3NSk7c3RvcC1vcGFjaXR5OjE7Ii8+CjwvbGluZWFyR3JhZGllbnQ+CjxsaW5lYXJHcmFkaWVudCBpZD0icGFpbnQxX2xpbmVhcl80OTY2XzE0MTk1IiB4MT0iMS4xMDIxNyIgeTE9IjQuMDc4MzQiIHgyPSI4LjAwNTAxIiB5Mj0iNC4wNzgzNCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgo8c3RvcCBzdG9wLWNvbG9yPSIjOEM4QUY0IiBzdHlsZT0ic3RvcC1jb2xvcjojOEM4QUY0O3N0b3AtY29sb3I6Y29sb3IoZGlzcGxheS1wMyAwLjU0OTAgMC41NDEyIDAuOTU2OSk7c3RvcC1vcGFjaXR5OjE7Ii8+CjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzI1NTZEMyIgc3R5bGU9InN0b3AtY29sb3I6IzI1NTZEMztzdG9wLWNvbG9yOmNvbG9yKGRpc3BsYXktcDMgMC4xNDUxIDAuMzM3MyAwLjgyNzUpO3N0b3Atb3BhY2l0eToxOyIvPgo8L2xpbmVhckdyYWRpZW50Pgo8bGluZWFyR3JhZGllbnQgaWQ9InBhaW50Ml9saW5lYXJfNDk2Nl8xNDE5NSIgeDE9IjEuMTAyMTciIHkxPSIxMS45NDc4IiB4Mj0iOC4wMDUwMSIgeTI9IjExLjk0NzgiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KPHN0b3Agc3RvcC1jb2xvcj0iIzMwOTFENiIgc3R5bGU9InN0b3AtY29sb3I6IzMwOTFENjtzdG9wLWNvbG9yOmNvbG9yKGRpc3BsYXktcDMgMC4xODgyIDAuNTY4NiAwLjgzOTIpO3N0b3Atb3BhY2l0eToxOyIvPgo8c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiM4OUEyRjQiIHN0eWxlPSJzdG9wLWNvbG9yOiM4OUEyRjQ7c3RvcC1jb2xvcjpjb2xvcihkaXNwbGF5LXAzIDAuNTM3MyAwLjYzNTMgMC45NTY5KTtzdG9wLW9wYWNpdHk6MTsiLz4KPC9saW5lYXJHcmFkaWVudD4KPGxpbmVhckdyYWRpZW50IGlkPSJwYWludDNfbGluZWFyXzQ5NjZfMTQxOTUiIHgxPSI4LjAwNDg0IiB5MT0iMTEuOTQ3OCIgeDI9IjE0LjkwNzciIHkyPSIxMS45NDc4IiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CjxzdG9wIHN0b3AtY29sb3I9IiMyMzYyRDIiIHN0eWxlPSJzdG9wLWNvbG9yOiMyMzYyRDI7c3RvcC1jb2xvcjpjb2xvcihkaXNwbGF5LXAzIDAuMTM3MyAwLjM4NDMgMC44MjM1KTtzdG9wLW9wYWNpdHk6MTsiLz4KPHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjODg5OEYzIiBzdHlsZT0ic3RvcC1jb2xvcjojODg5OEYzO3N0b3AtY29sb3I6Y29sb3IoZGlzcGxheS1wMyAwLjUzMzMgMC41OTYxIDAuOTUyOSk7c3RvcC1vcGFjaXR5OjE7Ii8+CjwvbGluZWFyR3JhZGllbnQ+CjxjbGlwUGF0aCBpZD0iY2xpcDBfNDk2Nl8xNDE5NSI+CjxyZWN0IHdpZHRoPSIxNiIgaGVpZ2h0PSIxNiIgZmlsbD0id2hpdGUiIHN0eWxlPSJmaWxsOndoaXRlO2ZpbGwtb3BhY2l0eToxOyIvPgo8L2NsaXBQYXRoPgo8L2RlZnM+Cjwvc3ZnPgo=",
+        start:
+          "data:image/png;base64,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",
+      };
+      const state = {
+        scene: "pack-new",
+        page: "settings",
+        original: false,
+        lang: "zh",
+        dark: false,
+        compact: false,
+        overlay: null,
+        stage: "select",
+        sku: 1,
+        method: "balance",
+        paid: false,
+        synced: false,
+        bannerDismissed: false,
+      };
+      const paths = {
+        back: "m12 19-7-7 7-7M5 12h14",
+        chevron: "m9 18 6-6-6-6",
+        down: "m6 9 6 6 6-6",
+        close: "M18 6 6 18M6 6l12 12",
+        plus: "M12 5v14M5 12h14",
+        search: "m21 21-4.3-4.3M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0",
+        refresh: "M20 7v5h-5M4 17v-5h5M6.1 7a7 7 0 0 1 11.5-2L20 8M4 16l2.4 3A7 7 0 0 0 18 17",
+        box: "M21 8l-9 5-9-5M12 22V12M3 7l9-5 9 5v10l-9 5-9-5Z",
+        sliders: "M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6",
+        palette:
+          "M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1.7-3c-.8-1.4.2-3 1.8-3H18a3 3 0 0 0 3-3 9 9 0 0 0-9-9Z",
+        globe:
+          "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M3 12h18M12 3a17 17 0 0 1 0 18 17 17 0 0 1 0-18",
+        monitor: "M3 4h18v13H3zM8 21h8M12 17v4",
+        keyboard: "M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10",
+        user: "M20 21v-2a6 6 0 0 0-6-6h-4a6 6 0 0 0-6 6v2M16 5a4 4 0 1 1-8 0 4 4 0 0 1 8 0",
+        brain:
+          "M12 3v18M12 5C8-1 3 5 5 8c-5 2-3 8 1 8 0 5 5 6 6 2M12 5c4-6 9 0 7 3 5 2 3 8-1 8 0 5-5 6-6 2",
+        bot: "M8 4h8M12 2v2M4 8h16v12H4zM8 12h.01M16 12h.01M9 16h6",
+        grid: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+        plug: "M12 22v-5M5 9h14v2a7 7 0 0 1-14 0ZM8 9V2M16 9V2",
+        terminal: "m4 5 6 7-6 7M12 19h8",
+        chart: "M3 3v18h18M7 16v-5M12 16V7M17 16v-9",
+        folder: "M3 5h6l2 2h10v13H3z",
+        info: "M12 16v-4M12 8h.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0",
+        help: "M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0",
+        check: "m5 12 4 4L19 6",
+        rocket: "m12 19 7-7c3-3 2-9 2-9s-6-1-9 2l-7 7 7 7ZM5 12H2l3-7h5M12 19v3l7-3v-5M5 19l-3 3",
+        arrow: "M12 19V5m-6 6 6-6 6 6",
+        clock: "M12 8v4l3 3M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0",
+        external: "M15 3h6v6M10 14 21 3M9 3H3v18h18v-6",
+        sun: "M12 3v1M12 20v1M3 12h1M20 12h1M5.6 5.6l.7.7M17.7 17.7l.7.7M5.6 18.4l.7-.7M17.7 6.3l.7-.7M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0",
+        moon: "M21 12.8A9 9 0 0 1 11.2 3 9 9 0 1 0 21 12.8",
+        history: "M3 12a9 9 0 1 0 2.6-6.4L3 8M3 3v5h5M12 7v5l3 2",
+        menu: "M4 6h16M4 12h16M4 18h16",
+      };
+      const icon = (name) =>
+        `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name] || paths.box}"/></svg>`;
+      const t = (zh, en) => (state.lang === "zh" ? zh : en);
+      const btn = (label, action, kind = "outline", ico = "", disabled = false) =>
+        `<button class="btn ${kind}" data-action="${action}" ${label ? "" : `aria-label="${{ theme: t("切换主题", "Toggle theme"), settings: t("模型设置", "Model settings"), retry: t("刷新", "Refresh"), back: t("返回", "Back"), close: t("关闭", "Close"), send: t("发送", "Send"), dismiss: t("关闭提示", "Dismiss notice"), placeholder: t("更多操作", "More actions"), "clear-toast": t("关闭提示", "Dismiss notice"), none: t("返回", "Back") }[action] || t("操作", "Action")}"`} ${disabled ? "disabled" : ""}>${ico ? icon(ico) : ""}${label}</button>`;
+      const scenes = {
+        active: ["正常 · 无加油包", "Active · no pack"],
+        "pack-new": ["已购 · 尚未使用", "Purchased · unused"],
+        "pack-tiny": ["已使用不足 1%", "Usage below 1%"],
+        low: ["套餐额度将尽", "Plan running low"],
+        empty: ["套餐额度耗尽", "Plan exhausted"],
+        using: ["正在使用加油包", "Using credits"],
+        expired: ["套餐到期 · 有历史包", "Plan expired"],
+        trial: ["仅试用套餐", "Trial only"],
+        team: ["仅团队套餐", "Team only"],
+        unbound: ["未绑定账号", "Not connected"],
+        error: ["余额查询失败", "Balance unavailable"],
+        capped: ["当月已购 3 次", "Monthly limit reached"],
+        concurrent: ["并发限制", "Concurrency limit"],
+        mcp: ["MCP 配额耗尽", "MCP limit"],
+      };
+      function flags() {
+        return {
+          eligible: !["expired", "trial", "team", "unbound"].includes(state.scene),
+          hasPack:
+            ["using", "expired", "pack-new", "pack-tiny"].includes(state.scene) || state.synced,
+          unbound: state.scene === "unbound",
+          expired: state.scene === "expired",
+          team: state.scene === "team",
+          trial: state.scene === "trial",
+          error: state.scene === "error",
+          capped: state.scene === "capped",
+        };
+      }
+      function toolbar() {
+        document.getElementById("reviewbar").innerHTML =
+          `<div><strong>ZCode · ${t("加油包原型", "Credits Pack prototype")}</strong><div class="review-note">${t("评审演示 · 所有数据均为模拟", "Review only · all data is simulated")}</div></div><div class="segment"><button data-action="settings" class="${state.page === "settings" ? "active" : ""}">${t("模型设置", "Model settings")}</button><button data-action="chat" class="${state.page === "chat" ? "active" : ""}">${t("对话入口", "Conversation")}</button></div><label>${t("场景", "Scenario")}<select id="scene">${Object.entries(
+            scenes,
+          )
+            .map(
+              ([key, names]) =>
+                `<option value="${key}" ${key === state.scene ? "selected" : ""}>${names[state.lang === "zh" ? 0 : 1]}</option>`,
+            )
+            .join(
+              "",
+            )}</select></label><label><input id="original" type="checkbox" ${state.original ? "checked" : ""}>${t("隐藏新增内容", "Hide additions")}</label><div class="grow"></div>${btn(t("需求与待定项", "Requirements"), "requirements", "ghost", "info")}${btn(state.lang === "zh" ? "EN" : "中文", "language", "ghost")}${btn("", "theme", "ghost icon", state.dark ? "sun" : "moon")}${btn(state.compact ? t("桌面", "Desktop") : t("手机", "Mobile"), "device", "outline", state.compact ? "monitor" : "box")}`;
+        document.getElementById("viewport").className =
+          "viewport" + (state.compact ? " compact" : "");
+        document.documentElement.lang = state.lang === "zh" ? "zh-CN" : "en";
+        document.documentElement.className = state.dark ? "theme-zai-dark" : "theme-zai-light";
+        document.getElementById("footer").innerHTML =
+          `<span>${t("样式来源：ZCode 设置 / 套餐卡 / 对话提示 / 整页购买容器", "Visual source: ZCode settings / plan cards / quota banner / purchase shell")}</span><span>${state.original ? t("当前显示现有结构，无加油包扩展", "Showing existing structure only") : t("新增内容为待评审方案；价格、有效期及购买承载待确认", "Proposed additions; pricing, validity and purchase host are unconfirmed")}</span>`;
+      }
+      function navItem(name, en, ico, action = "", active = false) {
+        return `<button class="nav-action ${active ? "active" : ""}" data-action="${action || "placeholder"}" title="${t(name, en)}">${icon(ico)}<span class="label">${t(name, en)}</span></button>`;
+      }
+      function sidebar() {
+        return `<aside class="sidenav"><div class="window-dots" aria-hidden="true"><span></span><span></span><span></span></div>${navItem(state.page === "settings" ? "返回工作区" : "新建任务", state.page === "settings" ? "Back to workspace" : "New task", state.page === "settings" ? "back" : "plus", "chat")}<div class="search row">${icon("search")}<span class="label">${t(state.page === "settings" ? "搜索设置" : "搜索任务", state.page === "settings" ? "Search settings" : "Search tasks")}</span></div><div class="nav-list">${state.page === "settings" ? `<div class="nav-group-title">${t("基础设置", "General")}</div>${navItem("常规", "General", "sliders")}${navItem("外观", "Appearance", "palette")}${navItem("模型设置", "Model settings", "box", "settings", true)}${navItem("浏览器控制", "Browser control", "globe")}${navItem("电脑控制", "Computer use", "monitor")}${navItem("远程设备", "Remote devices", "monitor")}${navItem("键盘快捷键", "Keyboard shortcuts", "keyboard")}<div class="nav-group-title">${t("Agent 能力", "Agent capabilities")}</div>${navItem("个性化", "Personalization", "user")}${navItem("行为与工具", "Behavior and tools", "sliders")}${navItem("记忆", "Memory", "brain")}${navItem("子智能体", "Subagents", "bot")}${navItem("插件", "Plugins", "grid")}${navItem("MCP 服务器", "MCP servers", "plug")}${navItem("技能", "Skills", "rocket")}${navItem("命令", "Commands", "terminal")}<div class="nav-group-title">${t("数据与统计", "Data and statistics")}</div>${navItem("使用统计", "Usage", "chart")}` : `${navItem("自动化", "Automations", "clock")}${navItem("插件市场", "Plugin marketplace", "grid")}<div class="nav-group-title">${t("任务列表", "Tasks")}</div>${navItem("示例项目", "Example project", "folder")}<div class="nav-action active"><span class="label">${t("优化页面交互", "Refine page interactions")}</span></div>`}</div><div class="profile"><span class="avatar">Z</span><span class="grow label">${t("演示账户", "Demo account")}</span>${btn("", "settings", "ghost icon", "sliders")}</div></aside>`;
+      }
+      function metric(label, percentage, time, color) {
+        return `<div class="metric"><span>${label}</span><div class="value"><span class="number">${percentage}%</span><span class="muted small">${time}</span></div><div class="bar" style="--pct:${percentage}%;--bar-color:var(--color-usage-chart-${color})"><span></span></div></div>`;
+      }
+      function buyButton() {
+        const f = flags();
+        return !state.original && f.eligible
+          ? btn(t("立即购买", "Buy now"), "buy", "outline", "", f.capped)
+          : "";
+      }
+      function plan() {
+        const f = flags();
+        if (f.unbound)
+          return `<div class="plan-card"><h3>Coding Plan</h3><p class="muted meta">${t("绑定 Z.ai 账号，查看已有的个人套餐。", "Connect your Z.ai account to view your personal plan.")}</p><div style="margin-top:16px">${btn(t("绑定 Z.ai", "Connect Z.ai"), "connect", "", "user")}</div></div>`;
+        const five = ["empty", "using"].includes(state.scene) ? 0 : state.scene === "low" ? 4 : 68;
+        const week = state.scene === "empty" ? 0 : state.scene === "using" ? 38 : 72;
+        return `<section class="plan-card"><div class="row between wrap"><div class="grow"><h3>${f.team ? "Team" : f.trial ? "Trial" : "Pro"} ${f.expired ? `<span class="badge warning">${t("已到期", "Expired")}</span>` : ""}</h3><div class="plan-meta muted"><span>${t(f.expired ? "已于 2026/11/28 到期" : f.trial ? "试用中" : "2026/12/30 续订", f.expired ? "Expired Nov 28, 2026" : f.trial ? "Trial active" : "Renews Dec 30, 2026")}</span><span>·</span><button class="link" data-action="manage">${t("管理", "Manage")}</button><span>·</span><button class="link" data-action="placeholder">${t("解绑", "Disconnect")}</button></div></div><div class="plan-actions">${btn(t(f.expired ? "续订" : "升级", f.expired ? "Renew" : "Upgrade"), "upgrade", "", "rocket")}</div></div>${!f.expired ? `<div class="line"></div><span>${t("额度", "Quota")}</span><div class="metrics">${metric(t("5 小时剩余", "5-hour remaining"), five, t("16:30 重置", "Resets 16:30"), 1)}${metric(t("每周剩余", "Weekly remaining"), week, t("12/06 重置", "Resets Dec 06"), 2)}</div>` : ""}</section>`;
+      }
+      function packRemainingPercent() {
+        return state.scene === "pack-new" ? 100 : state.scene === "pack-tiny" ? 99.6 : 68;
+      }
+      function packUsage() {
+        // 接口给的是剩余比例。展示已使用时必须换算，不能只替换文案。
+        const used = Math.max(0, Math.min(100, 100 - packRemainingPercent()));
+        return used > 0 && used < 1 ? 1 : Math.round(used);
+      }
+      function pack() {
+        if (state.original) return "";
+        const f = flags();
+        if (f.unbound || f.team)
+          return f.team
+            ? `<div class="notice" style="margin-top:16px">${icon("info")}<span class="muted">${t("加油包仅适用于有效的个人付费 Coding Plan。", "Credits packs require an active personal paid Coding Plan.")}</span></div>`
+            : "";
+        const used = packUsage();
+        const help = `<span class="pack-help"><button class="pack-info-trigger" data-action="pack-info" aria-label="${t("加油包使用说明", "Credits usage information")}" aria-expanded="false" aria-controls="pack-tooltip">${icon("info")}</button><span id="pack-tooltip" class="pack-tooltip" role="region" aria-label="${t("加油包使用说明", "Credits usage information")}" hidden>${t("套餐额度（5小时/周）耗尽后，将自动使用加油包额度。默认优先使用即将过期的加油包。详情查看", "Credits are used automatically once your 5-hour or weekly plan quota runs out. Packs expiring first are used first. Learn more:")} <a href="https://docs.bigmodel.cn/cn/coding-plan/credits-pack" target="_blank" rel="noopener noreferrer">${t("加油包使用规则", "Credits pack usage rules")}</a></span></span>`;
+        let body;
+        if (f.expired)
+          body = `<p class="muted meta">${t("套餐已到期。已有加油包暂不可用，续订后可继续使用未到期额度。", "Your plan has expired. Renew to use credits that have not expired.")}</p>`;
+        else if (f.trial)
+          body = `<p class="muted meta">${t("当前为试用套餐，开通个人付费套餐后可增购。", "Upgrade to a personal paid plan to buy credits.")}</p>`;
+        else if (f.error)
+          body = `<div class="row between meta"><span class="muted">${t("暂时无法读取加油包余额", "Credits balance is currently unavailable")}</span>${btn(t("重试", "Retry"), "retry", "ghost", "refresh")}</div>`;
+        else if (f.hasPack)
+          body = `<div class="pack-summary"><strong>${used}%</strong><span class="muted">${t("已使用", "used")}</span></div><div class="bar" role="progressbar" aria-label="${t("加油包已使用", "Credits used")}" aria-valuenow="${used}" aria-valuemin="0" aria-valuemax="100" style="--pct:${used}%;--bar-color:var(--color-usage-chart-3)"><span></span></div><p class="muted pack-expiry">${t("到期时间：2026/12/15 23:59:59（北京时间）", "Expires: Dec 15, 2026 23:59:59 (Beijing time)")}</p>`;
+        else
+          body = `<p class="muted meta">${t("暂无可用加油包", "No active credits packs")}</p><p class="small muted meta">${t("套餐额度不足时，可增购加油包继续使用。", "Buy additional credits when your plan quota runs out.")}</p>`;
+        return `<section class="pack-card"><div class="pack-header"><div class="row"><h3>${t("加油包", "Credits packs")}</h3>${help}</div><div class="pack-actions">${btn(t("已购记录", "Purchase history"), "history", "ghost")}${buyButton()}</div></div>${body}${f.capped ? `<p class="small muted meta">${t("本月已购 3 次，请于下个北京时间自然月再购买。", "Monthly purchase limit reached (3). Available again next calendar month, Beijing time.")}</p>` : ""}</section>`;
+      }
+      function modelList() {
+        return `<div class="models"><div class="row between"><span class="muted">${t("模型列表", "Models")}</span>${btn(t("添加模型", "Add model"), "placeholder", "secondary", "plus")}</div><div class="model-list">${["GLM-5.4", "GLM-5.3", "GLM-5.3-Flash"].map((m, i) => `<div class="model"><span class="grow">${m}</span><span class="badge muted">1M</span>${i !== 1 ? `<span class="badge muted">${t("视觉", "Vision")}</span>` : ""}${icon("plug")}<span class="switch" aria-hidden="true"></span></div>`).join("")}</div></div>`;
+      }
+      function settings() {
+        return `<main class="work"><div class="mobile-top row between" style="padding:12px">${btn(t("工作区", "Workspace"), "chat", "ghost", "back")}<span>ZCode</span>${btn("", "requirements", "ghost icon", "info")}</div><button class="btn ghost icon help" data-action="requirements" aria-label="${t("原型说明", "Prototype details")}">${icon("help")}</button><div class="content"><h1>${t("模型设置", "Model settings")}</h1><div class="description row between"><p class="muted grow">${t("管理自定义模型供应商，配置后可在聊天时选择使用。", "Manage model providers and choose their models in chat.")}</p>${btn("", "retry", "outline icon", "refresh")}${btn(t("添加供应商", "Add provider"), "placeholder", "", "plus")}</div><div class="providers"><nav class="provider-nav" aria-label="${t("模型供应商", "Model providers")}"><div class="nav-group-title">${t("智谱", "Zhipu")}</div><button class="nav-action" data-action="placeholder" title="BigModel"><img src="${ASSETS.bigmodel}" alt=""><span class="label">BigModel</span><span class="dot"></span></button><button class="nav-action active" data-action="settings" title="Z.ai"><img src="${ASSETS.zai}" alt=""><span class="label">Z.ai</span><span class="dot"></span></button><button class="nav-action" data-action="placeholder" title="Start Plan"><img src="${ASSETS.start}" alt=""><span class="label">Start Plan</span></button><div class="nav-group-title">${t("自定义供应商", "Custom providers")}</div>${navItem("示例供应商", "Example provider", "box")}</nav><div class="detail"><div class="provider-header row between"><div class="row"><img src="${ASSETS.zai}" alt=""><h3>Z.ai</h3></div><label class="row muted">${t("连接方式", "Connection")}<select id="connection" aria-label="${t("连接方式", "Connection")}"><option>${t(flags().team ? "团队套餐" : "个人套餐", flags().team ? "Team plan" : "Personal plan")}</option></select></label></div>${plan()}${pack()}${modelList()}</div></div></div></main>`;
+      }
+      function banner() {
+        if (state.bannerDismissed) return "";
+        const f = flags();
+        let text = "",
+          action = "",
+          label = "";
+        if (state.scene === "low") {
+          text = t("Coding Plan 套餐额度即将用尽。", "Your Coding Plan quota is running low.");
+          action = "buy";
+          label = t("购买加油包", "Buy credits");
+        }
+        if (state.scene === "empty") {
+          text = t(
+            "Coding Plan 套餐额度已用尽。可购买加油包，或等待额度重置。",
+            "Your plan quota is exhausted. Buy credits or wait for the reset.",
+          );
+          action = "buy";
+          label = t("购买加油包", "Buy credits");
+        }
+        if (state.scene === "using" || state.synced) {
+          text = t(
+            "套餐额度已用尽，正在自动使用加油包。",
+            "Your plan quota is exhausted. Credits are being used automatically.",
+          );
+          action = "settings";
+          label = t("查看额度", "View balance");
+        }
+        if (f.expired) {
+          text = t(
+            "个人套餐已到期，加油包暂不可用。",
+            "Your personal plan has expired. Credits are currently unavailable.",
+          );
+          action = "upgrade";
+          label = t("续订套餐", "Renew plan");
+        }
+        if (state.scene === "concurrent") {
+          text = t(
+            "已达到当前并发上限，请等待正在进行的任务完成。",
+            "Concurrency limit reached. Wait for an ongoing task to finish.",
+          );
+        }
+        if (state.scene === "mcp") {
+          text = t(
+            "MCP 配额已用尽，请等待该配额重置。",
+            "MCP quota is exhausted. Wait for this quota to reset.",
+          );
+        }
+        if (!text) return "";
+        if (state.original && ["empty", "using"].includes(state.scene)) {
+          text = t("Coding Plan 套餐额度已用尽。", "Your Coding Plan quota is exhausted.");
+          action = "upgrade";
+          label = t("升级", "Upgrade");
+        }
+        return `<div class="chat-banner"> <div class="copy">${icon("info")}<span>${text}</span></div>${action && (!state.original || action !== "buy") ? btn(label, action, "outline") : ""}${["low", "empty"].includes(state.scene) && !(state.original && action === "upgrade") ? btn(t("升级", "Upgrade"), "upgrade", "", "rocket") : ""}${btn("", "dismiss", "ghost icon", "close")}</div>`;
+      }
+      function chat() {
+        return `<main class="work"><div class="chat-content"><div class="chat-header row between"><div class="row">${btn("", "settings", "ghost icon", "back")}<span>${t("优化页面交互", "Refine page interactions")}</span></div>${btn("", "requirements", "ghost icon", "help")}</div><div class="messages"><div class="user-message">${t("请帮我优化这个页面的交互。", "Please refine the interactions on this page.")}</div><div class="assistant-message"><div class="row" style="margin-bottom:12px"><span class="avatar">Z</span><strong>ZCode</strong></div>${t("我会先检查现有页面，再整理交互状态和修改范围。", "I will first inspect the current page, then outline the interaction states and the scope of the changes.")}</div></div>${banner()}<div class="composer"><textarea aria-label="${t("消息输入", "Message input")}" placeholder="${t("向 ZCode 提问，使用 @ 添加上下文，使用 / 选择命令或能力", "Ask ZCode, use @ for context or / for commands")}" ${["empty", "expired", "concurrent", "mcp"].includes(state.scene) && !state.synced ? "disabled" : ""}></textarea><div class="row between"><div class="row">${btn("", "placeholder", "ghost icon", "plus")}<span class="small muted">${t("完全访问", "Full access")}</span></div><div class="row"><button class="link small" data-action="settings">GLM-5.4 ${icon("down")}</button>${btn("", "send", "", "arrow", ["empty", "expired", "concurrent", "mcp"].includes(state.scene) && !state.synced)}</div></div></div><div class="bottom-hint">${t("ZCode 可能会犯错，请检查重要信息。", "ZCode can make mistakes. Check important information.")}</div></div></main>`;
+      }
+      function overlayHeader(title, back = true) {
+        return `<header class="overlay-header"><div class="row">${back ? btn("", "back", "ghost icon", "back") : btn("", "none", "ghost icon", "back", true)}<h3>${title}</h3></div>${btn("", "close", "ghost icon", "close")}</header>`;
+      }
+      function purchase() {
+        let content = "";
+        const skuNames = [
+          t("小份加油包", "Small pack"),
+          t("标准加油包", "Standard pack"),
+          t("大份加油包", "Large pack"),
+        ];
+        if (state.stage === "select")
+          content = `<h1>${t("选择加油包", "Choose a credits pack")}</h1><p class="muted">${t("补充个人 Coding Plan 额度，套餐额度不足时自动使用。", "Add credits to your personal Coding Plan. Used automatically when plan quota runs out.")}</p><div class="sku-grid">${skuNames.map((name, i) => `<div class="sku ${state.sku === i ? "selected" : ""}"><h3>${name}</h3><div><div class="sku-price">${t("价格待发布", "Price pending")}</div><span class="small muted">${t("最终以商品页报价为准", "Final price is provided by the product page")}</span></div><div class="detail-list muted"><span>${t("额度：待发布", "Credits: pending")}</span><span>${t("有效期：待发布", "Validity: pending")}</span></div>${btn(t("选择", "Select"), `sku-${i}`, state.sku === i ? "" : "outline")}</div>`).join("")}</div><div class="purchase-notes muted"><p>${t("购买须知", "Before you buy")}</p><ul><li>${t("仅限有效个人付费套餐；按北京时间自然月最多购买 3 次。", "An active personal paid plan is required. Up to 3 purchases per calendar month, Beijing time.")}</li><li>${t("套餐额度耗尽后自动使用，优先使用先到期的加油包。", "Automatically used after plan quota runs out, earliest expiry first.")}</li><li>${t("不会重置套餐额度或提高并发限制。", "Does not reset your plan quota or increase concurrency.")}</li></ul></div>`;
+        if (state.stage === "confirm")
+          content = `<h1>${t("确认购买", "Review purchase")}</h1><p class="muted">${t("确认商品与结算信息后继续。", "Review the product and payment details before continuing.")}</p><div class="confirm-card"><h3>${skuNames[state.sku]}</h3><div class="line"></div><div class="summary-row"><span class="muted">${t("数量", "Quantity")}</span><strong>1</strong></div><div class="summary-row"><span class="muted">${t("商品价格 / 有效期", "Price / validity")}</span><span>${t("待发布", "Pending")}</span></div><div class="summary-row"><span class="muted">${t("余额抵扣", "Balance applied")}</span><span>${t("赠送余额 → 现金余额", "Gift balance → cash balance")}</span></div><div class="summary-row"><span class="muted">${t("应付金额", "Amount due")}</span><span>${t("以服务端最新报价为准", "From the latest server quote")}</span></div><div class="line"></div>${state.method === "third" ? `<p style="margin-bottom:12px">${t("支付方式", "Payment method")}</p><div class="row"><label class="row"><input type="radio" name="pay" checked>Stripe</label><label class="row"><input type="radio" name="pay">PayPal</label></div><p class="muted small" style="margin-top:12px">${t("税费和第三方应付金额由报价提供。", "Tax and third-party payment amounts come from the quote.")}</p>` : `<p class="muted">${t("余额足够时直接支付，无需绑定银行卡或 PayPal。", "When your balance covers the total, no card or PayPal setup is required.")}</p>`}<div style="margin-top:24px">${btn(t("确认购买", "Confirm purchase"), "submit")}</div></div><div class="demo-events"><div class="row wrap"><span class="small muted">${t("演示报价场景（评审工具）", "Simulated quote (review control)")}</span>${btn(t("余额足够", "Balance covers total"), "balance", state.method === "balance" ? "secondary" : "outline")}${btn(t("需要第三方支付", "Third-party payment needed"), "third", state.method === "third" ? "secondary" : "outline")}</div></div>`;
+        if (state.stage === "pending")
+          content = `<div class="result"><div class="result-icon">${icon("clock")}</div><h2>${t("等待支付结果", "Waiting for payment")}</h2><p class="muted">${t("订单尚未确认支付成功。加油包余额暂不改变。", "Payment has not been confirmed. Your credits balance has not changed.")}</p>${btn(t("查看支付状态", "Check payment status"), "poll", "outline", "refresh")}</div><div class="demo-events"><p class="small muted" style="margin-bottom:10px">${t("模拟服务端支付事件（不会扣费）", "Simulate a payment event (no charge)")}</p><div class="row wrap">${btn(t("支付成功", "Payment succeeded"), "paid")}${btn(t("支付失败", "Payment failed"), "failed", "outline")}${btn(t("取消支付", "Cancel payment"), "cancel", "outline")}</div></div>`;
+        if (state.stage === "sync")
+          content = `<div class="result"><div class="result-icon">${icon("check")}</div><h2>${t("支付成功，额度同步中", "Payment received. Syncing credits.")}</h2><p class="muted">${t("请勿重复购买。收到最新余额前，不将加油包标记为可用。", "Please do not purchase again. Credits become available after the updated balance is received.")}</p><div class="row wrap">${btn(t("刷新额度", "Refresh balance"), "poll", "outline", "refresh")}${btn(t("返回原页面", "Return"), "close")}</div></div><div class="demo-events"><p class="small muted" style="margin-bottom:10px">${t("模拟权益事件（评审工具）", "Simulate an entitlement event (review control)")}</p>${btn(t("余额查询已返回新额度", "New balance received"), "synced")}</div>`;
+        if (state.stage === "done")
+          content = `<div class="result"><div class="result-icon">${icon("check")}</div><h2>${t("加油包已到账", "Credits are ready")}</h2><p class="muted">${t("已收到最新余额。套餐额度不足时会自动使用。", "The updated balance has been received. Credits will be used automatically when needed.")}</p><div class="row wrap">${btn(t("返回原页面", "Return"), "close")}${btn(t("查看记录", "View history"), "history", "outline")}</div></div>`;
+        if (state.stage === "failed" || state.stage === "cancelled")
+          content = `<div class="result"><div class="result-icon">${icon("info")}</div><h2>${state.stage === "failed" ? t("支付失败", "Payment failed") : t("支付已取消", "Payment cancelled")}</h2><p class="muted">${t("该订单未计入成功购买次数，加油包余额未改变。", "This order does not count toward the purchase limit. Your balance has not changed.")}</p><div class="row wrap">${btn(t("重新选择", "Choose again"), "choose")}${btn(t("返回原页面", "Return"), "close", "outline")}</div></div>`;
+        return `<section class="overlay" aria-label="${t("购买加油包", "Buy credits")}">${overlayHeader(t("购买加油包", "Buy credits"), ["select", "confirm"].includes(state.stage))}<div class="overlay-content">${content}</div></section>`;
+      }
+      function history() {
+        const f = flags();
+        return `<section class="overlay">${overlayHeader(t("加油包购买记录", "Credits purchase history"))}<div class="overlay-content"><h1>${t("购买记录", "Purchase history")}</h1><p class="muted">${t("无可用加油包或套餐到期后，仍可查看历史记录。", "History remains available when no credits are active or your plan expires.")}</p>${f.hasPack || state.paid ? `<div class="record"><div class="row between wrap"><h3>${t("标准加油包", "Standard pack")}</h3><span class="badge ${f.expired ? "warning" : "success"}">${f.expired ? t("套餐到期 · 暂不可用", "Plan expired · unavailable") : state.paid && !state.synced ? t("已支付 · 同步中", "Paid · syncing") : t("有效", "Active")}</span></div><div class="line"></div><div class="summary-row"><span class="muted">${t("购买时间", "Purchased")}</span><span>2026/11/30 10:30:00</span></div><div class="summary-row"><span class="muted">${t("到期时间", "Expires")}</span><span>${state.paid && !state.synced ? "—" : "2026/12/15 23:59:59"}</span></div><div class="summary-row"><span class="muted">${t("剩余额度", "Remaining")}</span><span>${state.paid && !state.synced ? "—" : `${packRemainingPercent()}%`} ${t("（演示值）", "(sample)")}</span></div></div>` : `<div class="empty muted">${icon("history")}<p style="margin-top:12px">${t("暂无购买记录", "No purchase history")}</p></div>`}</div></section>`;
+      }
+      function requirements() {
+        return `<section class="overlay">${overlayHeader(t("需求梳理与待定项", "Requirements and open questions"))}<div class="overlay-content"><h1>${t("已有订阅的增购能力", "Additional credits for an existing plan")}</h1><p class="muted">${t("调研截至 2026/11/30。本稿是产品评审方案，未接入真实服务。", "Research as of Nov 30, 2026. This is a review prototype with no live services.")}</p><div class="req-grid"><div class="req-card"><h3>${t("已确认的产品规则", "Confirmed product rules")}</h3><ul><li>${t("有效个人付费 V1/V2/V3 可购买；试用、仅团队不可购买。", "Active personal paid V1/V2/V3 plans are eligible; trial-only and team-only are not.")}</li><li>${t("5 小时或周额度耗尽后自动使用，先到期先用。", "Used automatically after the 5-hour or weekly quota runs out, earliest expiry first.")}</li><li>${t("不重置套餐、不提高并发，不承诺覆盖 MCP 独立限制。", "Does not reset quota, increase concurrency, or promise additional MCP quota.")}</li><li>${t("套餐到期暂停使用；购买记录保留。", "Usage pauses when the plan expires; history remains accessible.")}</li><li>${t("每个北京时间自然月最多成功购买 3 次。", "Up to 3 successful purchases each calendar month, Beijing time.")}</li><li>${t("先赠送余额，再现金余额，最后第三方支付。", "Gift balance first, then cash balance, then third-party payment.")}</li></ul></div><div class="req-card"><h3>${t("仍需确认", "Open questions")}</h3><ul><li>${t("海外 SKU、正式价格、额度、有效期。", "Final overseas SKUs, prices, amounts and validity.")}</li><li>${t("购买页最终承载方式，以及原生余额是否纳入首期。", "Purchase page host and whether native balances are in the first release.")}</li><li>${t("赠送包是否计入月限额；海外退款与部分退款规则。", "Whether gifted packs count toward the monthly limit; overseas refunds and partial refunds.")}</li><li>${t("低额度提示阈值、频率与权益刷新时效。", "Low-quota threshold, notification frequency and balance refresh timing.")}</li></ul></div></div><div class="req-card" style="margin-top:24px"><h3>${t("支付与权益是两次确认", "Payment and entitlement are separate confirmations")}</h3><div class="flow"><span>${t("选择加油包", "Choose a pack")}</span><b>→</b><span>${t("确认报价", "Review quote")}</span><b>→</b><span>${t("等待支付结果", "Wait for payment")}</span><b>→</b><span>${t("已支付 / 同步中", "Paid / syncing")}</span><b>→</b><span>${t("新余额已确认", "New balance confirmed")}</span></div><p class="muted small" style="margin-top:12px">${t("不以关闭页面或等待固定时间判定成功，不自动重发之前的消息。", "Closing the page or waiting does not establish success. Previous messages are not resent automatically.")}</p></div><div class="req-card" style="margin-top:24px"><h3>${t("完全沿用现有 ZCode 视觉", "Based on existing ZCode UI")}</h3><p class="muted" style="margin-top:8px">${t("设置侧栏与供应商分栏 → 现有 SettingsPage / SectionLayout；套餐与进度条 → StatusCards；对话提示 → ConversationQuotaBanner；整页返回和关闭 → EmbeddedWebsiteHeader。顶部控制区和事件按钮仅供评审。", "Settings navigation and provider split → SettingsPage / SectionLayout; plan cards and progress bars → StatusCards; quota notice → ConversationQuotaBanner; page navigation → EmbeddedWebsiteHeader. Top controls and event buttons are review tools only.")}</p></div></div></section>`;
+      }
+      function render() {
+        toolbar();
+        document.getElementById("app").innerHTML =
+          sidebar() +
+          (state.page === "settings" ? settings() : chat()) +
+          (state.overlay === "purchase"
+            ? purchase()
+            : state.overlay === "history"
+              ? history()
+              : state.overlay === "requirements"
+                ? requirements()
+                : "");
+      }
+      function toast(text) {
+        document.getElementById("toast").innerHTML =
+          `<div class="toast"><span>${text}</span>${btn("", "clear-toast", "ghost icon", "close")}</div>`;
+      }
+      document.addEventListener("change", (event) => {
+        if (event.target.id === "scene") {
+          state.scene = event.target.value;
+          state.paid = false;
+          state.synced = false;
+          state.overlay = null;
+          state.bannerDismissed = false;
+        } else if (event.target.id === "original") {
+          state.original = event.target.checked;
+          state.overlay = null;
+        }
+        render();
+      });
+      function setPackHelp(open) {
+        const help = document.querySelector(".pack-help");
+        if (!help || (open && help.hasAttribute("data-dismissed"))) return;
+        help.querySelector(".pack-tooltip").hidden = !open;
+        help.querySelector(".pack-info-trigger").setAttribute("aria-expanded", String(open));
+        if (!open) help.removeAttribute("data-pinned");
+      }
+      document.addEventListener("pointerover", (event) => {
+        if (event.target.closest(".pack-help")) setPackHelp(true);
+      });
+      document.addEventListener("pointerout", (event) => {
+        const help = event.target.closest(".pack-help");
+        if (help && !help.contains(event.relatedTarget)) help.removeAttribute("data-dismissed");
+        if (
+          help &&
+          !help.contains(event.relatedTarget) &&
+          !help.hasAttribute("data-pinned") &&
+          !help.contains(document.activeElement)
+        )
+          setPackHelp(false);
+      });
+      document.addEventListener("focusin", (event) => {
+        if (event.target.closest(".pack-help")) setPackHelp(true);
+      });
+      document.addEventListener("focusout", (event) => {
+        const help = event.target.closest(".pack-help");
+        if (help && !help.contains(event.relatedTarget) && !help.hasAttribute("data-pinned"))
+          setPackHelp(false);
+      });
+      document.addEventListener("click", (event) => {
+        if (!event.target.closest(".pack-help")) setPackHelp(false);
+        const target = event.target.closest("[data-action]");
+        if (!target || target.disabled) return;
+        const action = target.dataset.action;
+        if (action === "pack-info") {
+          const help = target.closest(".pack-help");
+          const pinned = help.hasAttribute("data-pinned");
+          help.removeAttribute("data-dismissed");
+          setPackHelp(!pinned);
+          if (!pinned) help.setAttribute("data-pinned", "");
+          else help.setAttribute("data-dismissed", "");
+          return;
+        }
+        if (action === "settings" || action === "chat") {
+          state.page = action;
+          state.overlay = null;
+        } else if (action === "requirements" || action === "history") {
+          state.overlay = action;
+        } else if (action === "theme") state.dark = !state.dark;
+        else if (action === "language") state.lang = state.lang === "zh" ? "en" : "zh";
+        else if (action === "device") state.compact = !state.compact;
+        else if (action === "buy") {
+          if (!flags().eligible || flags().capped || state.original) return;
+          state.overlay = "purchase";
+          state.stage = state.paid && !state.synced ? "sync" : "select";
+        } else if (action.startsWith("sku-")) {
+          state.sku = Number(action.slice(4));
+          state.stage = "confirm";
+        } else if (action === "balance" || action === "third") state.method = action;
+        else if (action === "submit") state.stage = "pending";
+        else if (action === "paid") {
+          state.paid = true;
+          state.stage = "sync";
+        } else if (action === "synced") {
+          state.synced = true;
+          state.stage = "done";
+        } else if (action === "failed") state.stage = "failed";
+        else if (action === "cancel") state.stage = "cancelled";
+        else if (action === "choose") state.stage = "select";
+        else if (action === "close") {
+          state.overlay = null;
+          if (state.synced) state.scene = "using";
+        } else if (action === "back") {
+          if (state.overlay === "purchase" && state.stage === "confirm") state.stage = "select";
+          else state.overlay = null;
+        } else if (action === "dismiss") state.bannerDismissed = true;
+        else if (action === "connect") {
+          state.scene = "active";
+          toast(t("已模拟绑定个人套餐", "Simulated connecting a personal plan"));
+        } else if (action === "retry") {
+          if (state.scene === "error") state.scene = "active";
+          toast(t("演示状态已刷新", "Demo state refreshed"));
+        } else if (action === "poll") {
+          toast(
+            state.stage === "sync"
+              ? t(
+                  "尚未收到新余额，请使用下方模拟权益事件继续。",
+                  "No new balance received. Use the simulated entitlement event below.",
+                )
+              : t(
+                  "订单仍待支付确认，请使用下方模拟支付事件。",
+                  "Payment is still pending. Use a simulated payment event below.",
+                ),
+          );
+          return;
+        } else if (action === "clear-toast") {
+          document.getElementById("toast").innerHTML = "";
+          return;
+        } else if (
+          action === "upgrade" ||
+          action === "manage" ||
+          action === "placeholder" ||
+          action === "send"
+        ) {
+          toast(
+            t(
+              "此原型聚焦加油包；现有功能保持原流程。",
+              "This prototype focuses on credits packs. Existing features keep their current flow.",
+            ),
+          );
+          return;
+        }
+        render();
+      });
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          setPackHelp(false);
+          // Escape 后抑制原位置的后续 hover/focus；离开或再次主动点击才重新打开。
+          document.querySelector(".pack-help")?.setAttribute("data-dismissed", "");
+        }
+        if (event.key === "Escape" && state.overlay) {
+          state.overlay = null;
+          render();
+        }
+      });
+      render();
+    </script>
+  </body>
+</html>

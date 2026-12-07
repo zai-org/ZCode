@@ -43,6 +43,8 @@ export interface ToolCallInput {
   input: unknown;
   /** 本次响应内的块到达序号，见 docs/design/v2/model/assistant-block-order.md。 */
   blockIndex?: number;
+  /** 只含 google 命名空间的签名回放数据，语义同 ModelToolCall.providerReplay。 */
+  providerReplay?: Record<string, unknown>;
 }
 
 // 仅模型协议出口和原始调用诊断使用；内部消费者始终读取目标 name/input。
@@ -53,6 +55,7 @@ export function toModelToolCall(call: ToolCallInput): ModelToolCall {
     name: call.modelCallWrapper,
     input: { name: call.name, input: call.input },
     ...(call.blockIndex !== undefined ? { blockIndex: call.blockIndex } : {}),
+    ...(call.providerReplay ? { providerReplay: call.providerReplay } : {}),
   };
 }
 
@@ -491,6 +494,8 @@ function cloneHistoryToolCall(call: ToolCallInput): ToolCallInput {
     name: call.name,
     input: call.input,
     ...(call.modelCallWrapper ? { modelCallWrapper: call.modelCallWrapper } : {}),
+    // Gemini 签名属于模型历史，live 与冷恢复都要带上（google-gemini-protocols.md §4.3）。
+    ...(call.providerReplay ? { providerReplay: call.providerReplay } : {}),
   };
 }
 
@@ -604,9 +609,8 @@ function createOrderedAssistantEntry(
 function cloneOrderedContentBlock(
   block: ModelReasoningContentBlock | ModelTextContentBlock,
 ): ModelReasoningContentBlock | ModelTextContentBlock {
-  return block.type === "reasoning"
-    ? cloneReasoningBlock(block)
-    : { type: "text", text: block.text, blockIndex: block.blockIndex };
+  // 文字块的字段都属于模型历史（含 Gemini 签名 providerReplay），整体浅拷贝。
+  return block.type === "reasoning" ? cloneReasoningBlock(block) : { ...block };
 }
 
 function cloneOrderedToolCall(call: ToolCallInput): ToolCallInput {

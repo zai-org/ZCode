@@ -200,7 +200,7 @@ describe("AgentRuntime background Memory extraction", () => {
           finishReason: "tool-calls",
           usage: {},
           toolCalls: [
-            { id: "search-memory", name: "ToolSearch", input: { query: "select:TaskOutput" } },
+            { id: "search-memory", name: "ToolSearch", input: { query: "select:TaskStop" } },
           ],
         };
       return textResult(request, "main answer");
@@ -216,13 +216,13 @@ describe("AgentRuntime background Memory extraction", () => {
       modelFactory: (input) => withSearch(baseFactory(input)),
       toolSearch: { mode: "native" },
     });
-    await runtime.executeTurn("remember that I use TaskOutput");
+    await runtime.executeTurn("remember that I use TaskStop");
     await runtime.drainMemoryExtractions();
     const extraction = requests.find(isExtractionRequest)!;
     expect(extraction.toolSearchEnabled).toBe(false);
     expect(extraction.tools?.some((tool) => tool.name === "ToolSearch")).toBe(false);
     expect(
-      extraction.tools?.find((tool) => tool.name === "TaskOutput")?.deferLoading,
+      extraction.tools?.find((tool) => tool.name === "TaskStop")?.deferLoading,
     ).toBeUndefined();
     expect(providerMessagesToText(extraction.messages)).toContain(
       "Tool references removed - tool search not enabled",

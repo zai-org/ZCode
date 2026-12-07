@@ -170,6 +170,28 @@ export class ReleaseManager {
     await rm(this.layout.currentFile, { force: true });
   }
 
+  /**
+   * 读取制品对当前凭据格式的声明（runtime/package.json 的 zcodeCredentialFormat）。
+   * 回滚保护与更新前的凭据准备共用这一事实。
+   *
+   * Bug 原因（评审）：原实现把“读不到”和“没有声明”合并成 false。回滚保护据此拒绝回滚，是安全的；
+   * 凭据准备据此判定“已安装 Server 早于 v2”，会为 release 目录缺失或 package.json 损坏的 ≥3.18
+   * Server 创建自有库，它从此只读空库，且不可回退。修复：读不到单独返回 `unreadable`，由调用方
+   * 按各自的安全方向处理；`undeclared` 只表示文件可读、可解析且没有该声明。
+   */
+  public async readCredentialFormatDeclaration(
+    manifest: ReleaseManifest,
+  ): Promise<"declared" | "undeclared" | "unreadable"> {
+    const metadata = await readFile(join(manifest.releaseDir, "runtime", "package.json"), "utf8")
+      .then((value) => JSON.parse(value) as unknown)
+      .catch(() => null);
+    if (typeof metadata !== "object" || metadata === null) return "unreadable";
+    return (metadata as { zcodeCredentialFormat?: unknown }).zcodeCredentialFormat ===
+      SERVER_CREDENTIAL_FORMAT
+      ? "declared"
+      : "undeclared";
+  }
+
   private async assertCredentialCompatibility(manifest: ReleaseManifest): Promise<void> {
     // 旧 release 只读共享库；回滚保护继续检查共享库，Server 自有库不改变该判定。
     const filePath = this.layout.sharedCredentialsFile;
@@ -179,10 +201,8 @@ export class ReleaseManager {
         throw error;
       });
       if (!raw.includes("enc:v2:")) return;
-      const metadata = await readFile(join(manifest.releaseDir, "runtime", "package.json"), "utf8")
-        .then((value) => JSON.parse(value) as { zcodeCredentialFormat?: unknown })
-        .catch(() => null);
-      if (metadata?.zcodeCredentialFormat === SERVER_CREDENTIAL_FORMAT) return;
+      // 读不到声明时无法证明目标能读 v2，与未声明一样拒绝。
+      if ((await this.readCredentialFormatDeclaration(manifest)) === "declared") return;
       // 旧版把未知密文当成 token，会在 401 后清掉账号。宁可保留现场并拒绝降级。
       throw Object.assign(
         new Error(

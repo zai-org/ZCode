@@ -270,16 +270,35 @@ export function createStandaloneProviderRuntimeHeadersPort(
         authSnapshots.set(oauthKey, oauth);
         authSnapshots.set(standaloneAccountIdentityCredentialKey(providerId), currentIdentity);
         authSnapshots.set(sourceKey, "oauth");
-        const material = await resolver.resolveMaterial(
-          {
-            family,
-            accessToken: oauth,
-            accountIdentity: currentIdentity,
-            rejectedProjectTokenFingerprint: input.rejectedProjectTokenFingerprint,
-            trace: input.traceContext,
-          },
-          { signal: input.abortSignal },
-        );
+        const material = await resolver
+          .resolveMaterial(
+            {
+              family,
+              accessToken: oauth,
+              accountIdentity: currentIdentity,
+              rejectedProjectTokenFingerprint: input.rejectedProjectTokenFingerprint,
+              trace: input.traceContext,
+            },
+            { signal: input.abortSignal },
+          )
+          .catch((error: unknown) => {
+            // 旧版 CLI 可能留下业务接口不接受的 OAuth 凭据。日志不会进入 TUI，
+            // 因此在 Z.AI 确认拒绝登录凭据时，将重新登录命令放进本轮错误。
+            if (
+              family === "zai" &&
+              error instanceof Error &&
+              "code" in error &&
+              error.code === "project_token_http_401"
+            ) {
+              throw new Error(
+                "Z.AI rejected the login credential. Run zcode login zai to sign in again.",
+                {
+                  cause: error,
+                },
+              );
+            }
+            throw error;
+          });
         apiKey = material.token;
         apiKeyId = material.apiKeyId;
         // 请求期只交付当前账号的 Token；迟到签发不能覆盖已退出/切换的登录态。

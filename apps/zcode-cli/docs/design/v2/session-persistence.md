@@ -591,10 +591,10 @@ fork 不需要复制复杂状态。
 
 | 项 | 规则 |
 | --- | --- |
-| 新建 | V4 `createSession` 可带 `cwd`。会话的 workspace ref = `{ workspaceKey: 由 workspaceId 得到（项目）, workspacePath: cwd }`；远程 workspace 带 `cwd` 返回 `guard.worktreeCwdLocalOnly` |
-| 持久化 | `session.directory` / `path` = cwd；`workspace_id` 仍只存远程 identity（本地为空）。session 表不加列 |
-| 归属 | live record 的 `workspace.workspaceKey` 是项目 key，进入项目的 sessions-index。冷列表时目录扫描看不到这些会话，Host 订阅时用 `worktreeSessionIds` 精确提供 id，CLI 只读、并确认会话属于该 workspace 后才返回；`sessionsIndex/reconcile` 用同一判定。属于的判定（`isLocalSessionDirectoryInWorkspace`，文件系统部分在 `classifyLocalSessionDirectory`）：cwd 与 workspace 是同一个真实目录（realpath）；或 cwd 经受管 worktree resolver 映射回该真实目录；或 cwd 是已删除的受管 worktree，此时才以创建时持久化的 `projectID`（§6.6.3）为准，删除、重命名等 CLI 事实照常回写。projectID 是有损 slug，不作一般归属证明。冷恢复 / 激活校验与冷列表共用这一函数（激活时请求的执行路径也要通过） |
-| 冷恢复 | Host 携带本地 workspace 时：路径与存储目录是同一目录则沿用请求路径；不同则执行路径取存储目录（cwd 创建后不变），key 仍取请求。subscribe 之外会冷恢复的 V4 查询与命令信封也带 Host 注入的 `workspace`（产品规格 §9.3），gateway 原样传给冷恢复 |
+| 新建 | V4 `createSession` 可带 `cwd`。会话的 workspace ref = `{ workspaceKey: 由 workspaceId 得到（项目）, workspaceIdentity: 远程时为项目 identity, workspacePath: cwd }`。本地与远程 workspace 规则相同 |
+| 持久化 | `session.directory` / `path` = cwd；`workspace_id` 仍只存远程 identity（本地为空，远程为项目 identity）。session 表不加列 |
+| 归属 | live record 的 `workspace.workspaceKey` 是项目 key，进入项目的 sessions-index。冷列表时目录扫描看不到这些会话，Host 订阅时用 `worktreeSessionIds` 精确提供 id，CLI 只读、并确认会话属于该 workspace 后才返回；`sessionsIndex/reconcile` 用同一判定。属于的判定（`isLocalSessionDirectoryInWorkspace`，文件系统部分在 `classifyLocalSessionDirectory`；名称中的 Local 指 CLI 所在机器的文件系统）：cwd 与 workspace 是同一个真实目录（realpath）；或 cwd 经受管 worktree resolver 映射回该真实目录；或 cwd 是已删除的受管 worktree，此时才以创建时持久化的 `projectID`（§6.6.3）为准，删除、重命名等 CLI 事实照常回写。projectID 是有损 slug，不作一般归属证明。冷恢复 / 激活校验与冷列表共用这一函数（激活时请求的执行路径也要通过）。远程 workspace 的目录取 identity 中的路径，CLI 用它所在机器（远端）的文件系统判定，规则与本地相同 |
+| 冷恢复 | Host 携带 workspace 时（本地与远程相同）：路径与存储目录是同一目录则沿用请求路径；不同则执行路径取存储目录（cwd 创建后不变），key 与 identity 仍取请求。subscribe 之外会冷恢复的 V4 查询与命令信封也带 Host 注入的 `workspace`（产品规格 §9.3），gateway 原样传给冷恢复 |
 | 反向请求 | 官方 MCP 授权头等发往 Host 的请求用会话的 `workspaceKey`，不按 MCP 的工作目录重新计算；MCP 连接池（含 workspace 级共享连接）仍按 cwd 分组，因为 stdio 进程的工作目录就是 cwd |
 | 项目身份 | 权限 `project_id` 与项目记忆目录按 cwd 映射回源仓库的路径派生（`AgentRuntimeConfig.projectDirectory`），与 Hook Trust 同一 resolver；映射失败按 cwd |
 | 对外 key | Hook Trust admission、审核 request 等对外字段用会话所属 workspace 的 key（`ZCodeAppOptions.workspaceKey`） |
@@ -610,12 +610,12 @@ V4 `forkAssistant` 可带 `targetCwd: { cwd, childSessionId, worktreeCreation }`
 | --- | --- |
 | child ID | 使用 Host 预分配的 `childSessionId` |
 | `directory` / `path` | `cwd` |
-| `workspaceID` | 沿用父会话（本地为空），child 仍属于父会话的 workspace |
+| `workspaceID` | 沿用父会话（本地为空，远程为项目 identity），child 仍属于父会话的 workspace |
 | `projectID` | 按 cwd 映射回源仓库的路径派生（同上） |
 | `permission` | 去掉会话级 `allow` 规则（与父 cwd 绑定）；`deny`、`ask`、`mode`、`scope`、`version` 原样保留 |
 | 对话 | 只复制稳定边界前的对话，不回退、不恢复任何 checkpoint；fork 分隔标记所在的宿主消息里追加 `worktree_creation` part |
 | 运行归属 | 同一 workspace 与进程：child 照常在当前 CLI 进程注册，record 的执行路径取 child 持久化的 cwd |
-| 远程 | 父会话在远程 workspace 时返回 `guard.worktreeCwdLocalOnly`，不写入任何数据 |
+| 远程 | 父会话在远程 workspace 时规则相同：child 的 `workspaceID` 为项目 identity，`directory` 为远端机器上的 cwd |
 | 幂等 | 沿用 `(父 session, sourceCommandId)` 的 command fact |
 
 ### 彻底删除（项目数据删除）
@@ -711,3 +711,7 @@ interface SessionStore {
 - `0025_session_permanent_deletion` 保留已发布 SQL 与 checksum。已记账的数据库继续校验后跳过；未记账但已有部分或全部同版结构时，`apply` 仅补缺失的表、索引和触发器，保留现有数据与删除凭据，再由原迁移事务记账。此守卫不改写已有同名对象，也不修复不兼容的表结构。
 - 顺序为准入 → 释放空闲 runtime → 删除私有文件 → 删除 owned tree 数据行 → 标记完成 → 移除 Host 索引。任一步失败保留凭据，用户重试继续清理；无法把部分删除的会话恢复为普通会话。完成后同 ID 不能重建。
 - 独立 fork 保留；仍被保留会话引用的附件文件留下，原对话正文继续删除。已发布分享、工作目录、导出、备份与系统日志不联动。不承诺磁盘取证级擦除。
+
+### Windows Source 历史目录表示
+
+远端 identity 保持跨端 `/C:/...` 表示，Windows 执行路径通过 core 的 `resolveRemoteWorkspaceExecutionPath` 统一还原为原生路径，bootstrap 创建与 core 冷恢复共用规则。既有 `repairPersistedRemoteSessionPaths` 对精确旧值执行窄 CAS 修复，保持 workspaceID、时间和正文不变；POSIX 不转换。列表与 reconcile 的双目录兼容、legacy allowlist 边界见 `docs/remote/server-remote-workspace-connection.md` 的 Windows 旧会话目录兼容章节。

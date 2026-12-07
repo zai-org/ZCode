@@ -58,6 +58,61 @@
       }
     },
     {
+      "id": "assistant-preview-cards-url-boundary",
+      "description": "APC16 第一轮：本机网址紧跟全角/中文/通用标点、全角空格、半角括号和查询串。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "固定 assistant 文本中网址紧跟各类标点和非本机主机名的写法，稳定验证卡片识别边界，不评估模型生成质量。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageIncludes": [
+          "E2E_ASSISTANT_PREVIEW_CARDS_URL_BOUNDARY",
+          "E2E_BROWSER_FIXTURE_URL:"
+        ]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "assistant-preview-cards-url-boundary",
+          "inputTokens": 96,
+          "outputTokens": 120,
+          "text": "APC16 原句：也可以在 oMLX 管理面板（{{browserFixtureUrl}}/admin）里给模型设置空闲自动卸载的 TTL，兼顾随叫随到。\n方头括号【http://localhost:41801/apc16-lenticular】后面\n直角引号「http://localhost:41802/apc16-corner」好\n书名号《http://localhost:41803/apc16-book》和\n弯引号“http://localhost:41804/apc16-quote”里\n省略号 http://localhost:41805/apc16-ellipsis…结束\n破折号 http://localhost:41806/apc16-dash——之后\n半角括号 (http://localhost:41807/apc16-ascii) 之后\n全角空格 http://localhost:41808/apc16-ideographic　下一句\n查询串 http://127.0.0.1:41809/apc16-query?q=1#h）后\nE2E_ASSISTANT_PREVIEW_CARDS_URL_BOUNDARY_DONE"
+        }
+      }
+    },
+    {
+      "id": "assistant-preview-cards-url-mixed",
+      "description": "APC16 第二轮：Markdown 链接、句末句号、中文路径、强调符、重复网址与非本机主机名。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "固定 assistant 文本中网址紧跟各类标点和非本机主机名的写法，稳定验证卡片识别边界，不评估模型生成质量。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageIncludes": ["E2E_ASSISTANT_PREVIEW_CARDS_URL_MIXED"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "assistant-preview-cards-url-mixed",
+          "inputTokens": 96,
+          "outputTokens": 90,
+          "text": "[APC16 面板](http://localhost:41810/apc16-markdown)\n句末 http://localhost:41811/apc16-period.\n中文路径 http://localhost:41812/报告.html 完\n强调 **http://localhost:41813/apc16-bold**（说明）\n重复 http://localhost:41810/apc16-markdown）再提一次\n外网 http://localhost.example.com/apc16-not-local 和 http://127.0.0.1.nip.io/apc16-not-local 不出卡\nE2E_ASSISTANT_PREVIEW_CARDS_URL_MIXED_DONE"
+        }
+      }
+    },
+    {
       "id": "assistant-preview-cards-interrupted",
       "description": "APC02 在首段 URL 到达后保持流打开，供 spec 点击 Stop。",
       "metadata": {
@@ -224,14 +279,14 @@
     },
     {
       "id": "assistant-preview-cards-office-pptx",
-      "description": "APC06/APC07 与 APC14 分别输出预置 stale source、Office/PDF 及一个缺失 PDF；本轮包含 PPTX 自动打开。",
+      "description": "APC06/APC07、APC14 与 APC17 分别输出预置 stale source、Office/PDF 及一个缺失 PDF；本轮包含 PPTX 自动打开。",
       "metadata": {
         "kind": "main",
         "timingPolicy": "delayed-text",
         "source": "synthetic",
         "syntheticReason": "稳定给出 Unicode/空格文件引用和出现顺序，文件存在性与 renderer 仍走真实产品链路。延迟回复让 renderer 观察到 running 阶段：PPTX 自动打开只在本 renderer 观察到 running 边沿后才武装，整轮几十毫秒结束时 running 与 completedSuccess 会合并到同一次渲染而漏掉边沿。"
       },
-      "maxMatches": 2,
+      "maxMatches": 3,
       "match": {
         "method": "POST",
         "pathIncludes": "/messages",

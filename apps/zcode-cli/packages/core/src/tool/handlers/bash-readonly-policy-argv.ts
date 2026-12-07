@@ -4,7 +4,7 @@ import {
   READONLY_COMMAND_POLICIES,
   READONLY_MULTIWORD_COMMAND_POLICIES,
 } from "./bash-readonly-policy-commands.js";
-import { isSedInPlaceOption } from "./bash-readonly-policy-callbacks.js";
+import { isSedInPlaceOption, uniqCommandIsDangerous } from "./bash-readonly-policy-callbacks.js";
 import {
   evaluateDirectReadonlyArgv,
   isFindWriteOption,
@@ -24,9 +24,16 @@ import type { BashReadonlyCommandPolicy } from "./bash-readonly-policy-types.js"
 
 // 这些命令的只读结论依赖展开后参数的形态和个数：未引用的通配符会在执行前展开成文件名，
 // 文件名可以是 `--checkpoint-action=exec=...`（tar）、`-o`（iconv），或者多出一个位置参数
-// 被 xxd 当成输出文件。策略只看得到展开前的 argv，所以这些命令带未引用通配符时一律不算只读；
-// 引号里的模式（如 tar/unzip 的成员名 '*.md'）不受影响。
-const GLOB_SENSITIVE_READONLY_COMMANDS = new Set(["iconv", "tar", "unzip", "xxd", "zipinfo"]);
+// 被 xxd / uniq 当成输出文件。策略只看得到展开前的 argv，所以这些命令带未引用通配符时一律不算只读；
+// 引号里的模式（如 tar/unzip 的成员名 '*.md'、uniq 的字面路径 'a*.txt'）不受影响。
+const GLOB_SENSITIVE_READONLY_COMMANDS = new Set([
+  "iconv",
+  "tar",
+  "uniq",
+  "unzip",
+  "xxd",
+  "zipinfo",
+]);
 
 export function evaluateBashReadonlyPolicy(
   commandPart: BashCommandInvocation,
@@ -70,6 +77,11 @@ export function hasKnownBashWriteOption(commandPart: BashCommandInvocation): boo
   if (commandName === "find") return argv.some(isFindWriteOption);
   if (commandName === "tree") return treeArgvHasOutputOption(argv);
   if (commandName === "git") return hasDangerousGitGlobalOption(argv);
+  if (commandName === "uniq")
+    return (
+      commandPart.words.some((word) => word.hasUnquotedGlob) ||
+      uniqCommandIsDangerous(commandPart.commandText, argv.slice(1))
+    );
   return false;
 }
 

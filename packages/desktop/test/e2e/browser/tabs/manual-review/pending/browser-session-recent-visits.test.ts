@@ -58,6 +58,16 @@ describe("Browser session recent visits (manual-review/pending)", () => {
     origin = await listen(server);
   });
 
+  beforeEach(async () => {
+    // 历史改为工作区共享后，新任务不再隔离用例；每例显式清理测试历史。
+    await browser.execute(() => {
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith("zcode-browser-recent-visits:")) localStorage.removeItem(key);
+      }
+      window.dispatchEvent(new StorageEvent("storage", { key: null, storageArea: localStorage }));
+    });
+  });
+
   after(async () => {
     for (const response of titleResponses) response.destroy();
     titleResponses.clear();
@@ -114,15 +124,15 @@ describe("Browser session recent visits (manual-review/pending)", () => {
     });
     expect(await recentUrls()).toEqual([pageB, pageA]);
 
-    // 切换由 bridge 提供的 owner，只验证 UI 隔离，不代表真实 CLI 会话生命周期。
+    // 标签仍按任务隔离；同一工作区的历史在切换任务后共享。
     await setActiveOwner(ownerB);
     await browser.waitUntil(async () => (await readBrowserTabIds()).length === 0, {
       timeout: 15_000,
       timeoutMsg: "切换 owner 后仍显示旧 Browser tab",
     });
     await openFirstBrowserTab();
-    await waitForBrowserEmpty();
-    expect(await recentUrls()).toEqual([]);
+    await waitForRecentUrls([pageB, pageA]);
+    expect(await recentUrls()).toEqual([pageB, pageA]);
     expect(await activeGuestId()).toBeNull();
     await setActiveOwner(ownerA);
     await activateTab(observer);
@@ -233,7 +243,7 @@ describe("Browser session recent visits (manual-review/pending)", () => {
 
     await setActiveOwner(ownerB);
     await activateTab(otherObserver);
-    await waitForRecentUrls([pageA]);
+    await waitForRecentUrls([pageB]);
 
     await reloadElectronSessionPreservingBrowserProfile(browser);
     await prepareV4ConversationE2E({ skipProvider: true });
@@ -248,14 +258,15 @@ describe("Browser session recent visits (manual-review/pending)", () => {
     await waitForBrowserEmpty();
     expect(await recentUrls()).toEqual([]);
     expect(await activeGuestId()).toBeNull();
-    const remainingKeys = await browser.execute((owner) => {
+    const remainingKeys = await browser.execute((workspace) => {
       return Object.keys(localStorage).filter((key) => {
         if (!key.startsWith("zcode-browser-recent-visits:")) return false;
         return (
-          (JSON.parse(key.slice("zcode-browser-recent-visits:".length)) as string[])[2] === owner
+          (JSON.parse(key.slice("zcode-browser-recent-visits:".length)) as string[])[0] ===
+          workspace
         );
       });
-    }, ownerA);
+    }, DEFAULT_WORKSPACE);
     expect(remainingKeys).toEqual([]);
   });
 
@@ -278,6 +289,8 @@ describe("Browser session recent visits (manual-review/pending)", () => {
 
     await openBrowserSettings();
     await clickSettingsButton(/clear all|清除全部/iu);
+    // 确认框异步挂载；先等可见，再查按钮，避免把尚未渲染误判为操作缺失。
+    await $('[role="alertdialog"]').waitForDisplayed();
     await clickSettingsButton(/clear data|确认清除/iu, '[role="alertdialog"]');
     await $(sel(TID_SETTINGS_BACK_BUTTON)).click();
     await activateTab(observer);
@@ -291,7 +304,7 @@ describe("Browser session recent visits (manual-review/pending)", () => {
       const now = Date.now();
       for (let index = 0; index <= 50; index += 1) {
         const sessionId = `E2E_SCOPE_CAP_${index}`;
-        const scopeKey = JSON.stringify(["/workspace", "", sessionId]);
+        const scopeKey = JSON.stringify([`/workspace/${sessionId}`, ""]);
         localStorage.setItem(
           `zcode-browser-recent-visits:${scopeKey}`,
           JSON.stringify([
@@ -304,7 +317,7 @@ describe("Browser session recent visits (manual-review/pending)", () => {
           ]),
         );
       }
-      const scopeKey = JSON.stringify(["/workspace", "", "E2E_SCOPE_TRIGGER"]);
+      const scopeKey = JSON.stringify(["/workspace/trigger", ""]);
       localStorage.setItem(
         `zcode-browser-recent-visits:${scopeKey}`,
         JSON.stringify([
@@ -340,7 +353,7 @@ describe("Browser session recent visits (manual-review/pending)", () => {
     expect(
       await browser.execute(() =>
         localStorage.getItem(
-          `zcode-browser-recent-visits:${JSON.stringify(["/workspace", "", "E2E_SCOPE_CAP_0"])}`,
+          `zcode-browser-recent-visits:${JSON.stringify(["/workspace/E2E_SCOPE_CAP_0", ""])}`,
         ),
       ),
     ).toBeNull();
@@ -364,7 +377,7 @@ describe("Browser session recent visits (manual-review/pending)", () => {
     });
     expect(await recentFaviconUrl(page)).toContain("data:image/svg+xml,");
 
-    const persistedKey = `zcode-browser-recent-visits:${JSON.stringify([DEFAULT_WORKSPACE, "", owner])}`;
+    const persistedKey = `zcode-browser-recent-visits:${JSON.stringify([DEFAULT_WORKSPACE, ""])}`;
     const storedDataFavicon =
       "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADUlEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
     await browser.execute((key) => {
@@ -655,8 +668,12 @@ async function closeTab(id: string): Promise<void> {
 async function navigate(url: string): Promise<void> {
   const address = await $(ADDRESS);
   await address.waitForDisplayed({ timeout: 15_000 });
-  await address.setValue(url);
+  // WebDriver clear 对受控地址栏可能未提交清空，曾拼出旧地址 + 新 URL；按真实键盘替换。
   await address.click();
+  await browser.keys([process.platform === "darwin" ? "Meta" : "Control", "a"]);
+  await browser.keys("Backspace");
+  await address.addValue(url);
+  await expect(address).toHaveValue(url);
   await browser.keys("Enter");
 }
 

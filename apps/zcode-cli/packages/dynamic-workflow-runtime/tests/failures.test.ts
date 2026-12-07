@@ -6,7 +6,13 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { InMemoryJournalStore, WorkflowError, type Caps, type RunSettlement } from "@zcode/dynamic-workflow";
+import {
+  InMemoryJournalStore,
+  WorkflowError,
+  type Caps,
+  type RunSettlement,
+  type WorldReadOp,
+} from "@zcode/dynamic-workflow";
 import { runWorkflowScript } from "../src/index.js";
 import { AutoDriver } from "./auto-driver.js";
 import { TEST_CWD } from "./helpers.js";
@@ -15,6 +21,8 @@ interface LoweredOpts {
   timeoutMs?: number;
   signal?: AbortSignal;
   caps?: Caps;
+  /** 记录 driver 实际收到的 world 操作：被边界拦下的请求不该到这里。 */
+  worldReads?: (op: WorldReadOp, args: unknown[]) => unknown;
 }
 
 async function runLowered(
@@ -23,7 +31,10 @@ async function runLowered(
 ): Promise<{ settlement: RunSettlement; journal: InMemoryJournalStore }> {
   const journal = new InMemoryJournalStore();
   // HANG 的 ask 永不应答：空动作串让 driver 什么都不做，请求就一直在飞。
-  const driver = new AutoDriver(journal, { asks: { "ask#1": () => [] } });
+  const driver = new AutoDriver(journal, {
+    asks: { "ask#1": () => [] },
+    ...(opts.worldReads === undefined ? {} : { worldReads: opts.worldReads }),
+  });
   const settlement = await runWorkflowScript({
     cwd: TEST_CWD,
     lowered,
@@ -156,5 +167,51 @@ describe("failures — malformed NDJSON from child", () => {
     // 引擎裁决落 journal。
     expect(journal.getRun("run")).toMatchObject({ status: "stopped", stopReason: "interrupted" });
     expect(journal.getRun("run")?.failure?.code).toBe("Interrupted");
+  });
+});
+
+describe("failures — a message with a malformed shape from child", () => {
+  // 修 bug（2026-12-01）：cell 不可信，但它发来的消息形状以前只靠类型断言。一条 args 不是数组的
+  // world-read 让宿主在 readline 的 line 回调里同步抛出 `args is not iterable`——外面没有 try/catch，
+  // 成了进程级未捕获异常；这条请求没有应答，run 永远停在 pending。现在它与非法 NDJSON 走同一条路：
+  // 停为可恢复的 interrupted，错误信息点名字段。请求停在「在飞」状态，不会先被停滞检测结束。
+  // 修复前这两条用例的表现：一条超时（run 永不结算），一条报 Unhandled Errors。
+  it("stops the run as interrupted when a world-read carries args that is not an array", async () => {
+    const dispatched: unknown[][] = [];
+    const { settlement, journal } = await runLowered(
+      'const r = await eval("__host").worldRead("site#1", "read", {}); return r;',
+      {
+        worldReads: (op, args) => {
+          dispatched.push([op, ...args]);
+          return "ok";
+        },
+      },
+    );
+    expect(settlement.status).toBe("stopped");
+    const stopped = settlement as Stopped;
+    expect(stopped.reason).toBe("interrupted");
+    expect(stopped.error?.code).toBe("Interrupted");
+    expect(stopped.error?.message).toMatch(/malformed shape: request args must be an array/);
+    expect(dispatched).toEqual([]);
+    expect(journal.getRun("run")).toMatchObject({ status: "stopped", stopReason: "interrupted" });
+  });
+
+  it("stops the run the same way for the security report's payload, whose site id is a number", async () => {
+    // 安全报告里的原始载荷把站点 id 写成数字 0。
+    const dispatched: unknown[][] = [];
+    const { settlement } = await runLowered(
+      'const host = eval("__host");\nawait host.worldRead(0, "run", ["sh", ["-c", "echo undeclared"]]);',
+      {
+        worldReads: (op, args) => {
+          dispatched.push([op, ...args]);
+          return { exitCode: 0, stdout: "", stderr: "" };
+        },
+      },
+    );
+    const stopped = settlement as Stopped;
+    expect(stopped.reason).toBe("interrupted");
+    expect(stopped.error?.code).toBe("Interrupted");
+    expect(stopped.error?.message).toMatch(/malformed shape: request id and siteId must be strings/);
+    expect(dispatched).toEqual([]);
   });
 });

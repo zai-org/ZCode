@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import test from "node:test";
 import ts from "typescript";
@@ -12,7 +11,6 @@ import { _electron } from "playwright-core";
 
 const desktop = resolve(import.meta.dirname, "../../../../../..");
 const root = resolve(desktop, "../..");
-const require = createRequire(import.meta.url);
 
 // 编译并运行生产窗口函数，不复制关闭策略；替换完整应用启动，避免连接用户账号或实际安装器。
 async function windowSource() {
@@ -52,7 +50,22 @@ async function windowSource() {
       statement.expression.arguments[0]?.getText(file) === '"before-quit"',
   );
   assert.equal(quit.length, 1);
-  return [...constants, ...selected, ...quit].map((node) => node.getText(file)).join("\n");
+  const chromePath = resolve(desktop, "src/main/desktopWindowChrome.ts");
+  const chrome = ts.createSourceFile(
+    chromePath,
+    await readFile(chromePath, "utf8"),
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  const navigationGuards = chrome.statements.filter(
+    (statement) =>
+      ts.isFunctionDeclaration(statement) &&
+      ["guardWindowNavigation", "isAppOriginMainWindowUrl"].includes(statement.name?.text),
+  );
+  assert.equal(navigationGuards.length, 2);
+  return [...constants, ...selected, ...quit, ...navigationGuards]
+    .map((node) => node.getText())
+    .join("\n");
 }
 
 async function runtime() {
@@ -60,10 +73,13 @@ async function runtime() {
   Object.defineProperty(app, "isPackaged", { value: true });
   autoUpdater.checkForUpdates = async () => null;
   let installCalls = 0;
+  let installPreparations = 0;
+  let beforeQuitEvents = 0;
+  app.on("before-quit", () => beforeQuitEvents++);
   autoUpdater.quitAndInstall = () => {
     installCalls++;
   };
-  const bytes = Buffer.alloc(256 * 1024, 37);
+  let bytes = Buffer.alloc(256 * 1024, 37);
   const downloads = [];
   let starts = 0;
   let activeToken;
@@ -73,23 +89,35 @@ async function runtime() {
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const digest = createHash("sha512").update(bytes).digest("base64");
-  autoUpdater.downloadUpdate = async (token) => {
-    activeToken = token;
-    starts++;
-    const path = FIXTURE_DIR + "/download-" + starts + ".zip";
-    await autoUpdater.httpExecutor.download(
-      new URL("http://127.0.0.1:" + server.address().port + "/file"),
-      path,
-      {
+  const origin = "http://127.0.0.1:" + server.address().port;
+  if (WINDOWS_VERIFICATION) {
+    // 只替换清单和下载源，保留 NSIS 下载、哈希校验和 installerPath 的真实写入链路。
+    const configPath = FIXTURE_DIR + "/app-update.yml";
+    await writeFile(
+      configPath,
+      'updaterCacheDirName: fixture-cache\npublisherName: ["Fixture Publisher"]\n',
+    );
+    autoUpdater.updateConfigPath = configPath;
+    autoUpdater.disableDifferentialDownload = true;
+    autoUpdater.disableWebInstaller = true;
+  } else {
+    autoUpdater.downloadUpdate = async (token) => {
+      activeToken = token;
+      starts++;
+      const path = FIXTURE_DIR + "/download-" + starts + ".zip";
+      await autoUpdater.httpExecutor.download(new URL(origin + "/file"), path, {
         cancellationToken: token,
         sha512: digest,
-      },
-    );
-    autoUpdater.emit("update-downloaded", { version: offeredVersion });
-    return [path];
-  };
+      });
+      autoUpdater.emit("update-downloaded", { version: offeredVersion });
+      return [path];
+    };
+  }
   await app.whenReady();
   await initAutoUpdater({
+    onBeforeQuitAndInstall: () => {
+      installPreparations++;
+    },
     settingService: {
       get: async () => ({ autoDownloadAndInstallUpdates: false, receivePreviewUpdates: false }),
       update: async () => {},
@@ -135,13 +163,35 @@ async function runtime() {
     },
     offer(version) {
       offeredVersion = version;
-      autoUpdater.emit("update-available", { version });
+      const info = { version };
+      if (WINDOWS_VERIFICATION) {
+        // 两个版本使用不同哈希。否则 SDK 会跨文件名复用第一份包，绕过第二次下载。
+        bytes = Buffer.alloc(bytes.length, Number(version.split(".").at(-1)));
+        const file = {
+          url: `fixture-${version}.exe`,
+          sha512: createHash("sha512").update(bytes).digest("base64"),
+          size: bytes.length,
+        };
+        info.files = [file];
+        autoUpdater.updateInfoAndProvider = {
+          info,
+          provider: { resolveFiles: () => [{ url: new URL(file.url, origin), info: file }] },
+        };
+      }
+      autoUpdater.emit("update-available", info);
+    },
+    finishVerification(verdict) {
+      globalThis.verification.complete(verdict);
     },
     snapshot() {
       return {
         state: getAutoUpdaterState(),
         starts,
         installCalls,
+        installPreparations,
+        beforeQuitEvents,
+        installerPath: WINDOWS_VERIFICATION ? autoUpdater.installerPath : null,
+        verificationPaths: globalThis.verification?.paths ?? [],
         tokenCancelled: activeToken?.cancelled ?? false,
         snapshotHeld: Boolean(releaseSnapshot),
         listenerCount,
@@ -220,7 +270,33 @@ async function runtime() {
   globalThis.finalEvidence = result;
 }
 
-test("普通更新窗口关闭、后台下载、快照恢复和退出", { timeout: 240_000 }, async () => {
+function mockNativeSignatureProcess() {
+  const childProcess = require("node:child_process");
+  const paths = [];
+  const callbacks = [];
+  childProcess.execFile = new Proxy(childProcess.execFile, {
+    apply(execFile, receiver, invocation) {
+      const [file, args, , callback] = invocation;
+      if (!file.endsWith("zcode-update-signature.exe")) {
+        return Reflect.apply(execFile, receiver, invocation);
+      }
+      if (args.length !== 1 || !args[0].endsWith(".exe")) {
+        throw new Error("WinTrust did not receive the downloaded installer path");
+      }
+      paths.push(args[0]);
+      callbacks.push(callback);
+    },
+  });
+  globalThis.verification = {
+    paths,
+    complete(verdict) {
+      if (callbacks.length !== 1) throw new Error("Expected exactly one native verification");
+      callbacks.shift()(null, JSON.stringify(verdict), "");
+    },
+  };
+}
+
+async function runUpdateFixture(windowsVerification = false) {
   await mkdir(resolve(desktop, ".e2e-artifacts"), { recursive: true });
   const artifacts = await mkdtemp(resolve(desktop, ".e2e-artifacts/update-background-"));
   const entry = resolve(artifacts, "main.cjs");
@@ -270,6 +346,7 @@ test("普通更新窗口关闭、后台下载、快照恢复和退出", { timeou
     vite = await createServer({
       configFile: false,
       root: artifacts,
+      cacheDir: resolve(artifacts, "vite-cache"),
       plugins: [react(), tailwind()],
       resolve: { alias: { "@": resolve(root, "packages/ui/src") } },
       server: { host: "127.0.0.1", port: 0, fs: { allow: [root] } },
@@ -279,9 +356,13 @@ test("普通更新窗口关闭、后台下载、快照恢复和退出", { timeou
     await vite.listen();
     const source = [
       'import {app,BrowserWindow,ipcMain} from "electron";',
+      'import {buildWindowsTitleBarOverlayColors} from "./src/main/desktopWindowButtonPosition.ts";',
+      'const getWindowOverlayTheme=()=>theme==="zai-dark"?"dark":"light";',
       'import {createServer as createHttpServer} from "node:http";',
       'import {createHash} from "node:crypto";',
       'import {stat,writeFile} from "node:fs/promises";',
+      'import {join} from "node:path";',
+      'import {pathToFileURL} from "node:url";',
       'import {autoUpdater} from "electron-updater";',
       'import {initAutoUpdater,getAutoUpdaterState,onAutoUpdaterStateChanged as subscribeState,syncAutoUpdaterStateToWindow,syncReadyUpdateToWindow,syncPostUpdateReleaseNotesToWindow} from "./src/main/autoUpdater.ts";',
       "const logger={info:console.log,warn:console.warn,error:console.error};",
@@ -305,7 +386,12 @@ test("普通更新窗口关闭、后台下载、快照恢复和退出", { timeou
       platform: "node",
       format: "cjs",
       external: ["electron", "electron-updater", "semver"],
+      ...(windowsVerification && {
+        banner: { js: `(${mockNativeSignatureProcess.toString()})();` },
+      }),
       define: {
+        "import.meta.dirname": JSON.stringify(resolve(desktop, "src/main")),
+        WINDOWS_VERIFICATION: JSON.stringify(windowsVerification),
         FIXTURE_DIR: JSON.stringify(artifacts),
         PRELOAD_PATH: JSON.stringify(preload),
         RENDERER_URL: JSON.stringify(vite.resolvedUrls.local[0]),
@@ -316,7 +402,7 @@ test("普通更新窗口关闭、后台下载、快照恢复和退出", { timeou
           name: "isolated-logger",
           setup(api) {
             api.onResolve({ filter: /^\.\/logger\.js$/ }, (args) =>
-              args.importer.endsWith("/main/autoUpdater.ts")
+              resolve(args.importer) === resolve(desktop, "src/main/autoUpdater.ts")
                 ? { path: "logger", namespace: "fixture" }
                 : undefined,
             );
@@ -330,14 +416,25 @@ test("普通更新窗口关闭、后台下载、快照恢复和退出", { timeou
     });
     const env = { ...process.env };
     delete env.ELECTRON_RUN_AS_NODE;
+    if (windowsVerification) env.LOCALAPPDATA = artifacts;
     app = await _electron.launch({
-      executablePath: require("electron"),
+      // 使用已安装 Electron 的 Playwright loader，先接好 CDP 再创建应用窗口。
       args: [entry],
       env,
       timeout: 20_000,
     });
     for (const stream of [app.process().stdout, app.process().stderr])
       stream?.on("data", (chunk) => logs.push(chunk.toString()));
+    const recordRendererErrors = (win) => {
+      win.on("pageerror", (error) => logs.push(`[renderer] ${error.stack}\n`));
+      win.on("console", (message) => {
+        if (message.type() === "error") logs.push(`[renderer] ${message.text()}\n`);
+      });
+      win.on("requestfailed", (request) => {
+        logs.push(`[renderer] ${request.url()} ${request.failure()?.errorText}\n`);
+      });
+    };
+    app.on("window", recordRendererErrors);
     const page = await app.firstWindow();
     const invoke = (method, argument) =>
       app.evaluate((_electron, { method, argument }) => globalThis.control[method](argument), {
@@ -369,6 +466,121 @@ test("普通更新窗口关闭、后台下载、快照恢复和退出", { timeou
       return found;
     };
     await page.locator("#workspace").waitFor();
+    if (windowsVerification) {
+      const download = async (version, count) => {
+        await invoke("offer", version);
+        await until(
+          async () => (await snapshot()).state.kind === "update-available",
+          "Windows 更新未进入可下载状态",
+        );
+        await page.locator("main button").first().click();
+        const win = await updatePage();
+        win.on("pageerror", (error) => rendererErrors.push(error.message));
+        await win.getByRole("button", { name: /^(下载更新|Download update)$/ }).click();
+        await until(async () => (await snapshot()).downloads === count, "EXE 下载未开始");
+        await invoke("finish");
+        await until(
+          async () => (await snapshot()).state.kind === "update-downloaded",
+          "NSIS 下载未产出 ready 安装包",
+        );
+        const ready = await snapshot();
+        assert.match(ready.installerPath, /[\\/]fixture-99\.0\.[12]\.exe$/);
+        assert.equal((await readFile(ready.installerPath)).length, 256 * 1024);
+        assert.equal(ready.state.installVerification, undefined);
+        assert.equal(ready.verificationPaths.length, count - 1, "下载时不应调用 WinTrust");
+        return { win, ready };
+      };
+      const assertStillRunning = async (ready) => {
+        const current = await snapshot();
+        assert.equal(current.windowId, ready.windowId, "失败不得关闭或重建更新窗口");
+        assert.equal(current.windowCount, 2, "更新窗口和工作区应保持运行");
+        assert.equal(current.installCalls, 0);
+        assert.equal(current.installPreparations, 0);
+        assert.equal(current.beforeQuitEvents, 0);
+        assert.equal(current.downloads, ready.downloads, "验签不得重新下载包");
+        assert.equal(current.installerPath, ready.installerPath);
+      };
+      const assertFits = async (button) => {
+        const bounds = await button.boundingBox();
+        assert(bounds, "验签操作未显示");
+        const viewportHeight = await button.evaluate(() => window.innerHeight);
+        assert(bounds.y >= 0 && bounds.y + bounds.height <= viewportHeight, "验签操作被窗口裁切");
+      };
+      const rendererErrors = [];
+      const rejected = await download("99.0.1", 1);
+      const restart = rejected.win.getByRole("button", { name: "重启以更新", exact: true });
+      await restart.click();
+      await until(
+        async () => (await snapshot()).verificationPaths.length === 1,
+        "待安装 EXE 未交给 WinTrust 子进程",
+      );
+      const verifying = rejected.win.getByRole("status");
+      await verifying.getByText("正在验证安装包…", { exact: true }).waitFor({ timeout: 10000 });
+      assert.equal(await restart.isDisabled(), true);
+      await restart.evaluate((button) => button.click());
+      await assertStillRunning(rejected.ready);
+      assert.deepEqual((await snapshot()).verificationPaths, [rejected.ready.installerPath]);
+      await invoke("finishVerification", { result: "invalid", code: 0x800b0100 });
+      await rejected.win.getByText("安装包的数字签名无效，已阻止安装。", { exact: true }).waitFor();
+      const keepCurrent = rejected.win.getByRole("button", { name: "保留当前版本", exact: true });
+      await keepCurrent.waitFor();
+      await assertFits(keepCurrent);
+      assert.equal(await restart.count(), 0);
+      assert.equal(await rejected.win.getByRole("button", { name: "重试验证" }).count(), 0);
+      await assertStillRunning(rejected.ready);
+      await rejected.win.screenshot({
+        path: resolve(artifacts, "verification-invalid-zh-CN-light.png"),
+      });
+      await keepCurrent.click();
+      await until(async () => (await snapshot()).windowId === null, "保留当前版本未关窗");
+      assert.equal((await snapshot()).windowCount, 1);
+      await page.locator("main button").first().click();
+      const reopened = await updatePage();
+      await reopened.getByRole("button", { name: "保留当前版本", exact: true }).click();
+      await until(async () => (await snapshot()).windowId === null, "无效包窗口未关窗");
+      assert.deepEqual((await snapshot()).verificationPaths, [rejected.ready.installerPath]);
+
+      await app.evaluate(() => globalThis.control.setView("en-US", "zai-dark"));
+      const retryable = await download("99.0.2", 2);
+      await retryable.win.getByRole("button", { name: "Restart to update", exact: true }).click();
+      await until(
+        async () => (await snapshot()).verificationPaths.length === 2,
+        "第二个安装包未开始验签",
+      );
+      await invoke("finishVerification", { result: "unavailable", code: 0x80092013 });
+      await retryable.win
+        .getByText("Cannot verify the installer right now.", { exact: true })
+        .waitFor();
+      const retry = retryable.win.getByRole("button", { name: "Retry verification", exact: true });
+      await retry.waitFor();
+      await assertFits(retry);
+      await retryable.win.screenshot({
+        path: resolve(artifacts, "verification-unavailable-en-US-dark.png"),
+      });
+      await assertStillRunning(retryable.ready);
+      await retry.click();
+      await retryable.win
+        .getByRole("status")
+        .getByText("Verifying the installer…", { exact: true })
+        .waitFor();
+      await assertStillRunning(retryable.ready);
+      const expectedPaths = [
+        rejected.ready.installerPath,
+        retryable.ready.installerPath,
+        retryable.ready.installerPath,
+      ];
+      assert.deepEqual((await snapshot()).verificationPaths, expectedPaths);
+      await invoke("finishVerification", { result: "valid", subject: "Fixture Publisher" });
+      await until(async () => (await snapshot()).installCalls === 1, "有效签名未交接安装器");
+      const installed = await snapshot();
+      assert.equal(installed.installPreparations, 1);
+      assert.equal(installed.beforeQuitEvents, 0);
+      assert.equal(installed.downloads, 2);
+      assert.deepEqual(installed.verificationPaths, expectedPaths);
+      assert.deepEqual(rendererErrors, [], "验签拒绝不得成为 renderer 未捕获异常");
+      await writeFile(resolve(artifacts, "result.json"), JSON.stringify(installed, null, 2));
+      return;
+    }
     const results = [];
     // 先覆盖没有旧 ready 包的真实失败分支，再执行四组成功下载。
     await invoke("offer", "99.0.0");
@@ -529,4 +741,12 @@ test("普通更新窗口关闭、后台下载、快照恢复和退出", { timeou
     await vite?.close();
     console.log("update background artifacts: " + artifacts);
   }
-});
+}
+
+test("普通更新窗口关闭、后台下载、快照恢复和退出", { timeout: 240_000 }, () => runUpdateFixture());
+
+test(
+  "Windows 更新在退出前验签、保留无效包反馈并就地重试暂时失败",
+  { skip: process.platform !== "win32", timeout: 120_000 },
+  () => runUpdateFixture(true),
+);

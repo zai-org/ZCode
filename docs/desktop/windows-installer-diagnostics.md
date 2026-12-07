@@ -56,6 +56,14 @@ NSIS .onInit
 - 交互式 managed 更新若旧卸载器重试耗尽，显示本项目的清理失败及退出码提示；用户取消后恢复已删除文件。真实应用进程检查仍保留原有提示，静默更新以退出码和日志为准。
 - 清理失败提示使用 `/SD IDOK`：交互模式显示错误框，静默模式自动采用默认确认并返回退出码 `2`，不会等待用户操作。
 
+## 覆盖更新清单校验
+
+旧卸载器先完成整份清单校验，再记录第一条 `cleanup-file`。清单无效时记录 `cleanup-failed reason=invalid-manifest` 并返回非零，不记录 `cleanup-completed`；外层沿用旧卸载失败的重试和恢复流程。清单确实不存在时保留 `cleanup-skipped reason=manifest-missing action=preserve` 的兼容行为。
+
+## 普通卸载诊断
+
+普通卸载（包括 `/S`，不含 `--updated`）也记录卸载器的 `cleanup-started`、`cleanup-completed` 和 `cleanup-failed`。清单缺失或不安全、路径不可访问、路径包含重解析点或删除失败时，实际清理进程记录原因和适用的 Win32 错误码，以非零退出，不继续卸载收尾。直接调用已安装的卸载器会先启动临时清理进程，不能用启动进程的退出码判断清理结果。静默卸载不因提示停住。保留非空安装目录属于成功卸载，不记录为失败。
+
 ## 当前未覆盖的诊断
 
 - 目录保护扫描的 reparse point/junction 拒绝、访问预算、循环检测和 `.zcode-dev` 识别。
@@ -71,6 +79,7 @@ NSIS .onInit
 - 编译回归必须在自定义 include 之后注册 NSIS 扩展插件目录，使用真实 `UAC_IsInnerInstance`，同时覆盖安装器与卸载器；普通 smoke 不再把外层判断替换为恒假，只有提权内层隔离场景保留显式模拟。
 - Windows NSIS smoke fixture 能编译并运行交互/静默安装。
 - 日志包含上述阶段且 PID 为正整数；`/LOG` 覆盖默认路径。
+- 普通卸载缺少清单时，直接启动已安装的卸载器，按本次日志确认 `cleanup-failed reason=manifest-missing`；另在隔离夹具中等待实际清理进程，断言退出码为 `2`。两种调用都不得删除受管或用户文件。
 - 提权内层测试证明调用方提供的日志路径不会被修改。
 
 ## 清理恢复诊断

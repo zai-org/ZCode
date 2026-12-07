@@ -70,7 +70,7 @@ SPT05 验收以真实 DOM 几何调用和动画事件为证据：批量收起工
 ## 会话协作工具展示
 
 - `ToolCallBlocks/session/session.tsx` 按精确 `toolName ?? kind` 匹配 ListSessions、ReadSession、SendToSession、WaitSessions，不影响其他工具 identity；这四类调用进入现有连续摘要分组。
-- 四类摘要统一 BookOpenText 16px 图标：动作名称、目标／数量、必要状态、展开箭头；沿用 ToolLayout 的单行截断、tooltip、组内图标隐藏和组外 16px 间距。
+- 四类摘要统一 BookOpenText 16px 图标：动作名称、目标／数量、必要状态、展开箭头；沿用 ToolLayout 的单行截断、tooltip、组内工具图标展示和组外 16px 间距。
 - ListSessions 展示返回会话数量、标题与状态列表；nextCursor 仅提示还有结果，不新增翻页请求；searchScope 中不可用来源或空 scopes 明确提示搜索范围不完整，不能把空数组说成全局没有会话。
 - ReadSession 的 summary view 展示标题与会话状态；messages view 展示角色和 text，保留分页提示。没有标题时用返回 session 或 input.sessionId 的短 ID，完整 ID 放 tooltip，不跨会话缓存标题。
 - SendToSession 展示目标与 input.prompt、admission/delivery 和 reason。accepted+queued 为已排队，accepted+start_now 为已接收；rejected 为已拒绝，unknown 为结果未知，不把调用 completed 等同于消息已处理。
@@ -110,7 +110,7 @@ Bash 执行摘要优先显示非空 `input.description`，使用普通正文样�
 - `RespondToCoordinator` 归入 `message` family，并通过 `RespondToCoordinatorToolCallBlock` 渲染。收起态只使用 input `summary` 作为主内容，不提供展开区；运行中显示“正在回复”，success 显示“回复已排队”，业务或执行失败显示统一的“执行失败”，拒绝和停止显示对应终态。“已排队”只表示 response command 已进入 parent runtime command queue，不得写成已送达、已读取或已处理。
 - `RespondToCoordinator` 的主展示数据使用 Core 生成的 `respond_to_coordinator` display payload，只包含 `status: "success" | "failed"`。`message`、`responseId`、`error` 和原始 result 不得复制到 display、摘要正文或展开内容；真实 tool execution failure 仍复用 `ToolLayout` 的通用失败状态 tooltip，通过 `context.errorText` 在 hover/copy 时展示错误原因，业务 `status: "failed"` 不凭空生成错误详情。普通 child tool row 只在 child session topic 中物化；父会话继续只显示 Agent/Task 摘要，不得为了专属卡片恢复 mirrored child tool row。
 - 新增 display 通过 completed tool metadata 和 V4 `ToolCallRow.display` 传输。旧记录没有对应 display 时，两个 renderer 只使用 input 与通用 tool lifecycle 展示最小摘要，不解析 provider-visible XML/JSON，也不新增持久化迁移。
-- 正式 desktop WDIO 复用 background Agent 生命周期验证两条投影链：成功 case 在父会话真实调用 `TaskOutput` 并展开 output，随后从 Agent 摘要进入 child 会话检查 `RespondToCoordinator` 的 summary/“回复已排队”以及父会话隔离；组合错误 case 让 TaskOutput 查询不存在的 task，并让 child 调用缺少必填 `message` 的 RespondToCoordinator，当前覆盖两个 tool row 的 error 终态、统一的“执行失败”文案、卡片正文不包含 provider error wrapper 或原始错误，以及 child-only 边界。两张错误卡 hover 通用失败状态后展示对应 `context.errorText` 的 WDIO 断言尚未补齐，因此 O19 保持 `partial`。E2E 不重复枚举 retrieval/task 状态、业务 queue failure、2,000 字符边界或 mobile replayable；这些组合由 Core display、V4 projection/wire 和共享 renderer 定向测试覆盖。
+- 正式 desktop WDIO 复用 background Agent 生命周期验证 `RespondToCoordinator` 的投影链：成功 case 从 Agent 摘要进入 child 会话检查 summary/“回复已排队”以及父会话隔离；错误 case 让 child 调用缺少必填 `message` 的 RespondToCoordinator，当前覆盖 tool row 的 error 终态、统一的“执行失败”文案、卡片正文不包含 provider error wrapper 或原始错误，以及 child-only 边界。错误卡 hover 通用失败状态后展示 `context.errorText` 的 WDIO 断言尚未补齐，因此 O19 保持 `partial`。2026-11-20 起 main 没有 `TaskOutput`（只给 workflow actor），父会话里的 TaskOutput 成功卡与未知 task 错误卡不再可达，E2E 删除这两步（O18 剪枝）；TaskOutput 卡片只剩历史消息与 workflow actor 的 transcript 会显示，由 Core display（`tool-result-display.test.ts`）、V4 projection（`product-projection.test.ts`、`session-transcript.test.ts`）与 wire（`task-output-wire.test.ts`）测试覆盖；卡片渲染（`packages/ui/src/ToolCallBlocks/renderers/task-output.tsx`）没有自动化测试（App 单测已退役，见 `docs/testing/unit-test-quality.md`）。E2E 不重复枚举 retrieval/task 状态、业务 queue failure、2,000 字符边界或 mobile replayable；这些组合由 Core display、V4 projection/wire 和共享 renderer 定向测试覆盖。
 - 这些 renderer 都复用 `ToolLayout`、`ToolSnapshotFieldNotice`、semantic color token、`text-ui-base` 正文排版和 lucide 图标。Execute/Shell 工具收起态 summary 中的 command 使用 UI sans 字体，与同一摘要行保持一致；展开后的命令正文继续使用等宽字体。传给 memoized `ToolLayout` 的 JSX props 必须通过 `useMemo` 保持稳定引用；详情布局必须在窄屏纵向自然换行，并兼容桌面/Web、Zai Light/Zai Dark 与中英文文案长度。
 - `Read` / `Edit` / `Write` 摘要在会话流变窄时优先保留文件名：窄于 `360px` 的 conversation container 先隐藏动作标签、来源徽标和父目录路径，文件 chip 使用剩余宽度并在自身内部截断；文件图标、diff 统计和展开入口继续保留。普通宽度仍显示完整动作标签与路径，桌面分栏与手机 Web 共用同一容器规则。
 - 所有 ToolCall 运行中都保留静态 kind 图标，不再替换成旋转 loading 图标；运行态通过 kind 文案扫光、状态文案和摘要内容表达，避免大量 toolcall 同时 streaming 时持续触发动画渲染开销。
@@ -215,7 +215,7 @@ WorkflowToolSummary 的发起、调整与补全摘要同样不用装饰性中点
 
 统计组头在展开和收起时始终单行；图标与箭头保持固定尺寸，中间统计文本可收缩，超长显示省略号，悬停查看完整统计。窄屏与中英文、深浅主题遵循相同规则。
 
-展开后的子项列表沿用思考详情的左侧导线颜色与位置：左侧偏移 8px，使用不占布局宽度的 1px 导线，内边距为 16px，文字起点为 24px，与组头的 16px 图标加 8px 间距严格对齐。组头保留图标，子工具及子思考摘要不显示行首图标，也不保留空图标槽；状态标记、文件图标和详情内图标不受影响。组头到子项为 8px，组内摘要间距为 8px，组外仍为 16px。收起时导线随子内容一起收起。
+展开后的子项列表沿用思考详情的左侧导线颜色与位置：左侧偏移 8px，使用不占布局宽度的 1px 导线，内边距为 16px，子行起点为 24px，与组头的 16px 图标加 8px 间距严格对齐。组头保留图标，子工具显示原有行首图标，子思考摘要继续隐藏行首图标且不预留图标槽；状态标记、文件图标和详情内图标不受影响。组头到子项为 8px，组内摘要间距为 8px，组外仍为 16px。收起时导线随子内容一起收起。
 
 分组内部展开思考正文时只保留外层分组导线，移除正文自身的左侧边框、外边距和内边距，使正文与该思考标题左对齐；正文顶部留白为 4px，保留弱化颜色、耗时、折叠箭头和滚动行为。独立思考块保留原有导线、缩进和 12px 顶部留白。桌面、手机宽度及公开分享使用相同规则。
 

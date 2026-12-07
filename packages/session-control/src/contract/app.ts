@@ -62,13 +62,18 @@ export const appReadSessionInputSchema = withSessionTarget(appSessionRefSchema, 
 /** 客户端类调用方新建会话时可选的权限模式（宿主权限菜单的三档，§17.12）。 */
 export const appClientSessionModeSchema = z.enum(["build", "guarded", "yolo"]);
 export type AppClientSessionMode = z.infer<typeof appClientSessionModeSchema>;
+// `$<level>` 只由 App owner 解析（docs/plugins/extension-host.md §18.1 H10）。CLI 位置不支持，
+// 所以只在 App 变体上覆盖说明，两种位置共用的 modelSchema 保持中性。
+const appModelSchema = modelSchema.describe(
+  "A model id from ListModels, either `modelId` or `providerId/modelId`. It must match exactly one configured model. Append `$<level>` to use one of that row's `reasoningLevels`; without the suffix the model's highest level is used. Omit the field to use the configured default.",
+);
 export const appCreateSessionInputSchema = withRequestIdentity(
   {
     project: appProjectRefSchema.describe(
       "A project from ListProjects, replayed exactly as that result returned it.",
     ),
     prompt: promptSchema,
-    model: modelSchema.optional(),
+    model: appModelSchema.optional(),
     requestId: requestIdSchema,
   },
   // mode 只给客户端（扩展，docs/plugins/extension-host.md §17.12）：只进端口，不进工具面；会话类带它由 App owner 拒绝。
@@ -82,7 +87,7 @@ export const appForkSessionInputSchema = withSessionTarget(appSessionRefSchema, 
 export const appSendToSessionInputSchema = withSessionTarget(
   appSessionRefSchema,
   { prompt: promptSchema, requestId: requestIdSchema },
-  { model: modelSchema.optional() },
+  { model: appModelSchema.optional() },
 );
 export const appInterruptSessionInputSchema = withSessionTarget(appSessionRefSchema, {
   expectedExecutionId: executionIdSchema,

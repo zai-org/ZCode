@@ -757,6 +757,132 @@ describe("gateway v4 chunked attachment transaction", () => {
     },
   );
 
+  it("用户上传的文本类附件按权威行授权预览，不支持预览的格式仍拒绝", async () => {
+    const markdown = {
+      ref: "/tmp/notes.md",
+      fileName: "notes.md",
+      mime: "text/markdown",
+      bytes: 7,
+    };
+    const json = {
+      ref: "/tmp/config.json",
+      fileName: "config.json",
+      mime: "application/json",
+      bytes: 2,
+    };
+    // docx 等 Office 附件已可预览（见下一条用例）；zip 不在右侧文件预览支持范围内。
+    const zip = {
+      ref: "/tmp/archive.zip",
+      fileName: "archive.zip",
+      mime: "application/zip",
+      bytes: 4,
+    };
+    const read = vi.fn().mockImplementation((_sessionId: string, input: { ref: string }) =>
+      Promise.resolve(
+        input.ref === json.ref
+          ? { bytes: Buffer.from("{}"), mediaType: "application/json" }
+          : { bytes: Buffer.from("# Title"), mediaType: "text/markdown" },
+      ),
+    );
+    const gateway = makeGateway({ readSessionAttachment: read });
+    ingestAttachmentRow(gateway, [markdown, json, zip]);
+    const request = {
+      sessionId: "s1",
+      target: { rowId: 2, entityId: "message-preview" },
+      offset: 0,
+      limit: 1000,
+    };
+    await expect(
+      gateway.attachmentRead({ ...request, ref: markdown.ref, attachmentIndex: 0 }),
+    ).resolves.toMatchObject({ dataBase64: Buffer.from("# Title").toString("base64") });
+    await expect(
+      gateway.attachmentRead({ ...request, ref: json.ref, attachmentIndex: 1 }),
+    ).resolves.toMatchObject({ nextOffset: null });
+    await expect(
+      gateway.attachmentRead({ ...request, ref: zip.ref, attachmentIndex: 2 }),
+    ).rejects.toThrow("fault.attachment.previewRefNotAuthorized");
+    await expect(
+      gateway.attachmentRead({
+        ...request,
+        ref: markdown.ref,
+        attachmentIndex: 0,
+        target: { ...request.target, entityId: "other-message" },
+      }),
+    ).rejects.toThrow("fault.attachment.previewRefNotAuthorized");
+    expect(read).toHaveBeenCalledTimes(2);
+    gateway.dispose();
+  });
+
+  it("docx/xlsx/pptx 附件按权威行授权预览，跨行、ref-only 与读回类型不符仍拒绝", async () => {
+    const docx = {
+      ref: "/tmp/report.docx",
+      fileName: "report.docx",
+      // 桌面文件选择器加入的 docx 按扩展名推断不出 mime，落库为 octet-stream。
+      mime: "application/octet-stream",
+      bytes: 4,
+    };
+    const xlsx = {
+      ref: "zcode-artifact://sheet",
+      fileName: "sheet.xlsx",
+      mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      bytes: 4,
+    };
+    const pptx = {
+      ref: "/tmp/deck.pptx",
+      fileName: "deck.pptx",
+      mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      bytes: 4,
+    };
+    const forged = {
+      ref: "/tmp/forged.docx",
+      fileName: "forged.docx",
+      mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      bytes: 4,
+    };
+    const resultMime: Record<string, string> = {
+      [docx.ref]: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      [xlsx.ref]: xlsx.mime,
+      [pptx.ref]: pptx.mime,
+      // 读回类型换成了非 Office 内容，二次类型校验必须拒绝。
+      [forged.ref]: "application/zip",
+    };
+    const read = vi
+      .fn()
+      .mockImplementation((_sessionId: string, input: { ref: string }) =>
+        Promise.resolve({ bytes: Buffer.from("PK\u0003\u0004"), mediaType: resultMime[input.ref] }),
+      );
+    const gateway = makeGateway({ readSessionAttachment: read });
+    ingestAttachmentRow(gateway, [docx, xlsx, pptx, forged]);
+    const request = {
+      sessionId: "s1",
+      target: { rowId: 2, entityId: "message-preview" },
+      offset: 0,
+      limit: 1000,
+    };
+    for (const [index, attachment] of [docx, xlsx, pptx].entries()) {
+      await expect(
+        gateway.attachmentRead({ ...request, ref: attachment.ref, attachmentIndex: index }),
+      ).resolves.toMatchObject({ mediaType: resultMime[attachment.ref], nextOffset: null });
+    }
+    await expect(
+      gateway.attachmentRead({ ...request, ref: forged.ref, attachmentIndex: 3 }),
+    ).rejects.toThrow("fault.attachment.previewNotMedia");
+    await expect(
+      gateway.attachmentRead({
+        ...request,
+        ref: docx.ref,
+        attachmentIndex: 0,
+        target: { ...request.target, entityId: "other-message" },
+      }),
+    ).rejects.toThrow("fault.attachment.previewRefNotAuthorized");
+    // 旧 renderer 的 ref-only 分支保持原范围，不放开 Office。
+    await expect(
+      gateway.attachmentRead({ sessionId: "s1", ref: pptx.ref, offset: 0, limit: 1000 }),
+    ).rejects.toThrow("fault.attachment.previewRefNotAuthorized");
+    expect(read).toHaveBeenCalledTimes(4);
+    gateway.dispose();
+  });
+
   it("legacy ref-only 读取在 durable previewRef 存在时不回退原始路径", async () => {
     const attachment = {
       ...pathRef,

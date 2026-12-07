@@ -28,6 +28,7 @@ import { writeDynamicWorkflowActivationEntryIfActivated } from "./dynamic-workfl
 import { writeSessionFeaturesEntryAfterFirstPersist } from "../session-features/contract.js";
 import {
   persistWorkspaceCheckpointEntry,
+  persistFileChangeSummaryEntry,
   persistWorkspaceFileRewindEntry,
 } from "./workspace-checkpoint-persistence.js";
 
@@ -282,6 +283,10 @@ async function persistDurableSessionEvent(
       timeUpdated: event.timestamp.getTime(),
     });
     return;
+  }
+
+  if (event.type === SessionEventType.WorkspaceFileChangeSummary) {
+    await persistFileChangeSummaryEntry(this, event);
   }
 
   if (event.type === SessionEventType.CheckpointCreated) {
@@ -626,6 +631,7 @@ async function persistSession(
       id: this.sessionId,
       // 受管 worktree 会话的项目身份映射回源仓库路径（§6.6.3），directory 仍是实际 cwd。
       projectID: projectIdFromDirectory(this.config.projectDirectory ?? directory),
+      ownerProjectPath: this.config.projectDirectory ?? directory,
       // Memory workspaceIdentity 是上游提供的不透明隔离键。这里只做类型品牌化，
       // 不能调用会改写字符串的 ID 生成器，否则恢复后的 Memory root 会发生漂移。
       workspaceID: this.config.workspaceIdentity ?? (workspaceIdentity as WorkspaceId | undefined),

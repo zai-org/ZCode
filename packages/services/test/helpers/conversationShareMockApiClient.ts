@@ -69,6 +69,8 @@ interface StoredPreparation {
 /** E2E 预置分享的 owner：匹配任意已登录 token，测试进程不需要知道桌面端 JWT。 */
 const ANY_OWNER_TOKEN = "*";
 const MANAGE_DEFAULT_LIMIT = 20;
+/** 对应服务端 preview_url_ttl 的设计默认值（10 分钟）。 */
+const MOCK_ARTIFACT_URL_TTL_MS = 10 * 60 * 1000;
 
 interface StoredShare {
   shareId: string;
@@ -85,6 +87,25 @@ interface StoredShare {
 }
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
+
+/** 仅 E2E 预置分享使用的占位附件 descriptor；不对应真实上传。 */
+function seededArtifact(sequence: number, index: number): ConversationShareArtifactDescriptor {
+  const artifactId = `seeded-${sequence}-${index}`;
+  return {
+    artifact_id: artifactId,
+    logical_artifact_key: artifactId,
+    producer_product_turn_id: `seeded-turn-${sequence}`,
+    artifact_version: 1,
+    state: "current",
+    ref: `zcode-artifact://share/${artifactId}`,
+    artifact_type: "markdown",
+    display_name: `${artifactId}.md`,
+    extension: "md",
+    mime_type: "text/markdown",
+    size_bytes: 1,
+    sha256: "0".repeat(64),
+  };
+}
 
 function success(data: unknown, headers?: ResponseInit["headers"]): Response {
   return new Response(JSON.stringify({ code: 0, msg: "", data }), {
@@ -616,6 +637,14 @@ export class ConversationShareMockApiClient implements ApiClient {
       created_at: share.createdAt,
       expires_at: share.expiresAt,
       ...(share.sourceSessionId ? { source_session_id: share.sourceSessionId } : {}),
+      // 与服务端一致：没有附件为 0，否则为 min(签名时长, 分享剩余有效期)，向上取整到秒；用可注入时钟。
+      artifact_url_max_ttl_seconds:
+        share.artifacts.length === 0
+          ? 0
+          : Math.max(
+              0,
+              Math.ceil(Math.min(MOCK_ARTIFACT_URL_TTL_MS, share.expiresAt - this.now()) / 1000),
+            ),
     };
   }
 
@@ -679,6 +708,8 @@ export class ConversationShareMockApiClient implements ApiClient {
         title: string;
         accessMode?: ConversationShareAccessMode;
         sourceSessionId?: string;
+        /** 预置的附件数；默认 0。管理接口据此决定附件地址最长剩余时长是否为 0。 */
+        artifactCount?: number;
       }>;
     };
     const created = body.items.map((item) => {
@@ -694,7 +725,9 @@ export class ConversationShareMockApiClient implements ApiClient {
         expiresAt: this.now() + this.ttlMs,
         title: item.title,
         accessMode: item.accessMode ?? "public_readonly",
-        artifacts: [],
+        artifacts: Array.from({ length: item.artifactCount ?? 0 }, (_, index) =>
+          seededArtifact(this.sequence, index),
+        ),
         request: {} as ConversationShareConfirmRequest,
       };
       this.shares.set(shareCode, share);

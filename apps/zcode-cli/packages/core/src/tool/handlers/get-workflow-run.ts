@@ -13,7 +13,8 @@
 //   4. **拼摘要**。`summary` 由结构化字段确定性拼出（get-workflow-run-summary.ts），
 //      没有模型参与。
 //
-// 刻意**不做** wait/block 语义：等待是 TaskOutput 的活，这里是即时快照。
+// 刻意**不做** wait/block 语义：这里是即时快照。main 要等本会话启动的 run 时结束本轮、等完成通知
+//（main 没有 TaskOutput，见 07-subagent.md「ZCode 当前实现」）。
 
 import {
   GET_WORKFLOW_RUN_MAX_HOLES,
@@ -55,7 +56,7 @@ const GET_WORKFLOW_RUN_DESCRIPTION = [
   WORKFLOW_RUN_INTROSPECTION_STEERING,
   "",
   "- Takes run_id — from CreateWorkflow's or AmendWorkflow's result, from a completion notification, or from ListWorkflowRuns.",
-  "- This is an instant snapshot and never waits. To block until a run THIS session started finishes, use TaskOutput instead: that is the waiting tool. GetWorkflowRun is the right tool when you must not wait, or when the run belongs to another session (TaskOutput cannot see those).",
+  "- This is an instant snapshot and never waits. To wait for a run THIS session started, end your turn: its completion notification wakes you. GetWorkflowRun is the right tool when you need the state now, or when the run belongs to another session (its notification never comes here).",
   "- The `artifacts` section lists what the run published for the user — files, documents and live dashboards that are ALREADY shown to them as cards. Refer to one by its title; do not paste its contents back. The one marked `primary` is the deliverable: point the user to it first.",
   "- Three terminal states: `completed`; `errored` (the script itself failed — not resumable, amend it); `stopped` with a stop reason — `user` (cancelled on purpose: resume only when the user asks), `model` (your own TaskStop), `provider` (a provider-side error such as an expired sign-in, a model missing from the plan or a quota cap — the `<error>` block names the cause and the fix; resolve it with the user, then resume), `interrupted` (the process that owned the run exited — continuing it is usually what the user wants), `superseded` (an AmendWorkflow replaced it; `<superseded_by>` names the successor — read that run instead, never resume this one).",
   "- A stopped run (other than a superseded one) can be continued with ResumeWorkflowRun — no rebuild needed, same run ID, same script.",

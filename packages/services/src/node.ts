@@ -9,6 +9,7 @@ export {
   createRemoteProjectConnectionAdmission,
   releaseRemoteProjectProfileHost,
   findRemoteProjectHostIdForProfile,
+  updateRemoteProjectHostServer,
   remoteProjectHostIdForProfile,
   remoteProjectHostIdForTarget,
   prepareRemoteServerConnection,
@@ -21,10 +22,16 @@ import {
   shouldRescanTaskAutoArchive,
 } from "#src/project/index.js";
 import {
-  createManagedWorktreeService,
+  createManagedWorktreeServices,
   createWorktreeRemovalGate,
+  IManagedWorktreeInventoryService,
   IManagedWorktreeService,
 } from "#src/managed-worktree-tasks/index.js";
+export {
+  createManagedWorktreeRouter,
+  type ManagedWorktreeRouter,
+} from "#src/managed-worktree-tasks/index.js";
+import { walkStorageRoot } from "./storage/adapters/fsWalker.js";
 export { createLegacySingleRootProjectService } from "#src/project/index.js";
 import { createAppControlService } from "#src/app-control/index.js";
 import {
@@ -212,12 +219,6 @@ export {
   requestHelperAccessibilityPermissionViaLaunchServices,
   requestHelperScreenRecordingPermissionViaLaunchServices,
 } from "./cua-permission-broker/index.js";
-export {
-  canonicalizeCuaHelperInstallerOptions,
-  createCanonicalCuaHelperInstaller,
-  normalizeCuaHelperArch,
-  normalizeCuaHelperArchs,
-} from "./cua-permission-broker/cuaHelperInstaller.js";
 export type {
   CuaHelperInstaller,
   CuaHelperInstallerOptions,
@@ -599,7 +600,11 @@ import {
   buildAgentRuntimeEnv,
 } from "./runtime-tools/agentProxyEnv.js";
 import { ensureAppCaCert } from "./runtime-tools/appCaCert.js";
-import { buildHelperOpenArgs, isCuaLocalDevelopmentRuntime } from "@zcode/zcode-cua/broker/server";
+import {
+  buildHelperOpenArgs,
+  createCuaHelperInstaller,
+  isCuaLocalDevelopmentRuntime,
+} from "@zcode/zcode-cua/broker/server";
 import { createServiceLogger, type ServiceLogger } from "#src/logger/serviceLogger.js";
 import { ensureTelemetryDeviceMid } from "#src/telemetry/telemetryCore.js";
 import { IOffPeakTaskService } from "./session/offPeakTask.js";
@@ -661,7 +666,6 @@ import {
   WindowsCuaDevRuntimeResolutionError,
   type WindowsCuaRuntime,
 } from "#src/cua-permission-broker/windowsCuaDevRuntime.js";
-import { createCanonicalCuaHelperInstaller } from "./cua-permission-broker/cuaHelperInstaller.js";
 import { WindowsCuaHelperHost } from "#src/cua-permission-broker/windowsCuaDevHelperHost.js";
 import {
   getStableCuaPipeName,
@@ -1146,7 +1150,7 @@ export function createDefaultCuaProductHelper(
       createProductCuaHelperHost({
         logger,
         env: process.env,
-        helperInstaller: createCanonicalCuaHelperInstaller({
+        helperInstaller: createCuaHelperInstaller({
           logger,
           env: process.env,
           bundledAppPath: bundledHelperAppPath,
@@ -1304,9 +1308,14 @@ export function createLocalServices(options: {
   ) => void;
   processLifecycleReporter?: RuntimeProcessLifecycleReporter;
   taskRuntimeReporter?: RuntimeTaskReporter;
-  /** 阻止退出的事项变化（docs/git/worktree.md §6.4）；桌面 Host 转发给 main 汇总确认。 */
-  quitBlockerReporter?: {
-    onQuitBlockersChanged(blockers: import("@zcode/shared").HostQuitBlocker[]): void;
+  /**
+   * 正在进行的受管 worktree 操作清单变化（docs/git/worktree.md §6.4）：桌面 Host 按类型计数为阻止退出事项，
+   * 转发给 main 汇总确认；Source Server Core 列入上报给 Supervisor 的运行中任务清单。
+   */
+  worktreeActivityReporter?: {
+    onDidChangeWorktreeActivities(
+      activities: readonly import("@zcode/shared").ManagedWorktreeActivity[],
+    ): void;
   };
   /** workspace 文件搜索默认使用内置过滤器；后续规则来源只需在 Host 装配时注入最终实现。 */
   workspaceFileSearchFilter?: WorkspaceFileSearchFilter;
@@ -1351,7 +1360,7 @@ export function createLocalServices(options: {
   resolveBotProjectConnection?: (hostId: string) => BotProjectConnection | undefined;
   remoteProjectConnection?: Pick<
     Parameters<typeof createRemoteProjectService>[0],
-    "connectHost" | "readConnectionStates"
+    "connectHost" | "updateHost" | "readConnectionStates"
   >;
   cuaProductMcpServerResolver?: CuaProductMcpServerResolver;
   agentTelemetry?: {
@@ -2001,7 +2010,7 @@ export function createLocalServices(options: {
         bundledAppPath: resolveBundledCuaHelperAppPath(),
         exists: existsSync,
         ensureInstalled: (bundledAppPath) =>
-          createCanonicalCuaHelperInstaller({
+          createCuaHelperInstaller({
             logger: cuaStatusLaunchLog,
             env: process.env,
             bundledAppPath,
@@ -2413,11 +2422,13 @@ export function createLocalServices(options: {
       worktreeRemovalGate.runSessionOperation(
         target.sessionId,
         async () => {
-          // 只有本地任务可能运行在受管 worktree 中；cwd 只经 tasks-index 同一行得到（§2.1）。
-          // 没有任务行时返回 null（未知），由闸门在删除期间拒绝，不回退为 workspace 目录。
-          if (target.workspaceIdentity?.trim()) return target.workspacePath;
+          // cwd 只经 tasks-index 同一行得到（§2.1）；本地与远程任务都可能运行在受管 worktree 中（§3.13）。
+          // 没有任务行时返回 null（未知），由闸门在删除检查期间拒绝，不回退为 workspace 目录。
           return (await taskIndexRepo.getProjectRepository()).readTaskCwd({
             workspacePath: target.workspacePath,
+            ...(target.workspaceIdentity?.trim()
+              ? { workspaceIdentity: target.workspaceIdentity.trim() }
+              : {}),
             taskId: target.sessionId,
           });
         },
@@ -2765,10 +2776,7 @@ export function createLocalServices(options: {
     settingService,
     isCwdBlocked: (cwd) => worktreeRemovalGate.isRemoving(cwd),
   });
-  const isLocalProjectHost =
-    !options?.projectStorageHostId || options.projectStorageHostId === "local";
-  const managedWorktreeService = createManagedWorktreeService({
-    isLocalHost: isLocalProjectHost,
+  const managedWorktrees = createManagedWorktreeServices({
     repository: () => taskIndexRepo.getProjectRepository(),
     git: createGitWorktreeRepo({
       commandProvider: createGitCommandProvider(),
@@ -2778,10 +2786,25 @@ export function createLocalServices(options: {
     runtime: {
       hasTerminalsUnder: async (path) =>
         (await terminalService.listTerminalIdsUnderPath({ path })).length > 0,
-      releaseSessionsUnder: async (target) => {
+      releaseSessionsUnder: async (directory) => {
         if (!zcodeAgentService.releaseSessionsUnderDirectory)
           throw new Error("worktree.release-unsupported");
-        return await zcodeAgentService.releaseSessionsUnderDirectory(target);
+        return await zcodeAgentService.releaseSessionsUnderDirectory({ directory });
+      },
+      // 占用空间与存储页同一口径：lstat 求和，不跟随符号链接；低并发，避免大目录占满 IO（§3.10）。
+      measureDirectory: async (path) => {
+        let bytes = 0;
+        let lastModifiedAt: number | null = null;
+        await walkStorageRoot({
+          rootPath: path,
+          concurrency: 2,
+          onEntry: (entry) => {
+            bytes += entry.bytes;
+            if (lastModifiedAt === null || entry.mtimeMs > lastModifiedAt)
+              lastModifiedAt = entry.mtimeMs;
+          },
+        });
+        return { bytes, lastModifiedAt };
       },
     },
     agent: {
@@ -2795,10 +2818,8 @@ export function createLocalServices(options: {
         return await zcodeAgentService.queryCommandResult(target);
       },
     },
-    reportCreatingCount: (count) =>
-      options?.quitBlockerReporter?.onQuitBlockersChanged(
-        count > 0 ? [{ kind: "worktree-creating", count }] : [],
-      ),
+    reportActivity: (activities) =>
+      options?.worktreeActivityReporter?.onDidChangeWorktreeActivities(activities),
     afterChange: publishProjectChange,
   });
   // task wrapper 由 ZCode task service adapter 提供；核心 session 状态由 ZCode agent server 维护。
@@ -3011,7 +3032,8 @@ export function createLocalServices(options: {
       }),
     )
     .register(IGitService, gitService)
-    .register(IManagedWorktreeService, managedWorktreeService)
+    .register(IManagedWorktreeService, managedWorktrees.worktrees)
+    .register(IManagedWorktreeInventoryService, managedWorktrees.inventory)
     .register(IGitCheckpointService, gitCheckpointService)
     .register(ISystemService, systemService)
     .register(ITerminalService, terminalService)
@@ -3609,6 +3631,10 @@ export async function createServerHostServices(options: {
   zcodeBuiltinProviderConfigFilePath: string;
   providerProvisioningTargetEnabled?: boolean;
   credentialCipherProvider?: CredentialCipher;
+  /** 正在进行的受管 worktree 操作（docs/git/worktree.md §6.4）：Core 列入运行中任务清单。 */
+  worktreeActivityReporter?: NonNullable<
+    Parameters<typeof createLocalServices>[0]
+  >["worktreeActivityReporter"];
 }) {
   // 无桌面环境不能等到首次登录或 Provisioning 才发现系统库缺失。
   const credentialCipherProvider =
@@ -3654,6 +3680,9 @@ export async function createServerHostServices(options: {
     topicResourceRelayChannel: options.topicResourceRelayChannel,
     projectStorageHostId,
     sourceServerWorkspaceService,
+    ...(options.worktreeActivityReporter
+      ? { worktreeActivityReporter: options.worktreeActivityReporter }
+      : {}),
   });
   return { services, workspaceIdentityMapper, migrationFailedPathCount };
 }

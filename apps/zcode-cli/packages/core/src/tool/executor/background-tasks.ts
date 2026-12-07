@@ -103,7 +103,7 @@ export class BackgroundTaskTracker {
     // 修复原因：Agent 进入后台（run_in_background 启动、autoBackgroundMs 或立即发送转后台）后 child 很快结束时，
     // runner 已把任务改成终态并写了 BackgroundTaskCompleted，这里才写 BackgroundTaskStarted(running)，
     // 投影按后到的事件把它一直显示成运行中。终态只由 runner 的收尾或停止入口（stopTask）提交，Completed 由
-    // 提交方写（收尾在提交的同一段同步代码里发起写入，stopTask 写完产物后再写）。这里的检查和发起 Started
+    // 提交方写（收尾和 stopTask 都在写完结果文件之后再写）。这里的检查和发起 Started
     // 写入在同一段同步代码里，读到终态就不再写 Started；之后的追踪与收尾照旧。
     const settledLocalAgent = this.isSettledLocalAgentTask(toolCall, taskId);
     try {

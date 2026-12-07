@@ -62,7 +62,7 @@
         "source": "synthetic",
         "syntheticReason": "先建立 compact coverage，再验证 edit 使用 same-session branch cut。"
       },
-      "maxMatches": 1,
+      "maxMatches": 2,
       "match": {
         "method": "POST",
         "pathIncludes": "/messages",
@@ -72,7 +72,7 @@
           "V4_EDIT_ORIGINAL_REPLY",
           "\"stream\":true"
         ],
-        "bodyExcludes": ["Generate a concise title"]
+        "bodyExcludes": ["Generate a concise title", "will be removed"]
       },
       "response": {
         "statusCode": 200,
@@ -83,6 +83,32 @@
           "inputTokens": 128,
           "outputTokens": 32,
           "text": "<summary>The original compact-covered request asked for V4_EDIT_ORIGINAL_REPLY. No files or tools were used.</summary>"
+        }
+      }
+    },
+    {
+      "id": "v4-edit-side-replacement",
+      "description": "Side after edit receives the kept prefix but not the removed turn.",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "Check that the child first input is executed against the rewound parent branch."
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_V4_EDIT_SIDE_QUESTION"],
+        "bodyIncludes": ["side prefix"],
+        "bodyExcludes": ["side removed turn", "Generate a concise title"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "v4-edit-side-replacement",
+          "inputTokens": 50,
+          "outputTokens": 5,
+          "text": "V4_EDIT_SIDE_REPLY"
         }
       }
     },

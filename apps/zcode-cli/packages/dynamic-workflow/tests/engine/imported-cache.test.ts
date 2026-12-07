@@ -37,6 +37,11 @@ interface SetupOpts {
   caps?: Caps;
   importedCache?: ImportedRunCache;
   inheritedTokens?: number;
+  /**
+   * 脚本声明的 world.run 命令集。引擎对每条 run 请求核验命令在集合里（缺席即空集、一条也不能跑）。
+   * 缺省列出本文件大多数用例会执行的命令。
+   */
+  worldRunCommands?: ReadonlySet<string>;
 }
 
 function setup(opts: SetupOpts = {}) {
@@ -47,6 +52,7 @@ function setup(opts: SetupOpts = {}) {
     driver,
     caps: opts.caps ?? { maxConcurrency: 16 },
     askSpecs: ASK_SITES,
+    worldRunCommands: opts.worldRunCommands ?? new Set(["npm", "pnpm", "sed", "deploy.sh"]),
     validate: () => [],
     resumedFrom: "run-a",
     ...(opts.importedCache === undefined ? {} : { importedCache: opts.importedCache }),

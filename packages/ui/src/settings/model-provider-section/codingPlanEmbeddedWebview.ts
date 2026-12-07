@@ -110,6 +110,7 @@ export function buildCodingPlanEmbeddedWebviewUrl({
   theme,
   audience,
   teamPlanKey,
+  creditsTab,
 }: {
   origin: string;
   provider: CodingPlanWebsiteProvider;
@@ -120,8 +121,13 @@ export function buildCodingPlanEmbeddedWebviewUrl({
   theme?: CodingPlanEmbeddedTheme | null;
   audience?: CodingPlanPurchaseAudience;
   teamPlanKey?: string | null;
+  creditsTab?: "purchase" | "history";
 }): string {
-  const url = new URL("/coding-plan", normalizeZCodeEndpointOrigin(origin));
+  const url = new URL(
+    creditsTab ? "/coding-plan/credits" : "/coding-plan",
+    normalizeZCodeEndpointOrigin(origin),
+  );
+  if (creditsTab) url.searchParams.set("tab", creditsTab);
   url.searchParams.set("provider", provider);
   url.searchParams.set("embedded", "app");
   url.searchParams.set("lang", codingPlanLocaleToWebsiteLang(locale));

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 
 import {
+  resolveCodingPlanUpgradeMockScenario,
   resetCodingPlanUpgradeMockServer,
   shouldPrepareCodingPlanUpgradeMockForBuild,
   startCodingPlanUpgradeMockServer,
@@ -10,6 +11,40 @@ import {
 
 describe("Coding Plan upgrade E2E mock server", () => {
   let server: CodingPlanUpgradeMockServer | null = null;
+  it.each([
+    "background/conversation-session-activity-retention.test.ts",
+    "history/conversation-session-file-summary-cold-start.test.ts",
+    "projects/conversation-session-git-review-entry.test.ts",
+    "projects/conversation-session-virtual-project.test.ts",
+    "projects/conversation-session-virtual-project-mentions.test.ts",
+    "projects/conversation-session-virtual-project-mobile.test.ts",
+    "subagents/conversation-session-activity-subagent-retention.test.ts",
+  ])("isolates conversation control-plane requests for %s", async (spec) => {
+    for (const path of [spec, spec.replaceAll("/", "\\")]) {
+      const specs = [`./test/e2e/conversation-session/${path}`];
+      expect(resolveCodingPlanUpgradeMockScenario(specs)).toBe("webview-refresh-provider");
+      expect(shouldPrepareCodingPlanUpgradeMockForBuild(specs)).toBe(true);
+    }
+    server = await startCodingPlanUpgradeMockServer("webview-refresh-provider");
+    expect(await fetchJson(`${server.baseUrl}/api/v1/marketing/touch`)).toMatchObject({
+      data: { deliveries: [] },
+    });
+    await resetCodingPlanUpgradeMockServer(server.baseUrl, "manual-claim-experience", {
+      marketingTouch: true,
+    });
+    await fetch(`${server.baseUrl}/__e2e/marketing/reset`, {
+      method: "POST",
+      body: JSON.stringify({ banner: true }),
+    });
+    const marketing = await fetchJson<{ data: { deliveries: unknown[] } }>(
+      `${server.baseUrl}/api/v1/marketing/touch`,
+    );
+    expect(marketing.data.deliveries.length).toBeGreaterThan(0);
+    await resetCodingPlanUpgradeMockServer(server.baseUrl, "webview-refresh-provider");
+    expect(await fetchJson(`${server.baseUrl}/api/v1/marketing/touch`)).toMatchObject({
+      data: { deliveries: [] },
+    });
+  });
   it("serves the isolated rewards bridge consumer on cn/en routes", async () => {
     server = await startCodingPlanUpgradeMockServer("manual-claim-experience", {
       marketingTouch: true,

@@ -5,6 +5,16 @@
 - 本规范只覆盖 provider-visible `TaskOutput`、兼容别名、运行状态读取、输出投影和完成通知去重。
 - 不新增 `TaskCreate`、`TaskList`、`TaskGet`、`TaskUpdate`、`remote_agent` runtime 或 ToolSearch/deferred-loading 基建。
 
+## 可用范围（2026-11-20）
+
+- 只有 workflow actor 注册 `TaskOutput`：runtime 的 `taskType` 是 `workflow_child` 或 `nested_workflow_child`。
+  main 和 subagent（`subagent_child`）不注册，调用时得到未知工具错误。
+- main 和后台启动的子代理等后台工作的方式是结束本轮、等 `<task-notification>` 唤醒（Bash 描述写明完成会通知、
+  不要轮询输出文件）。前台启动的子代理在最终回复时结束，后台命令随之停止，本轮内要等结果时没有专门的工具，是已知
+  限制。workflow actor 必须在这次 ask 里交出结果，本轮结束后没有读通知的一方，所以用 `TaskOutput` 在本轮内等待。
+- 规则与原因见 [07-subagent.md](../apps/zcode-cli/docs/design/v2/tool/07-subagent.md)「ZCode 当前实现」；本文其余
+  合同（描述、读取、投影、去重）不变。
+
 ## Provider-visible contract
 
 Provider 只接收一个 canonical tool：

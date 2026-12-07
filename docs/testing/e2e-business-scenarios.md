@@ -210,7 +210,7 @@ Lint 的 671 条既有警告均不在本次改动文件。测试及 JSON 格式�
 | [resource-manager/telemetry](../../packages/desktop/test/e2e/resource-manager/telemetry/)                               |         2 |         0 |          0 |
 | [settings/agent](../../packages/desktop/test/e2e/settings/agent/)                                                       |         2 |         1 |          1 |
 | [settings/general](../../packages/desktop/test/e2e/settings/general/)                                                   |         4 |         1 |          0 |
-| [settings/mcp](../../packages/desktop/test/e2e/settings/mcp/)                                                           |         1 |         2 |          0 |
+| [settings/mcp](../../packages/desktop/test/e2e/settings/mcp/)                                                           |         1 |         3 |          0 |
 | [settings/providers](../../packages/desktop/test/e2e/settings/providers/)                                               |        11 |         0 |          0 |
 | [settings/shortcuts](../../packages/desktop/test/e2e/settings/shortcuts/)                                               |         3 |         0 |          0 |
 | [ui-shell/composer](../../packages/desktop/test/e2e/ui-shell/composer/)                                                 |         2 |         1 |          0 |

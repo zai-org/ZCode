@@ -1,3 +1,4 @@
+import { turnFileChangeSummarySchema, type ModelCompletePayload } from "@zcode/contracts";
 import { createHash } from "node:crypto";
 import { isAbsolute, resolve } from "node:path";
 import { applyPatch, type StructuredPatch } from "diff";
@@ -33,12 +34,16 @@ import type {
 import type { AgentRuntimeInternal } from "../internal.js";
 
 type PlannedFileState = {
+  encoding?: import("@zcode/contracts").FileSystemTextEncoding;
+  lineEndings?: import("@zcode/contracts").FileSystemLineEndings;
   content: string | null;
   exists: boolean;
   hash: string | null;
 };
 
 type FileCheckpointOperation = {
+  beforeEncoding?: import("@zcode/contracts").FileSystemTextEncoding;
+  beforeLineEndings?: import("@zcode/contracts").FileSystemLineEndings;
   action: "restore" | "delete";
   afterContent: string | null;
   artifact: WorkspaceCheckpointArtifact;
@@ -104,8 +109,7 @@ export async function applyWorkspaceFileRewind(
     commitAfterApply?: () => Promise<void>;
   } = {},
 ): Promise<WorkspaceFileRewindApplyResult> {
-  const traceContext =
-    options.traceContext ?? getCurrentTraceContext() ?? this.rootTraceContext;
+  const traceContext = options.traceContext ?? getCurrentTraceContext() ?? this.rootTraceContext;
   const plan = await buildWorkspaceFileRewindPlan.call(this, {
     ...options,
     traceContext,
@@ -171,6 +175,9 @@ export async function applyWorkspaceFileRewind(
         {
           path: operation.path,
           content: operation.beforeContent,
+          // 删除/移动后的重建不能使用默认 UTF-8/LF，必须还原该文件原格式。
+          encoding: operation.beforeEncoding,
+          lineEndings: operation.beforeLineEndings,
           createParents: true,
           atomic: true,
           trace: traceContext,
@@ -267,6 +274,8 @@ async function compensateFileRewindJournal(
     await this.fileSystemPort!.writeTextFile({
       path: entry.path,
       content: entry.state.content,
+      encoding: entry.state.encoding,
+      lineEndings: entry.state.lineEndings,
       createParents: true,
       atomic: true,
       trace: traceContext,
@@ -285,8 +294,7 @@ async function buildWorkspaceFileRewindPlan(
     traceContext?: TraceContext;
   },
 ): Promise<WorkspaceFileRewindPlan> {
-  const traceContext =
-    options.traceContext ?? getCurrentTraceContext() ?? this.rootTraceContext;
+  const traceContext = options.traceContext ?? getCurrentTraceContext() ?? this.rootTraceContext;
   if (!this.artifactStore || !this.fileSystemPort) {
     return {
       canApply: false,
@@ -312,22 +320,109 @@ async function buildWorkspaceFileRewindPlan(
     targetCheckpointId: options.targetCheckpointId,
     targetMessageId: options.targetMessageId,
     targetMessageIds: options.targetMessageIds,
+    targetTurnId: options.targetTurnId,
   });
-  if (checkpoints.length === 0) {
-    return {
-      canApply: false,
-      ignoredFiles: [],
-      operations: [],
-      safeFiles: [],
-      unsafeFiles: [],
-    };
+  // 缺口属于实际修改事实。只检查成功 checkpoint 会误把部分撤销报告为整轮成功。
+  const messageIds = new Set(
+    [
+      ...(options.targetMessageIds ?? []),
+      ...(options.targetMessageId ? [options.targetMessageId] : []),
+      ...checkpoints.map((checkpoint) => checkpoint.targetMessageId ?? checkpoint.messageId),
+    ].map(String),
+  );
+  const missing = new Map<string, WorkspaceFileRewindUnsafeFile>();
+  const addMissing = (
+    items: {
+      path: string;
+      checkpointMissing?: boolean;
+      writeCount: number;
+      toolNames?: string[];
+    }[],
+  ) => {
+    for (const item of items)
+      if (item.checkpointMissing) {
+        const path = resolveCheckpointFilePath(this.workspaceRoot, item.path);
+        missing.set(path, {
+          path,
+          reason: "checkpoint_unreadable",
+          operationCount: item.writeCount,
+          toolNames: item.toolNames ?? [],
+        });
+      }
+  };
+  // 仅有成功 checkpoint 不能证明整轮完整；辅助存储失败时，冷恢复必须拒绝部分撤销。
+  const settlements = new Map<string, number>();
+  const checkpointTurns = new Map<string, string>();
+  for (const event of events) {
+    if (event.type === SessionEventType.CheckpointCreated && event.turnId) {
+      checkpointTurns.set(
+        (event.payload as CheckpointCreatedPayload).checkpointId,
+        String(event.turnId),
+      );
+    }
+    if (event.type !== SessionEventType.WorkspaceFileChangeSummary || !event.turnId) continue;
+    const parsed = turnFileChangeSummarySchema.safeParse(event.payload);
+    if (!parsed.success || !parsed.data.messageId) continue;
+    const key = `${event.turnId}\0${parsed.data.messageId}`;
+    settlements.set(key, Math.max(settlements.get(key) ?? -1, parsed.data.version ?? 0));
+  }
+  for (const checkpoint of checkpoints) {
+    addMissing(checkpoint.fileChanges?.items ?? []);
+    // 重试或编辑可能保留消息身份，不能借用其他运行轮次的收尾证明。
+    const turnId = checkpointTurns.get(checkpoint.checkpointId);
+    const version = turnId
+      ? settlements.get(`${turnId}\0${checkpoint.targetMessageId ?? checkpoint.messageId}`)
+      : undefined;
+    if (
+      checkpoint.requiresFileChangeSettlement &&
+      (version === undefined || version < (checkpoint.fileChanges?.version ?? 0))
+    ) {
+      const path = `checkpoint:${checkpoint.checkpointId}`;
+      missing.set(path, {
+        path,
+        reason: "checkpoint_unreadable",
+        operationCount: checkpoint.fileCount ?? 1,
+        toolNames: [],
+        message: "File change settlement is unavailable.",
+      });
+    }
+  }
+  for (const event of events) {
+    if (
+      event.type !== SessionEventType.ModelComplete &&
+      event.type !== SessionEventType.WorkspaceFileChangeSummary
+    )
+      continue;
+    const parsed = turnFileChangeSummarySchema.safeParse(
+      event.type === SessionEventType.WorkspaceFileChangeSummary
+        ? event.payload
+        : (event.payload as ModelCompletePayload).fileChanges,
+    );
+    if (!parsed.success) continue;
+    const summary = parsed.data;
+    if (
+      (summary.messageId && messageIds.has(summary.messageId)) ||
+      (!messageIds.size &&
+        options.targetTurnId &&
+        !String(options.targetTurnId).includes("~") &&
+        String(event.turnId) === String(options.targetTurnId))
+    )
+      addMissing(summary.items);
+  }
+  // 终态事件尚未到达时，也不能绕过当前轮已知的缺口。
+  for (const entry of this.currentTurnFileChanges.values()) {
+    if (
+      (entry.messageId && messageIds.has(entry.messageId)) ||
+      (!messageIds.size && options.targetTurnId === this.activeTurn?.turnId)
+    )
+      addMissing([{ ...entry, toolNames: [...entry.toolNames] }]);
   }
 
   const artifacts: Array<{
     artifact: WorkspaceCheckpointArtifact;
     checkpoint: CheckpointCreatedPayload;
   }> = [];
-  const unreadableFiles: WorkspaceFileRewindUnsafeFile[] = [];
+  const unreadableFiles: WorkspaceFileRewindUnsafeFile[] = [...missing.values()];
 
   for (const checkpoint of checkpoints) {
     throwIfTurnAborted(options.abortSignal);
@@ -391,6 +486,8 @@ async function buildWorkspaceFileRewindPlan(
         afterContent,
         artifact,
         beforeContent: file.beforeContent,
+        beforeEncoding: file.beforeEncoding,
+        beforeLineEndings: file.beforeLineEndings,
         checkpoint,
         path: filePath,
         toolName: artifact.toolName,
@@ -448,6 +545,8 @@ async function buildWorkspaceFileRewindPlan(
     });
     applyOperations.push(operation);
   }
+
+  for (const path of missing.keys()) safeByPath.delete(path);
 
   for (const [path, unsafe] of unsafeByPath) {
     safeByPath.delete(path);
@@ -509,10 +608,7 @@ function resolveTargetCheckpoints(
       .map((event) => event.payload)
       .filter((payload): payload is CheckpointCreatedPayload => {
         const checkpoint = payload as Partial<CheckpointCreatedPayload>;
-        return (
-          checkpoint.scope === RewindScope.Workspace ||
-          checkpoint.scope === RewindScope.Both
-        );
+        return checkpoint.scope === RewindScope.Workspace || checkpoint.scope === RewindScope.Both;
       });
   }
 
@@ -524,7 +620,8 @@ function resolveCheckpointAfterContent(
   file: WorkspaceCheckpointArtifact["files"][number],
 ): string | null | undefined {
   const afterContent = (file as { afterContent?: unknown }).afterContent;
-  if (typeof afterContent === "string") {
+  // 删除必须匹配磁盘缺失，不能与存在的空文件混为一谈。
+  if (afterContent === null || typeof afterContent === "string") {
     return afterContent;
   }
 
@@ -563,6 +660,8 @@ async function readCurrentFileState(
     );
     return {
       content: read.content,
+      encoding: read.encoding,
+      lineEndings: read.lineEndings,
       exists: true,
       hash: hashContent(read.content),
     };

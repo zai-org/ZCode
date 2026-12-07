@@ -357,3 +357,95 @@ describe("首响独立通知兼容旧 strict fact", () => {
     expect(fact).not.toHaveProperty("inputTokens");
   });
 });
+
+describe("失败轮归因独立通知（turn.failure）", () => {
+  const turnError = (attribution: Record<string, unknown> | undefined, inputId?: string) =>
+    event(
+      SessionEventType.TurnError,
+      {
+        turnPhase: "model",
+        ...(inputId ? { inputId } : {}),
+        error: {
+          type: "unknown_error",
+          code: "model_request_failed",
+          message: "Model request failed.",
+          ...(attribution ? { attribution } : {}),
+        },
+      },
+      2,
+    );
+
+  it("从 attribution 取 reason / HTTP 状态码 / 供应商码，终态事实不带这些字段", () => {
+    const normalizer = new ConversationTelemetryFactNormalizer();
+    normalizer.normalize("parent", event(SessionEventType.TurnStarted, { inputId: "c1" }, 1));
+    const raw = turnError(
+      { source: "provider", reason: "auth_failed", statusCode: 401, providerErrorCode: "1113" },
+      "c1",
+    );
+    // 必须先于 normalize：normalize 处理 TurnError 会清掉轮次映射。
+    const failure = normalizer.normalizeTurnFailure("parent", raw);
+    const terminal = normalizer.normalize("parent", raw);
+    expect(failure).toEqual({
+      version: 1,
+      kind: "turn.failure",
+      eventId: String(raw.id),
+      eventSeq: 2,
+      occurredAt: expect.any(Number),
+      sessionId: "parent",
+      turnId: "turn",
+      sourceCommandId: "c1",
+      errorReason: "auth_failed",
+      errorStatusCode: 401,
+      providerErrorCode: "1113",
+    });
+    expect(terminal).toMatchObject({ kind: "turn.terminal", eventId: String(raw.id) });
+    expect(terminal).not.toHaveProperty("errorReason");
+    expect(terminal).not.toHaveProperty("errorStatusCode");
+    expect(terminal).not.toHaveProperty("providerErrorCode");
+  });
+
+  it("没有 inputId 时用轮次映射取 sourceCommandId", () => {
+    const normalizer = new ConversationTelemetryFactNormalizer();
+    normalizer.normalize("parent", event(SessionEventType.TurnStarted, { inputId: "c2" }, 1));
+    expect(
+      normalizer.normalizeTurnFailure("parent", turnError({ reason: "empty_model_response" })),
+    ).toMatchObject({ sourceCommandId: "c2", errorReason: "empty_model_response" });
+  });
+
+  it.each([
+    ["没有 attribution", undefined],
+    ["只有 source 等其他字段", { source: "network", retryable: true }],
+    [
+      "取值不合规",
+      { reason: "Not A Reason", statusCode: 1000, providerErrorCode: "has space / slash" },
+    ],
+    ["状态码不是整数", { statusCode: 401.5 }],
+  ])("%s 时不发送归因通知", (_name, attribution) => {
+    const normalizer = new ConversationTelemetryFactNormalizer();
+    expect(normalizer.normalizeTurnFailure("parent", turnError(attribution, "c3"))).toBeNull();
+  });
+
+  it("只放行合规的那部分字段", () => {
+    const normalizer = new ConversationTelemetryFactNormalizer();
+    const failure = normalizer.normalizeTurnFailure(
+      "parent",
+      turnError(
+        { reason: "network_error", statusCode: 42, providerErrorCode: "x".repeat(65) },
+        "c4",
+      ),
+    );
+    expect(failure).toMatchObject({ errorReason: "network_error" });
+    expect(failure).not.toHaveProperty("errorStatusCode");
+    expect(failure).not.toHaveProperty("providerErrorCode");
+  });
+
+  it("非 TurnError 事件不产生归因通知", () => {
+    const normalizer = new ConversationTelemetryFactNormalizer();
+    expect(
+      normalizer.normalizeTurnFailure(
+        "parent",
+        event(SessionEventType.TurnComplete, { resultType: "cancelled", inputId: "c5" }, 2),
+      ),
+    ).toBeNull();
+  });
+});

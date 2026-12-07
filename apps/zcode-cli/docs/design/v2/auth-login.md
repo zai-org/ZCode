@@ -104,14 +104,15 @@ The ZAI OAuth session keys are:
 
 ```text
 oauth:active_provider       -> "zai"
-oauth:zai:access_token      -> data.zai.access_token
+oauth:zai:access_token      -> Z.AI business token returned by /api/auth/z/login
 zcodejwttoken               -> data.token
 oauth:zai:user_info         -> JSON.stringify(data.user)
 ```
 
-These keys are not the runtime model API key. They only preserve the Z.AI app
-login state and allow the CLI to exchange the Z.AI access token for a Coding
-Plan Project Access Token.
+These keys preserve the Z.AI login state. Desktop and Standalone use the stored
+business token to request a Coding Plan Project Access Token (PAT). The original
+OAuth access token is used only during login. The existing encrypted store and
+session commit guard write the business token with the ZCode JWT and profile.
 
 `zcode logout` snapshots shared OAuth keys, account identity/source pointers, and
 only explicitly manual accounts' private model credential keys, then compares
@@ -223,16 +224,25 @@ Key setup persists model credentials; OAuth setup retains the login session and
 stable identity, then resolves a Project Access Token before each HTTP attempt.
 
 `Z.AI Coding Plan` reuses the ZAI CLI OAuth flow above. After Poll returns
-`ready`, the CLI stores the existing ZAI OAuth session keys and exchanges
-`data.zai.access_token` for a Project Access Token:
+`ready`, the CLI uses `data.zai.access_token` to obtain the business token:
 
 1. `POST https://api.z.ai/api/auth/z/login` with `{ "token": accessToken }`.
-2. Use the returned biz token as `Authorization: Bearer <token>`.
-3. Read customer org/project information.
-4. Find or create an API key named `zcode-api-key`.
-5. Issue `POST /api/biz/v1/organization/{org}/projects/{project}/api_keys/{id}/access_tokens`
+2. Use the returned business token to read customer org/project information and
+   find or create an API key named `zcode-api-key`.
+3. Issue `POST /api/biz/v1/organization/{org}/projects/{project}/api_keys/{id}/access_tokens`
    with the biz login JWT and `{clientType: "zcode", clientVersion}`.
-6. Keep the Token in memory; persist only the stable user identity and OAuth source marker.
+4. After the check succeeds, commit the business token to the existing OAuth
+   session. The PAT is never persisted.
+
+Later processes use the stored business token directly to request a PAT. An
+upgraded CLI reads the shared value as a business token, including values
+written by Desktop. The older Node CLI wrote the original OAuth token under
+the same key, so the stored value alone cannot identify the token kind. If a
+Z.AI business API returns HTTP 401 while preparing a model request, the TUI
+shows a turn error that tells the user to run `zcode login zai`. Other failures
+keep their existing error messages.
+Preserve stored credentials on failure. No usage-time exchange or migration is
+performed. An older Node CLI may require a fresh login after a downgrade.
 
 `BigModel Coding Plan` uses a local callback server rather than the desktop app
 deeplink:
@@ -357,8 +367,6 @@ Required coverage:
 
 沿用共享 PAT owner。HTTP adapter 仅把结构化 network_error/timeout 和 HTTP 429/5xx 标记为临时故障；其他非 2xx 状态以结构化 HTTP 状态失败上报，2xx 但正文不是 JSON 记为 `project_token_invalid_response`，最终错误码按 `docs/model-provider-project-access-token.md`「换证失败错误码」映射，不携带响应体或 Token；提前刷新遇到这些故障时，允许在原 expiresAt 内复用未被拒绝的 PAT，5 秒退避，并记录脱敏事件。取消、401/403/404、畸形响应及未知错误不降级。模型 401 恢复携带的拒绝指纹先清除匹配 PAT，不会因此重用失败凭据。退出/账号切换必须拒绝迟到结果；不回退 API Key。验收覆盖临时故障、取消、过期、明确拒绝、并发及两 family 的成功码 0/200/字符串兼容。
 
-Z.AI 前置业务 JWT 的 `ZaiBusinessTokenCache` 采用相同的临时故障分类与 5 秒退避，降级结果必须属于共享 pending。仅在 JWT exp / 响应 TTL 的最早期限内、同一登录且未被 invalidate 时复用旧值；无有效期元数据不降级。保留旧对象身份，确保迟到的 401 仍能将其标记为拒绝；clear/切账号拒绝在途结果。降级只记录固定 `project_token_business_login_refresh_deferred` 事件，不包含 JWT、OAuth 或响应内容。验收覆盖并发、退避恢复、原有效期边界、未知有效期、认证拒绝、取消及在途 clear/invalidate/换账号。
-
-共享换证的生命周期属于 resolver/cache owner：Key ID 定位、PAT 签发/刷新/401 恢复与业务 JWT 换证 HTTP 都不携带单个调用方 signal，也不携带 context.abortSignal；保留 trace/logger，每次 HTTP 请求设置 15 秒超时。`resolve` 与 `resolveMaterial` 为调用方提供独立可取消等待，提前取消不发请求，等待中取消及时拒绝且移除监听器；不能让一个会话取消影响其他等待者或清空有效缓存。所有等待者退出后底层任务仍有超时，晚到失败必须消费；clear/登录代次保护不变。验收覆盖首个/后续等待者取消、并发共享、旧 PAT 刷新、401 恢复、Z.AI JWT 刷新、全员取消后的成功/失败、监听器清理和 logout 竞态。
+共享 PAT 换证的生命周期属于 resolver/cache owner：Key ID 定位、PAT 签发、刷新和模型 401 恢复均不携带单个调用方的 signal 或 context.abortSignal。保留 trace/logger，每次 HTTP 请求设置 15 秒超时。`resolve` 与 `resolveMaterial` 为调用方提供独立可取消等待。Z.AI 业务 token 只在主动登录时交换，使用本次登录的取消信号。验收需覆盖独立进程跨过原 OAuth token 的有效期仍能获取 PAT、旧 CLI 凭据的重登提示、取消或退出后的迟到响应，以及 PAT 的独立取消、并发和刷新。
 
 中国区桌面登录使用 `oauth:zai_cn:*`，关联材料使用 `oauth:linked_bigmodel`。独立 CLI 本期不新增中国区交互入口；开始另一条全局登录或退出时，必须在同一事务删除这些旧会话字段，避免旧关联跨账号保留。

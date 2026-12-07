@@ -39,6 +39,12 @@ CLI session snapshot -> sessions-index summary -> Host syncer 原子归约 -> Ma
 
 关闭行为与验收边界见 [会话活动退出确认](../desktop/session-activity-close-confirmation.md)。
 
+### 当前执行的发起方（2026-11-23）
+
+`SessionSummary.activeInputClientId` 是可选字符串，取自 `control.activeWorks` 中 primaryTurn 的 `clientId`，即启动当前执行的输入在命令信封上的 `clientId`。只有执行中且该输入带 clientId 时才出现；执行结束后缺席。CLI 只透传原值，不含任何产品规则。该字段参与摘要判等。
+
+唯一消费方是 Host 的手机推送观察器：识别 ZBot 派发的执行并跳过推送，见 [移动端事件推送 §3.3](../web-remote-control/mobile-event-push.md#33-zbot-派发的执行不推送)。旧帧缺失按“非 ZBot”处理。侧栏和 UI 不读取它。
+
 `SessionSummary` 当前包含会话身份、workspaceId、phase、标题及 title source、父会话、创建/活动时间、
 usage 摘要，以及 permission/user-input 的轻量计数。它不能承载完整 interaction payload、conversation
 rows 或 tasks-index 组织态。

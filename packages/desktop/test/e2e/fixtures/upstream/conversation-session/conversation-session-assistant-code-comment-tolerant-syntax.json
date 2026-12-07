@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "caseName": "conversation-session-assistant-code-comment-tolerant-syntax",
+  "spec": "./test/e2e/conversation-session/presentation/conversation-session-assistant-code-comment-tolerant-syntax.test.ts",
+  "fixtures": [
+    {
+      "id": "assistant-code-comment-tolerant-syntax",
+      "description": "ACC08 固定正文：单冒号、三冒号、弯引号参数值三种兼容 code-comment，以及不在兼容范围的四冒号写法。",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型偶发输出的冒号与引号变体难以稳定复现，固定正文确定性验证 Renderer 解析兼容边界，不评估模型审查质量。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ACC08_CODE_COMMENT_TOLERANT"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "assistant-code-comment-tolerant-syntax",
+          "inputTokens": 96,
+          "outputTokens": 120,
+          "text": "E2E_ACC08_CODE_COMMENT_TOLERANT_DONE\n\n审查前文\n\n:code-comment{title=\"[P1] 单冒号评论\" body=\"ACC08_SINGLE_BODY\" file=\"code-comment-e2e/src/tolerant.ts\" start=2 end=3 priority=1}\n:::code-comment{title=\"[P2] 三冒号评论\" body=\"ACC08_TRIPLE_BODY\" file=\"code-comment-e2e/src/tolerant.ts\" start=5 priority=2}\n::code-comment{title=“[P3] 弯引号评论” body=“ACC08_SMART_BODY” file=“code-comment-e2e/src/tolerant.ts” priority=3}\n::::code-comment{title=\"四冒号保留\" body=\"ACC08_FOUR_BODY\" file=\"code-comment-e2e/src/tolerant.ts\"}\n::code-comment{title=“[P1] 错位引号评论\" body=\"ACC08_BROKEN_BODY\" file=\"code-comment-e2e/src/tolerant.ts\"}\n::code-comment{title=“[P2] 错位后一条” body=“ACC08_AFTER_BROKEN_BODY” file=“code-comment-e2e/src/tolerant.ts” start=1 priority=2}\n::code-comment{title=‘Fix user’s check’ body=\"ACC08_APOSTROPHE_BODY\" file=\"code-comment-e2e/src/tolerant.ts\"}\n\n审查后文"
+        }
+      }
+    },
+    {
+      "id": "assistant-code-comment-tolerant-syntax-title",
+      "description": "ACC08 标题 sidecar 固定响应。",
+      "metadata": {
+        "kind": "common",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "标题不属于 code-comment 解析语义，只需避免 sidecar 请求误命中业务 fixture。"
+      },
+      "maxMatches": 20,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["Generate a concise title", "E2E_ACC08_CODE_COMMENT_TOLERANT"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "assistant-code-comment-tolerant-syntax-title",
+          "inputTokens": 64,
+          "outputTokens": 8,
+          "text": "{\"title\":\"Code Comment Tolerant E2E\"}"
+        }
+      }
+    }
+  ]
+}

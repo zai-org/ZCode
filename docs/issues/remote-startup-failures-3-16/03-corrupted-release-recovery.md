@@ -45,6 +45,7 @@ Node 只在入口文件存在时才读最近的 `package.json`，所以坏的是
 
 - 服务端：同身份损坏副本在同 archive 安装时整体替换，记录缺失或身份不同仍冲突。规格见
   [R2 immutable promote](../../architecture/r2-server-cli-and-daemon.md)。
+  2026-11-24 起记录缺失或无法解析也按损坏副本替换，见 [07](07-damaged-release-without-integrity-record.md)。
 - 桌面端：按原型方案 C 提供「重新安装远端服务」——设备卡「更多」常驻，连接失败时设备卡错误条与连接向导失败页就地提供。
   复用更新链，不新增 Host 接口。规格见 [RDRI-01](../../architecture/remote-device-connection-ux-spec.md#重新安装远端服务rdri-012026-10-24)。
 - 不做自动修复，不在 probe 中做完整性校验；不为未证实的损坏来源补 fsync。

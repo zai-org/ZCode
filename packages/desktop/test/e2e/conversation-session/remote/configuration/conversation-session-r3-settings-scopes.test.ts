@@ -186,7 +186,7 @@ async function createSubagent(name: string, providerId: string, modelId: string)
     async () => (await trigger.getAttribute("data-model-current-value")) === model,
     { timeout: 15_000, timeoutMsg: `${CASE_MARKER}: 模型控件没有切换到 ${model}` },
   );
-  // 思考档位可选：产品 canSave 只校验"填了必须有效"（SubagentsSection
+  // 思考档位可选：产品提交校验只要求"填了必须有效"（SubagentsSection
   // thoughtLevelInvalid），不要求非空。经 UI 流程种的自定义 openai 模型没有
   // reasoning 元数据（ProviderModelMetadataDialog 无该字段，与 store 直写版
   // seed 的 reasoningLevel:disabled 不同），档位控件可能不渲染或菜单无

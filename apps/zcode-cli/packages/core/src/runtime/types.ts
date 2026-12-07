@@ -28,7 +28,7 @@ import type {
   WorktreeCreationFact,
 } from "@zcode/contracts";
 import type { ZCodeProviderAccountAccess } from "@zcode/shared";
-import type { EffectiveModelSelectionResult } from "@zcode/shared/model-selection";
+import type { EffectiveModelSelectionResolver } from "@zcode/shared/model-selection";
 import type { RuntimeMessageEntry } from "../agent/message-history.js";
 import type { ProviderToolRound } from "./provider-tool-rounds/contract.js";
 import type {
@@ -49,6 +49,7 @@ import type {
   ModelReasoningContentBlock,
   ModelTextContentBlock,
   ModelStreamRecoveryStatus,
+  ModelAnomalyGuardMarker,
   ModelToolCall,
   ModelToolContract,
   ModelUsage,
@@ -178,6 +179,8 @@ export interface AgentRuntimeConfig {
     outputRootDir?: string;
     profiles?: readonly AgentProfile[];
     builtInModelSelectionOverrides?: Partial<Record<"general-purpose" | "Explore", ModelSelection>>;
+    /** 选了「跟随主模型」的内置 agent：不套用默认模型规则，继承父会话主模型。 */
+    builtInModelInheritParent?: readonly ("general-purpose" | "Explore")[];
   };
   toolAllowlist?: readonly string[];
   toolDisallowlist?: readonly string[];
@@ -384,7 +387,7 @@ export interface AgentRuntimeDeps {
   sessionMailboxPort?: SessionMailboxPort;
   modelFactory: RuntimeModelFactory;
   /** 可选宿主能力：解析未来执行的显式意图；不用于修改已冻结 Model。 */
-  resolveEffectiveModelSelection?: (selection: ModelSelection) => EffectiveModelSelectionResult;
+  resolveEffectiveModelSelection?: EffectiveModelSelectionResolver;
   modelIoDir?: string;
   providerRuntimeHeadersPort?: ProviderRuntimeHeadersPort;
   /** 回复语言来源：Host 的回复语言设置，只给主线程注入；没有设置时为 null（runtime 发清除公告），读取失败时 reject（runtime 跳过本次公告）。见 docs/i18n/agent-reply-language.md。 */
@@ -791,6 +794,7 @@ export type StableConversationForkChildMetadata = ForkChildSessionMetadata;
  * docs/git/worktree.md §8.2）。bootstrap 负责解析并校验；core 只写入子会话。
  */
 export interface StableConversationForkTargetCwd {
+  ownerProjectPath?: string;
   /** 子会话 cwd，同时写入 session.directory / path。workspaceID 沿用父会话（本地为空）。 */
   directory: string;
   /** 权限与记忆使用的项目 ID：由 cwd 映射回源仓库路径派生（§6.6.3），映射失败时按 cwd。 */
@@ -848,7 +852,10 @@ export interface WorkspaceCheckpointSummary {
 }
 
 export interface RuntimeTurnFileChangeEntry {
-  afterContent?: string;
+  checkpointMissing?: boolean;
+  messageId?: string;
+  discontinuous?: boolean;
+  afterContent?: string | null;
   beforeContent: string | null;
   fallbackAdditions: number;
   fallbackDeletions: number;
@@ -890,6 +897,7 @@ export interface PermissionDecisionResult {
 }
 
 export interface ExecuteToolsOptions {
+  onFileMutation?: import("../tool/executor/types.js").ToolExecuteOptions["onFileMutation"];
   toolSearch?: ToolSearchExecutionContext;
   pluginDiscoveryUi?: boolean;
   /** 产生这批调用的 assistant 回复；未注册 MCP 工具的等待预算按它共享。 */
@@ -903,6 +911,8 @@ export interface ExecuteToolsOptions {
   subagentModelOverride?: import("@zcode/contracts").SubagentRunOptions["modelOverride"];
   model?: Model;
   onBatchStart?: (toolCallIds: string[]) => Promise<void>;
+  /** 已完成副作用的结果必须在批次事件异步保存之前同步交回唯一事实源。 */
+  onBatchResults?: (results: ToolExecutionResult[]) => void;
 }
 
 export interface ExecuteToolsResult {
@@ -1001,8 +1011,12 @@ export interface RunModelTextRequestOptions {
   onStreamReasoningDelta?: (text: string) => void;
   onStreamTextDelta?: (text: string) => void;
   onStreamToolCall?: (toolCall: ModelToolCall) => void;
+  /** 工具参数的流式增量（按 toolCallId）；重复循环检测读取，不改变 UI 投影。 */
+  onStreamToolInputDelta?: (toolCallId: string, delta: string) => void;
   onModelNetworkStatus?: (event: ModelNetworkStatusEvent) => void;
   streamRecovery?: ModelStreamRecoveryStatus;
+  /** 模型异常兜底标记，经调用上下文写入 `x-zcode-anomaly-guard` header。 */
+  anomalyGuardMarkers?: readonly ModelAnomalyGuardMarker[];
   tools: ModelToolContract[];
   traceContext: TraceContext;
 }

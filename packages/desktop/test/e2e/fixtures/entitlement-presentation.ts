@@ -6,15 +6,116 @@ export interface EntitlementPresentation {
   personal: "active" | "none";
   team: "active" | "none" | "expired" | "unassigned" | "failure";
   start: "active" | "none" | "expired" | "mixed" | "pending";
+  personalRemaining?: number;
+  creditsRollout?: { bigmodel?: boolean; zai?: boolean; zai_cn?: boolean };
+  modelLimitError?: "1308" | "1310" | "3009";
+  credits?:
+    | "unused"
+    | "tiny"
+    | "used"
+    | "empty"
+    | "error"
+    | "products-error"
+    | "limit"
+    | "ineligible"
+    | "no-products"
+    | "unsupported-version";
 }
 
 export function presentationResponse(path: string, state: EntitlementPresentation) {
+  // 语言/主题设置刷新仍走真实账号恢复；保持与本例种子相同的主身份和关联账号。
+  if (path === "/api/v1/oauth/profile" && state.personalRemaining !== undefined)
+    return {
+      code: 0,
+      data: {
+        user: { user_id: "bigmodel-e2e-user", name: "BigModel E2E" },
+        bigmodel: { customer_id: "bigmodel-e2e-user", access_token: "e2e-bigmodel-oauth-token" },
+      },
+    };
+  if (path === "/api/monitor/usage/quota/limit" && state.personalRemaining !== undefined) {
+    return {
+      code: 200,
+      data: {
+        level: "pro",
+        limits: [
+          {
+            type: "TOKENS_LIMIT",
+            unit: 3,
+            number: 5,
+            percentage: 100 - state.personalRemaining,
+            nextResetTime: 4102444800000,
+            usageDetails: [],
+          },
+          {
+            type: "TOKENS_LIMIT",
+            unit: 6,
+            number: 1,
+            percentage: 20,
+            nextResetTime: 4102444800000,
+            usageDetails: [],
+          },
+        ],
+      },
+    };
+  }
+  if (path === "/api/biz/boosterPack/usage/remaining") {
+    if (state.credits === "error") return { code: 500, msg: "E2E credits unavailable" };
+    const empty = !state.credits || state.credits === "empty";
+    return {
+      code: 200,
+      data: {
+        remainingPercent: empty
+          ? null
+          : state.credits === "unused"
+            ? 100
+            : state.credits === "tiny"
+              ? 99.6
+              : 68,
+        packageCount: empty ? 0 : 1,
+        nearestExpireTime: empty ? null : "2027-01-30 16:13:24",
+      },
+    };
+  }
+  if (path === "/api/biz/boosterPack/products") {
+    if (state.credits === "products-error") return { code: 500, msg: "E2E products unavailable" };
+    return {
+      code: 200,
+      data: {
+        purchasable: state.credits !== "ineligible",
+        maxPurchaseNum: state.credits === "limit" ? 0 : 3,
+        subscriptionVersion:
+          state.personal === "active"
+            ? state.credits === "unsupported-version"
+              ? "V4"
+              : "V3"
+            : null,
+        products:
+          state.credits === "no-products"
+            ? []
+            : [
+                {
+                  productId: "e2e-credits-pack",
+                  productName: "Credits Pack",
+                  salePrice: 5,
+                  quota: 10000,
+                  validityPeriod: 30,
+                  validityUnit: "DAY",
+                },
+              ],
+      },
+    };
+  }
   if (path === "/api/v1/client/configs") {
     const provider = BUILTIN_MODEL_PROVIDER_IDS.bigmodelIndividualCodingPlan;
     return {
       code: 0,
       data: {
         configs: {
+          codingPlanBoosterPack: state.creditsRollout ?? {
+            bigmodel: true,
+            zai: false,
+            zai_cn: false,
+          },
           startPlanPreview: {
             planId: "e2e-start-preview",
             name: "E2E_TRIAL_PROMO",

@@ -310,6 +310,10 @@ export async function createWatchedEntry<L extends WatchedLoad>(
         ignoreInitial: true,
         usePolling: false,
         followSymlinks: true,
+        // 权限错误（EACCES、EPERM）不算监听失败：库会跳过读不出来的条目，其余条目照常监听。
+        // 修复前（2026-11-23，v3.19.1）技能根下有一个读不出来的条目，第一个 error 就关闭整个
+        // watcher，同根的其他技能失去实时监听。
+        ignorePermissionErrors: true,
         ignored: (path, stats) => !relevant(path, stats),
       });
       watcher.on("all", (_event, path) => invalidate(path));

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  defaultBrowserPreference,
   selectBrowserForUrl,
   selectDefaultBrowser,
   type BrowserInfo,
@@ -91,5 +92,58 @@ describe("browser backend selection", () => {
         new Map([[cdp.id, ["https://localhost/"]]]),
       ),
     ).toBe(extension);
+  });
+
+  describe("user default-browser setting", () => {
+    const prefer = (name: string) => ({ defaultBrowserName: name });
+    const chromePref = prefer("Google Chrome");
+    const iabP = info("iab-1", "iab", chromePref);
+    const chromeP = info("ext-chrome", "extension", {
+      ...chromePref,
+      browserName: "Google Chrome",
+    });
+    const preferredChromeP = info("ext-chrome-2", "extension", {
+      ...chromePref,
+      browserName: "Google Chrome",
+      preferred: "true",
+    });
+    const edgeP = info("ext-edge", "extension", { ...chromePref, browserName: "Microsoft Edge" });
+
+    it("selects only the chosen browser by default and never falls back to IAB or another browser", () => {
+      expect(selectDefaultBrowser([iabP, edgeP, chromeP])).toBe(chromeP);
+      expect(selectDefaultBrowser([iabP, chromeP, preferredChromeP])).toBe(preferredChromeP);
+      expect(selectDefaultBrowser([iabP, edgeP])).toBeUndefined();
+      expect(defaultBrowserPreference([iabP])).toBe("Google Chrome");
+    });
+
+    it("routes local targets and other backends' tab matches to the chosen browser", () => {
+      const tabs = new Map<string, string[]>([
+        [iabP.id, ["https://example.com/"]],
+        [edgeP.id, ["https://example.com/"]],
+      ]);
+      const infos = [iabP, edgeP, chromeP];
+      expect(selectBrowserForUrl(infos, "http://localhost:3000", new Map())).toBe(chromeP);
+      expect(selectBrowserForUrl(infos, "file:///tmp/index.html", new Map())).toBe(chromeP);
+      expect(selectBrowserForUrl(infos, "https://example.com/", tabs)).toBe(chromeP);
+      expect(() => selectBrowserForUrl([iabP, edgeP], "https://example.com/", tabs)).toThrow(
+        /No browser backend is available/,
+      );
+    });
+
+    it("selects Edge when Edge is the chosen browser", () => {
+      const edgePref = prefer("Microsoft Edge");
+      const chromeE = info("ext-chrome", "extension", {
+        ...edgePref,
+        browserName: "Google Chrome",
+      });
+      const edgeE = info("ext-edge", "extension", { ...edgePref, browserName: "Microsoft Edge" });
+      expect(selectDefaultBrowser([chromeE, edgeE])).toBe(edgeE);
+    });
+
+    it("keeps the original rules when no browser is chosen", () => {
+      expect(defaultBrowserPreference([iab, extension])).toBeUndefined();
+      expect(selectDefaultBrowser([extension, iab])).toBe(iab);
+      expect(selectBrowserForUrl([extension, iab], "http://localhost:3000", new Map())).toBe(iab);
+    });
   });
 });

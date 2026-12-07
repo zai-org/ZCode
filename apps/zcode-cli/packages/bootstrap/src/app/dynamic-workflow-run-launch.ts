@@ -67,6 +67,12 @@ export interface CompiledDynamicWorkflowScript {
   /** 站点 → 词法出生阶段名（docs/execution-engine.md「Identity: sites, ordinals, phases」）。 */
   sitePhases: ReadonlyMap<string, string>;
   /**
+   * 脚本声明的 world.run 命令集（`collectWorldRunCommands().commands`，确认窗展示的那一份）。launch
+   * 与补全都把它交给引擎：引擎在一条 run 请求落 journal、进 driver 之前核验命令在集合里，所以它与
+   * lowered 体、askSpecs 必须出自**同一次**编译（修 bug 2026-12-01：以前运行期没有这道核验）。
+   */
+  worldRunCommands: ReadonlySet<string>;
+  /**
    * 已补全留白的函数体文本（站点 id → `(async () => { … })`；docs/execution-engine.md「The text
    * that runs」）。补全服务把 `holeBodies[siteId]` 交给引擎作为那处留白的 `code`。
    */
@@ -378,6 +384,7 @@ export function launchDynamicWorkflowRun(
   const settlement = runWorkflowScript({
     askSpecs: compiled.askSpecs,
     sitePhases: compiled.sitePhases,
+    worldRunCommands: compiled.worldRunCommands,
     caps,
     // SEA 下必须换 spawn 策略，非 SEA 一律不传。
     ...(childSpawn === undefined ? {} : { childSpawn }),

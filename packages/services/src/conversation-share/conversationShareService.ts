@@ -16,8 +16,8 @@ import type {
   Locale,
 } from "@zcode/shared";
 import {
-  projectShareToolDisplay,
   decodeConversationShareRows,
+  SHARE_CONTENT_LIMITS,
   supportsConversationShareContent,
   buildConversationPreviewArtifactCandidates,
   CONVERSATION_PREVIEW_CARD_VISIBLE_LIMIT,
@@ -80,7 +80,10 @@ import {
   sha256ConversationShareJson,
 } from "./conversationShareIntegrity.js";
 import { materializeConversationShareInlineImages } from "./conversationShareInlineImages.js";
-import { buildConversationSharePublicProjection } from "./conversationSharePublicProjection.js";
+import {
+  buildConversationSharePublicProjection,
+  collectLegacyToolPresentationWarnings,
+} from "./conversationSharePublicProjection.js";
 import type { ConversationShareArtifactSource } from "./conversationShareArtifactSource.js";
 import { formatSharedContextV1 } from "./sharedContextFormatter.js";
 
@@ -1158,18 +1161,12 @@ export class ConversationShareService implements IConversationShareService {
       preflight: true,
     });
     if (!supportsConversationShareContent(capabilities, "tool-presentation")) {
-      for (const row of selected.rows) {
-        if (
-          row.kind === "toolCall" &&
-          (projectShareToolDisplay(row.output?.display) || row.display?.kind === "node_repl_images")
-        )
-          inlineImages.warnings.push({
-            code: "content_unavailable",
-            scope: "turn",
-            productTurnId: row.productTurnId,
-            rowId: row.rowId,
-          });
-      }
+      inlineImages.warnings.push(
+        ...collectLegacyToolPresentationWarnings(
+          selected.rows,
+          turnOrdinalByProductTurn(conversation.rows),
+        ),
+      );
     }
     const selectedRows = workflowSnapshot.rows;
     const contentWarnings: ConversationShareFailureIssue[] = workflowSnapshot.drafts.flatMap(
@@ -2537,18 +2534,12 @@ export class ConversationShareService implements IConversationShareService {
       capturedAt: this.now(),
     });
     if (!supportsConversationShareContent(capabilities, "tool-presentation")) {
-      for (const row of selected.rows) {
-        if (
-          row.kind === "toolCall" &&
-          (projectShareToolDisplay(row.output?.display) || row.display?.kind === "node_repl_images")
-        )
-          inlineImages.warnings.push({
-            code: "content_unavailable",
-            scope: "turn",
-            productTurnId: row.productTurnId,
-            rowId: row.rowId,
-          });
-      }
+      inlineImages.warnings.push(
+        ...collectLegacyToolPresentationWarnings(
+          selected.rows,
+          turnOrdinalByProductTurn(conversation.rows),
+        ),
+      );
     }
     const selectedRows = workflowSnapshot.rows;
     const contentWarnings: ConversationShareFailureIssue[] = workflowSnapshot.drafts.flatMap(
@@ -2630,11 +2621,6 @@ export class ConversationShareService implements IConversationShareService {
     if (artifactSnapshot.warnings.length > 0) {
       publishWarnings.push(...artifactSnapshot.warnings);
     }
-    if (publishWarnings.length > 0) {
-      // 非阻断：正文引用的文件或用户输入附件无法物化时，发布照常继续，但要让分享者
-      // 知道哪些真实文件没有进入链接；内部 marker 已移除，内嵌图片已转换为 artifact。
-      report("collecting", 0, 0, sanitizeConversationShareIssues(publishWarnings));
-    }
     const publicProjection = buildConversationSharePublicProjection({
       rows: artifactSnapshot.rows,
       selectedProductTurnIds: selected.productTurnIds,
@@ -2646,6 +2632,20 @@ export class ConversationShareService implements IConversationShareService {
         ? { contentDrafts: workflowSnapshot.drafts }
         : {}),
     });
+    if (publicProjection.omittedToolPresentationCount) {
+      // 工具块数取决于整次选择（含工作流块），只有最终投影能给出准确值，所以只在发布时提示。
+      publishWarnings.push({
+        code: "tool_presentation_limit",
+        scope: "conversation",
+        actual: publicProjection.omittedToolPresentationCount,
+        limit: SHARE_CONTENT_LIMITS.blocks,
+      });
+    }
+    if (publishWarnings.length > 0) {
+      // 非阻断：正文引用的文件或用户输入附件无法物化时，发布照常继续，但要让分享者
+      // 知道哪些真实文件没有进入链接；内部 marker 已移除，内嵌图片已转换为 artifact。
+      report("collecting", 0, 0, sanitizeConversationShareIssues(publishWarnings));
+    }
     this.validateArtifactManifest(capabilities, publicProjection.artifacts);
     if (publicProjection.rows.length > capabilities.max_rows) {
       throw new ConversationShareServiceError(

@@ -32,20 +32,20 @@ CLI full projection
 | Queue 边界 | 仍在 pending queue 的输入没有 timeline row/anchor，不进入导航；消费并投影为可见 real user row 后才进入 |
 | 完整目录 | 2026-07-24 用户确认：目录不能只覆盖当前 tail window；必须补齐当前有效分支的全部 rows，直到 `window[0].rowId === firstRowId` |
 | 虚拟化 | 完整目录只挂载 rail viewport 与 overscan 内的按钮；`data-item-count` 表示全量 query 数，DOM button 数不再等于目录总数 |
-| 多端边界 | desktop continuous 与 web remote replayable 共用既有 `rows/range` 只读 query；不增加跨端 FIFO、snapshot 字段或恢复状态；`conversation < 864px` 时不发请求，宽屏 tail 不足两个 query 时向前探测 |
+| 多端边界 | desktop continuous 与 web remote replayable 共用既有 `rows/range` 只读 query；不增加跨端 FIFO、snapshot 字段或恢复状态；`conversation < 800px` 时不发请求，宽屏 tail 不足两个 query 时向前探测 |
 | Composer 命中 | rail 位于 sticky composer 的左侧透明留白时仍必须 hover/click；composer dock 透明外壳不得截获事件，实际 composer 内容保持可交互 |
 
 ## Scope
 
 - navigator 不通过 JavaScript 测量 pane 与主输入列的几何距离；宽窄 pane、分屏和手机
   `/remote` 的最终显隐与占位由 CSS container query 负责。renderer 只观察具名 conversation
-  容器是否达到同一个 `864px` 数据加载阈值，避免不可见 rail 触发高成本完整历史补拉。
-- 仅当存在 2 个及以上可导航 query 且具名 `conversation` 容器宽度达到 `864px` 时显示；低于 `864px` 时由 CSS 隐藏。复用同一阈值资格暂停目录计算，不维护逐像素宽度状态。
+  容器是否达到同一个 `800px` 数据加载阈值，避免不可见 rail 触发高成本完整历史补拉。
+- 仅当存在 2 个及以上可导航 query 且具名 `conversation` 容器宽度达到 `800px` 时显示；低于 `800px` 时由 CSS 隐藏。复用同一阈值资格暂停目录计算，不维护逐像素宽度状态。
 - 每根横条表示一条可见 `UserInputRow(origin=realUser)`；同一
   `ConversationTurnRenderUnit` 内的多个 steer/guide query 分别建项。
 - marker-only 的 `timelineOnly` unit v1 不进入 minimap，避免 compact/fork/goal boundary
   被误读成用户和助手的一轮对话。
-- navigator 达到 `864px` 且 snapshot 仍有更早 rows 时，在后台探测完整有效分支；完整历史达到 2 条可导航 query 才一次性合并并显示目录，只有一条时扫描到起点但不常驻探测 rows。补齐期间目录标记
+- navigator 达到 `800px` 且 snapshot 仍有更早 rows 时，在后台探测完整有效分支；完整历史达到 2 条可导航 query 才一次性合并并显示目录，只有一条时扫描到起点但不常驻探测 rows。补齐期间目录标记
   `aria-busy=true`；成功后必须显示全量 query，失败时保留当前窗口并等待新的 cursor/显式重试机会，
   不进入 conversation error 状态。
 
@@ -85,6 +85,7 @@ web-remote-replayable restore
 
 ## Interaction
 
+- 基础 `HoverCard` 不再默认叠加 `ring-1 ring-foreground/10`；导航预览保留自身的 `border border-popover-border` 和阴影。
 - Hover 或键盘 focus 横条时显示 `HoverCard`：第一段是该条用户 query，第二段是
   所属 product turn 的 assistant text 前几段；没有终态正文时显示运行中/空结果文案。
 - 点击时若 row 已挂载，直接按 `rowId` 对齐；未挂载则先调用
@@ -100,6 +101,8 @@ web-remote-replayable restore
 - rail 使用固定行高虚拟滚动，只渲染可视项与少量 overscan；timeline active query 变化时，
   rail 用 public virtualizer API 把对应目录项滚入自身 viewport。
 - 只动画 transform、opacity、color 或 height，并支持 `motion-reduce:transition-none`。
+
+横条基础宽度为 `w-2`（8px）；hover/focus 山峰保留原有宽度，峰值 24px、相邻两级 20.4px 和 15px，点击热区仍为 24px。
 
 ### 横条入场（2026-11-02）
 
@@ -121,7 +124,7 @@ web-remote-replayable restore
 ## Layout
 
 - rail 固定在 timeline viewport 内左侧，使用紧凑等距纵向 stack；条间距不随消息高度变化。
-- rail 在 `conversation < 864px` 时使用 `visibility + opacity + translateX` 隐藏，达到 `864px` 后淡入并滑回原位；过渡必须支持 `prefers-reduced-motion`。隐藏时 Markdown 表格不得继续预留 rail 的 `48px` 左侧占位。
+- rail 在 `conversation < 800px` 时使用 `visibility + opacity + translateX` 隐藏，达到 `800px` 后淡入并滑回原位；过渡必须支持 `prefers-reduced-motion`。隐藏时 Markdown 表格不得继续预留 rail 的 `48px` 左侧占位。
 - rail 的完整交互区宽度保持 `48px`；React 不测量主输入列和 timeline 的几何距离，也不通过
   `ResizeObserver` 决定 rail 外壳挂载；ResizeObserver 只提供完整历史补拉与目录观察的容器资格，不参与布局。
 - rail 的 stack 在所属 `ConversationTimeline` 容器内垂直居中。分屏时每个 pane 使用自己的

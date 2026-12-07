@@ -15,7 +15,10 @@ if (requestedEnv !== "test" && requestedEnv !== "production") {
 }
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const pnpmCommand = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+// 修复原因：Windows 上写死 `pnpm.cmd` 时，只装了独立 pnpm.exe（没有 .cmd shim，如部分 nvm 发行版）
+// 的机器会报“pnpm.cmd 不是内部或外部命令”，dev:desktop 直接退出码 1。run() 在 Windows 上
+// 已经 shell:true，cmd.exe 会按 PATHEXT 解析裸 `pnpm`，.exe 和 .cmd 两种安装都能找到。
+const pnpmCommand = "pnpm";
 // Computer Use Helper 只由真实 producer 提供；开源占位包下不构建 Helper、不注入 Helper 环境。
 // 见 docs/desktop/computer-use-producer-detection.md。
 const hasComputerUseProducer = isRealComputerUseProducerInstalled({
@@ -76,7 +79,7 @@ function run(command, args) {
         process.execPath,
       ),
       stdio: "inherit",
-      // Windows .cmd/.bat executables (pnpm.cmd, npm.cmd, etc.) require shell: true
+      // Windows 上由 cmd.exe 按 PATHEXT 解析 pnpm（.cmd shim 或独立 .exe）；Node 不经 shell 起不了 .cmd
       shell: process.platform === "win32",
     });
 

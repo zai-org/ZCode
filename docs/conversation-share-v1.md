@@ -465,6 +465,29 @@ ConversationShareSelectionStore 按 sessionId 唯一持有已确认范围、临�
 状态归属仍为 ConversationShareSelectionStore：published → closeShare（收起）→ openShare（新配置）→ publish（新 attempt）。
 被跳过的文件保留非阻断 warning。无真实 confirm 成功结果时不得显示链接。
 
+非阻断 warning 分两类，分类只有一个来源 `isConversationShareDegradedIssue`（services，排序与 UI 分组共用）：
+
+- **未上传的文件**：`artifact_*`、`input_attachment*` 等，文件没有进入链接。
+- **以简化形式显示**：`content_unavailable`、`tool_presentation_*`，内容仍在分享中，只是展示退回原行文字或摘要。
+
+跨 RPC 最多列 5 条（`MAX_FAILURE_ISSUES`），截断前文件类排在前面，不能让降级提示把真正没上传的文件挤出列表。
+
+成功浮窗不写数量、不把降级算成文件：链接框下方是一行提示条「部分内容未完整包含在分享中」（`warning-surface`），
+右侧 (!) 图标按钮（aria-label / tooltip「查看详情」）打开 Popover。Popover 标题「未完整包含的内容」，按上面两类分组
+列出条目，空组不显示；服务层截掉的部分在底部写「另有 N 个问题未列出」，不能写成可展开。发布成功 toast 同样不写
+数量：「分享链接已生成，部分内容未完整包含在分享中」。分组列表是同一个组件，选择阶段的预检 Popover 复用它。
+
+```mermaid
+flowchart LR
+  S["services sanitizeConversationShareIssues<br/>排序 + 截前 5 条 + omitted"] --> P[progress / preflight 结果]
+  P --> Store[ConversationShareSelectionStore]
+  Store --> Success["成功浮窗提示条 + (!) Popover"]
+  Store --> Pre[选择阶段预检 Popover]
+  Success --> G[ConversationShareWarningGroups]
+  Pre --> G
+  G --> C[isConversationShareDegradedIssue 分组]
+```
+
 浮窗正文独立滚动，生成按钮保持可见；选择面板底部按钮同样不可被列表挤出。窄窗口无法并排容纳时，
 调整期间限制设置浮窗高度，选择面板避让到其下方，两个面板均保留原操作。兼容窄窗口、
 Zai Light/Dark 和中英文。手机 remote 与普通 Web 继续不提供分享入口，Desktop continuous 与
@@ -500,8 +523,8 @@ Zai Light/Dark 和中英文。手机 remote 与普通 Web 继续不提供分享�
   用户取消轮次。若静默移除后整次选择没有其它可分享内容，才按“没有可分享内容”阻断。
 
 分享浮窗 在预检期间显示 `checking` 状态；阻断项显示具体轮次和“取消选择该轮”操作（按 issue 携带的
-`productTurnId` 整轮移除，`turnOrdinal` 只用于展示文案——两者编号口径不同，用序号反查目录会取消错轮次）；存在可跳过文件时，操作行显示
-跳过数量。确认和发布阶段仍必须复用同一套校验并重新检查 revision/log epoch、文件 stat、大小和 SHA-256，防止预检后
+`productTurnId` 整轮移除，`turnOrdinal` 只用于展示文案——两者编号口径不同，用序号反查目录会取消错轮次）；存在非阻断 warning 时，操作行显示
+「部分内容将不完整，查看详情」，Popover 按「未上传的文件 / 以简化形式显示」分组（同成功浮窗），阻断项与延后确认项仍单独列出。确认和发布阶段仍必须复用同一套校验并重新检查 revision/log epoch、文件 stat、大小和 SHA-256，防止预检后
 的文件或会话发生竞态变化。
 
 预检结果由当前分享流程的 renderer-local owner 按 `productTurnId` 缓存，而不是按整个 selection 反复检查。首次打开分享浮窗时，
@@ -589,7 +612,12 @@ ConversationShareManagePage（页面内唯一状态 owner）
     ```
 
 - 可见范围：「仅自己」或「凭链接查看」。导入权限：「仅查看」或「可导入并继续」。映射到 `access_mode`：私有 → `private`；链接 + 仅查看 → `public_readonly`；链接 + 可导入 → `public_importable`。选择「仅自己」时导入权限控件禁用；从「仅自己」改为「凭链接查看」时先设为「仅查看」，用户再按需放开导入。
-- 二次确认：从「仅自己」改为「凭链接查看」、撤销、删除都弹确认对话框。删除的文案说明不可恢复；撤销的文案说明已签发的短期下载链接和已导入的副本不受影响。
+- 二次确认：从「仅自己」改为「凭链接查看」、撤销、删除都弹确认对话框。删除的文案说明不可恢复；撤销的文案说明已导入的副本不受影响。
+- 附件下载地址是 OSS 签名 URL，签发后无法撤销，只能等自然过期。撤销和删除的确认文案按管理项的 `artifact_url_max_ttl_seconds` 告知附件还能被下载多久，跟随服务端配置变化，不在客户端写死：
+  - 字段语义（服务端定义，见 zcode-server 设计文档第 17 节）：此刻之前已签发的附件签名地址最长还能用多少秒，与签发同源按 `min(preview_url_ttl, 分享剩余有效期)` 计算，只会偏长、不会偏短。分享没有附件时为 0。撤销或改为「仅自己」的分享，服务端不记录操作发生的时间，仍按上述上限给出（有意的保守值）。列表、PATCH、revoke、restore 的每个响应项都始终带这个字段，单项响应替换行项后口径不变。
+  - 大于 0：写明「已打开过这个分享的访问者最长仍可在 N 分钟内下载其中的附件」，N 为秒数向上取整到分钟。
+  - 等于 0：不提附件下载。撤销文案为「链接会立即失效，之后可以恢复。已导入的副本不受影响。」，删除沿用原来的文案。
+  - 字段缺失（旧服务端）：沿用原来的通用文案。
 - 有效期：从当前时间重新计算，提交 `ttl_ms`。选项与发布端规则相同：1 小时 / 1 天 / 7 天 / 30 天中落在服务端 `[min_ttl_ms, max_ttl_ms]` 内的值，并入服务端默认值。管理页没有预检，所以加载首屏时请求一次 `GET /shares/capabilities` 作为范围来源。该请求与列表独立，不阻塞列表；返回前不显示有效期分组，返回时登录 token 已变化则丢弃结果。服务端未声明范围或该请求失败时不显示有效期分组，不影响列表与其他操作；该请求返回 401 时与列表一样回到登录页。
 - 分页：每页 20 条，底部「加载更多」，无下一页时隐藏。
 - 401 或 token 失效时清理登录态并回到登录页，与落地页一致。
@@ -597,7 +625,7 @@ ConversationShareManagePage（页面内唯一状态 owner）
 - 兼容中英文、320px 手机与桌面视口、Zai Light / Zai Dark。
 
 验收用例 SHARE-MG01（pending）：启动 `pnpm dev:web-share:mock` 后运行
-`node packages/web/test/e2e/sharing/content/manual-review/pending/share-manage.mjs`。覆盖：未登录显示登录页 → 登录后列表 → 加载更多 → 有效期菜单只含服务端范围内的选项（mock 上限 7 天，不出现 30 天；`?mockTtlDelayMs` 模拟慢响应时列表照常出现，返回后分组出现） → 有效期请求先返回 401、列表迟到成功时（`?mockTtlAuthFail=1&mockListDelayMs=N`）页面停留在登录页，不显示列表→ 从更多菜单修改有效期 → 私有改公开的确认与取消 → 导入权限在私有时禁用 → 撤销确认后状态变化与恢复 → 删除确认后移除；中英文、320px/1280px、深浅主题与无横向溢出。
+`node packages/web/test/e2e/sharing/content/manual-review/pending/share-manage.mjs`。覆盖：未登录显示登录页 → 登录后列表 → 加载更多 → 有效期菜单只含服务端范围内的选项（mock 上限 7 天，不出现 30 天；`?mockTtlDelayMs` 模拟慢响应时列表照常出现，返回后分组出现） → 有效期请求先返回 401、列表迟到成功时（`?mockTtlAuthFail=1&mockListDelayMs=N`）页面停留在登录页，不显示列表→ 从更多菜单修改有效期 → 私有改公开的确认与取消 → 导入权限在私有时禁用 → 撤销与删除的确认文案告知附件最长可下载时间（mock 为 10 分钟）→ 撤销确认后状态变化与恢复 → 删除确认后移除 → 没有附件的分享（mock share-5 下发 0）撤销确认不提附件下载，取消后保持生效；中英文、320px/1280px、深浅主题与无横向溢出。
 
 ### 来源会话（source_session_id）
 
@@ -631,7 +659,7 @@ SettingsShareManagement（页面内唯一状态 owner；服务端响应是唯一
 
 - 只读：不提供修改可见范围、导入权限和有效期。列表行展示与 Web 相同的摘要（可见范围 · 导入权限 · 剩余时间），规则同上。
 - 行操作：复制链接、打开（浏览器打开分享页）、跳转对话（只在解析命中时显示）、「⋯」菜单里的停止分享或恢复、删除。App 文案用「停止分享」，对应服务端 revoke；状态显示「生效中 / 已停止」。
-- 停止分享和删除都弹确认对话框，文案语义与 Web 相同。
+- 停止分享和删除都弹确认对话框，文案语义与 Web 相同，同样按 `artifact_url_max_ttl_seconds` 告知附件最长可下载时间。
 - 行操作同一行串行、不做乐观更新：revoke/restore 用响应项替换该行，DELETE 移除该行；`not_found`/`expired` 从列表移除并提示；其他失败显示行内错误。
 - 未登录：显示登录提示和登录按钮（复用设置页 `onLogin`），登录后重新加载。
 - 已登录但请求返回 `authentication_required`：服务端 401 由 Host 全局登录失效流程处理（`auth:zcode-jwt-invalid` → Root 清空 user、弹出重新登录），页面随之进入未登录分支。全局流程不触发时（例如本地取不到 token，或 401 属于已被替换的旧凭据），页面显示登录提示和「重试」按钮，点击重新加载首屏。
@@ -640,7 +668,7 @@ SettingsShareManagement（页面内唯一状态 owner；服务端响应是唯一
 - 跳转解析只读 Host 本地索引的已存在行（排除已删除），不写任何会话字段。
 - 兼容中英文、Zai Light / Zai Dark；遵守 DESIGN.md 的设置页内容区规范。
 
-验收用例 SHARE-MG02（desktop E2E）：接在 `packages/desktop/test/e2e/conversation-session/sharing/conversation-session-share-publish-import.test.ts` 的 SHARE18 之后，复用其中真实发布的会话 A 分享；mock 分享服务端另预置「其他设备会话」与「无来源」两条分享（测试专用 `POST /shares/__e2e/seed-managed`）。覆盖：进入设置页分享管理时首次列表请求认证失效（`POST /shares/__e2e/fail-next-manage` 注入，不经过全局登录失效流程）→ 显示「重试」→ 重试后列表加载 → 本机会话 A 的分享显示跳转、预置两条不显示 → 不出现权限与有效期控件 → 停止分享确认后状态变为已停止且公开预览返回 410，恢复后重新可访问 → 删除确认后移除 → 在会话 B 中点击跳转后离开设置页并切到会话 A。
+验收用例 SHARE-MG02（desktop E2E）：接在 `packages/desktop/test/e2e/conversation-session/sharing/conversation-session-share-publish-import.test.ts` 的 SHARE18 之后，复用其中真实发布的会话 A 分享；mock 分享服务端另预置「其他设备会话」与「无来源」两条分享（测试专用 `POST /shares/__e2e/seed-managed`）。覆盖：进入设置页分享管理时首次列表请求认证失效（`POST /shares/__e2e/fail-next-manage` 注入，不经过全局登录失效流程）→ 显示「重试」→ 重试后列表加载 → 本机会话 A 的分享显示跳转、预置两条不显示 → 不出现权限与有效期控件 → 停止分享本机发布的会话 A（只有文字回复、没有附件）时确认文案不提附件下载 → 停止分享确认后状态变为已停止且公开预览返回 410，恢复后重新可访问 → 删除带一个附件的预置分享时确认文案告知附件最长可下载时间（mock 为 10 分钟），确认后移除 → 在会话 B 中点击跳转后离开设置页并切到会话 A。
 
 ## 发布错误详情契约
 
@@ -976,7 +1004,22 @@ UTF-8 字节及字符均不超过 64 KiB）。发布端只在服务端 capabilit
 
 新增 content_blocks type=tool-presentation version=1，通过 content_block_versions 协商，顶层 schema_version 仍为 1。绑定 toolCall fallback_row_id，包含经过严格白名单过滤的 display、图片资源引用和 agent 类型；不包含格式化摘要、主题、运行授权或原始 raw。工作流继续使用原有内容块。媒体复用 artifact 上传与资源闭包，按工具归属和原顺序展示。
 
-旧分享以原工具行还原共同展示，不猜测丢失事实；旧服务端保持 V1 发布并提示结构化展示未完整保留。未知/损坏内容块退回原行，不能导致整份分享打不开。新块上线顺序：服务端、分享站、App。
+`file_diff` 只公开改动行，不上传未被修改的文件原文：投影时按上下文行（` ` 开头）把每个 hunk 切成只含连续
+`+`/`-` 行的子 hunk，并按原 hunk 的行号逐行推算子 hunk 的 `oldStart/newStart`，`oldLines/newLines` 取
+子 hunk 内 `-`/`+` 行数；`\ No newline at end of file` 标记一并去掉。分享页因此按真实行号展示改动、不展示上下文。
+服务端对已发布的旧客户端做同样的清洗（见服务端 `conversation-sharing-design.md` 4.5），两端结果一致。
+
+旧分享以原工具行还原共同展示，不猜测丢失事实。未知/损坏内容块退回原行，不能导致整份分享打不开。新块上线顺序：服务端、分享站、App（服务端于 2026-11 补齐声明与校验）。
+
+降级提示只报真实丢失的展示，且不按工具行重复：
+
+- **旧服务端**（capabilities 未协商 `tool-presentation`）：工具行仍按 V1 发布，调用侧 `row.display`
+  （`mcp_tool`、`task_output` 等）照常随行公开。只有结果侧 display 的 kind 与调用侧不同的工具行
+  （如 `file_diff`、`bash_output`、`cua`）才算结果展示未保留。每轮汇总为 1 条
+  `tool_presentation_unavailable`（带轮次与工具数），选择阶段与成功态同一口径。
+- **内容块超限**：工作流块与工具块共用 `SHARE_CONTENT_LIMITS.blocks`（200）。工作流块优先，工具块按
+  时间线顺序保留到上限，超出的工具行退回原行文字，整次发布出 1 条 `tool_presentation_limit`
+  （带工具数与上限），不因此阻断分享。块数取决于整次选择，按轮缓存的选择阶段不预估，只在成功态提示。
 
 ```mermaid
 flowchart TD

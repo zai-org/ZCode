@@ -112,7 +112,8 @@ Main 进程不能在调用 `quitAndInstall()` 前按整个安装目录杀进程�
 
 ## 失败边界
 
-- 下载、签名、SHA 校验和安装包启动失败继续由 `electron-updater` 报错状态承接。
+- 下载和 SHA 校验失败仍由 `electron-updater` 的下载状态承接。打包版 Windows 在退出准备前用 Win API 验实际待安装文件的 Authenticode 签名；原生查询无法完成时，只在[信任边界](auto-update-service-manifest.md#windows-更新信任边界与换证)允许的情况下对同一文件尝试一次 PowerShell。不将验签失败归为下载失败或安装器启动失败。
+- 确认签名无效时拒绝启动；暂时无法验证时保留已下载的包，提供重试验签，不重新下载。两类失败均在更新界面给出可见反馈，且不退出 Host/Agent、不启动 NSIS。已通过验签并进入退出准备后的故障继续沿用现有恢复路径。
 - host/agent 退出细节写入 main 日志；NSIS 无法关闭进程时不继续覆盖安装目录。
 - Windows 随包 runtime 扫描与强杀采用 fail-open：PowerShell 查询失败、超时、强杀失败或
   复扫残留只告警，不中断 `quitAndInstall()`；升级可达性优先于辅助扫描的硬完整性门槛。

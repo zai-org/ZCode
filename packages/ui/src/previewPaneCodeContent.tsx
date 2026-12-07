@@ -1,5 +1,5 @@
 import type { BundledLanguage, BundledTheme } from "shiki";
-import type { Ref, UIEventHandler } from "react";
+import type { ReactNode, Ref, UIEventHandler } from "react";
 import { cn } from "@/components/lib/utils.js";
 import { MermaidBlock } from "@/components/ai-elements/mermaid-block.js";
 import { CodeViewer } from "@/components/ui/code-viewer.js";
@@ -37,6 +37,8 @@ interface CodeContentProps {
   onDeleteCodeComment?: (commentId: string) => void;
   onScroll?: UIEventHandler<HTMLDivElement>;
   scrollContainerRef?: Ref<HTMLDivElement>;
+  /** 接在内容之后、同一滚动容器里的附加内容（例如部分显示警告横条），不是代码行。 */
+  footer?: ReactNode;
   className?: string;
 }
 
@@ -63,6 +65,7 @@ export function CodeContent({
   onDeleteCodeComment,
   onScroll,
   scrollContainerRef,
+  footer,
   className,
 }: CodeContentProps) {
   if (isMermaidLanguage(language)) {
@@ -77,6 +80,7 @@ export function CodeContent({
           theme={theme}
           className="min-h-full rounded-xl border border-border"
         />
+        {footer}
       </div>
     );
   }
@@ -105,6 +109,7 @@ export function CodeContent({
       onDeleteCodeComment={onDeleteCodeComment}
       onScroll={onScroll}
       scrollContainerRef={scrollContainerRef}
+      footer={footer}
       className={className}
     />
   );

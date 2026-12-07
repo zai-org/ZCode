@@ -724,7 +724,12 @@ export const HOOK_LIFECYCLE_EVENT_TYPES = new Set<string>([
 /** 受管 worktree 的创建结果（docs/git/worktree.md §6.6.4）；新建会话首轮前或 fork 分隔标记后。 */
 function worktreeCreationOfMessage(
   message: MessageWithParts,
-): Extract<MessagePart, { type: "timeline"; timelineType: "worktree_creation" }>["worktreeCreation"] | undefined {
+):
+  | Extract<
+      MessagePart,
+      { type: "timeline"; timelineType: "worktree_creation" }
+    >["worktreeCreation"]
+  | undefined {
   if (getConversationMessageProjectionPolicy(message) !== "timelineOnly") return undefined;
   for (const part of message.parts) {
     if (part.type === "timeline" && part.timelineType === "worktree_creation") {
@@ -1209,32 +1214,17 @@ function hydratedModelKey(modelSelection: ModelSelection): string {
   return `${modelSelection.providerId}\u0000${modelSelection.modelId}\u0000${modelSelection.options?.reasoningLevel ?? ""}`;
 }
 
-function sessionModelSelectionOfHydratedMessage(
-  modelSelection: ModelSelection,
-): ModelSelection | null {
-  // Bug 原因：加速卡是单轮执行 Selection（selectionScope=execution），消息保留它用于记录
-  // 真实执行模型；但冷恢复曾把该字段误当成会话选型，重启后因此生成「加速 → 原模型」的
-  // 虚假切换提示。live 路径的 execution 作用域本就不发 ModelSelected，cold 必须同语义。
-  return isHighspeedProviderId(modelSelection.providerId) ? null : modelSelection;
-}
-
-function turnModelSelectionOfUserMessage(message: MessageWithParts): ModelSelection | null {
-  if (message.info.role !== "user") return null;
-  const modelSelection = message.info.modelSelection;
-  return modelSelection ? sessionModelSelectionOfHydratedMessage(modelSelection) : null;
-}
-
-function assistantModelSelectionOf(message: MessageWithParts): ModelSelection | null {
-  if (message.info.role !== "assistant") return null;
+function turnModelSnapshot(message: MessageWithParts): ModelSelection | null {
+  if (message.info.role === "user") return message.info.modelSelection ?? null;
   if (message.info.semantics?.kind === "timeline_event") return null;
   if (!message.info.providerId || !message.info.modelId) return null;
-  return sessionModelSelectionOfHydratedMessage({
+  return {
     providerId: String(message.info.providerId),
     modelId: String(message.info.modelId),
     ...(message.info.reasoningLevel
       ? { options: { reasoningLevel: message.info.reasoningLevel } }
       : {}),
-  });
+  };
 }
 
 function modelChangeToModelOf(message: MessageWithParts): HydratedTimelineModel | null {
@@ -1260,16 +1250,21 @@ function modelChangeToModelOf(message: MessageWithParts): HydratedTimelineModel 
   return null;
 }
 
-function modelChangeKeyOfPart(
-  part: Extract<MessagePart, { type: "timeline" }> & { timelineType: "model_change" },
-): string {
-  const from = part.fromModel
-    ? `${part.fromModel.providerId}/${part.fromModel.modelId}/${part.fromModel.options?.reasoningLevel ?? ""}`
-    : "<unknown>";
-  const to = part.toModel
-    ? `${part.toModel.providerId}/${part.toModel.modelId}/${part.toModel.options?.reasoningLevel ?? ""}`
-    : "<unknown>";
-  return `${String(part.anchorMessageId ?? part.messageID)}\u0000${from}\u0000${to}`;
+function acceptedTurnModel(
+  message: MessageWithParts,
+  pending: HydratedTimelineModel | null,
+): HydratedTimelineModel | null {
+  const snapshot = turnModelSnapshot(message);
+  const model = snapshot ?? pending?.modelSelection;
+  // 加速卡是单轮执行模型：不进入会话基线，也不允许改用旧配置记录。
+  if (!model || isHighspeedProviderId(model.providerId)) return null;
+  if (!snapshot) return pending;
+  // 只有特殊的子代理首轮需要保留“正在使用”语义；普通配置意图不能覆盖提交事实。
+  return pending?.previousModelSelection === null &&
+    pending.modelSelection.providerId === model.providerId &&
+    pending.modelSelection.modelId === model.modelId
+    ? { modelSelection: model, previousModelSelection: null }
+    : { modelSelection: model };
 }
 
 // preface 轮开轮门槛：只含 model_change/session_fork 宿主等不可渲染内容的 assistant
@@ -1807,14 +1802,13 @@ export function synthesizeEventsFromMessages(
         : {}),
     });
   };
-  const selectAcceptedTurnModel = (fallback: ModelSelection | null): void => {
-    const selected = pendingTimelineModel ?? (fallback ? { modelSelection: fallback } : null);
+  const selectAcceptedTurnModel = (message: MessageWithParts): void => {
+    const selected = acceptedTurnModel(message, pendingTimelineModel);
     pendingTimelineModel = null;
     selectTurnModel(selected);
   };
   const recordTimelineModel = (selection: HydratedTimelineModel): void => {
     pendingTimelineModel = selection;
-    selectTurnModel(selection);
   };
 
   const finishTurn = (input: {
@@ -1913,10 +1907,7 @@ export function synthesizeEventsFromMessages(
     }
     const timelineModel = modelChangeToModelOf(message);
     if (timelineModel) {
-      // model_change timeline part 是已接受轮的持久边界事实；
-      // 宿主消息不能完全跳过、只靠后续 user message model 快照碰巧重建：
-      // 快照缺失/滞后时 marker 就会消失，所以先消费显式 toModel，
-      // 下一个 TurnStarted 仅使用该权威选型，不再被滞后快照覆盖。
+      // 先暂存；是否采用要等对应轮次的快照到达，记录本身不能推进模型基线。
       recordTimelineModel(timelineModel);
       index += 1;
       continue;
@@ -1931,7 +1922,7 @@ export function synthesizeEventsFromMessages(
       lastTurnId = turnId;
       const launchText = textOfMessage(message.parts);
       const turnStartedAtMs = messageCreatedAtMs(message) ?? baseMs + seq;
-      selectAcceptedTurnModel(turnModelSelectionOfUserMessage(message));
+      selectAcceptedTurnModel(message);
       push(
         SessionEventType.TurnStarted,
         {
@@ -1984,7 +1975,7 @@ export function synthesizeEventsFromMessages(
         const turnId = `hydrate-turn-${turnNumber}`;
         lastTurnId = turnId;
         const turnStartedAtMs = messageCreatedAtMs(message) ?? baseMs + seq;
-        selectAcceptedTurnModel(turnModelSelectionOfUserMessage(message));
+        selectAcceptedTurnModel(message);
         push(
           SessionEventType.TurnStarted,
           {
@@ -2045,7 +2036,7 @@ export function synthesizeEventsFromMessages(
       const turnId = `hydrate-turn-${turnNumber}`;
       lastTurnId = turnId;
       const turnStartedAtMs = messageCreatedAtMs(message) ?? baseMs + seq;
-      selectAcceptedTurnModel(assistantModelSelectionOf(message));
+      selectAcceptedTurnModel(message);
       push(
         SessionEventType.TurnStarted,
         { turnNumber, input: "", inputVisibility: "model-only" },
@@ -2088,7 +2079,7 @@ export function synthesizeEventsFromMessages(
     const turnStartedAtMs = messageCreatedAtMs(message) ?? baseMs + seq;
     // timeline part 与下一个 accepted turn 之间可以夹着 legacy synthetic
     // context，不能靠「紧邻前一条」猜测；持有显式边界直到真正开轮。
-    selectAcceptedTurnModel(turnModelSelectionOfUserMessage(message));
+    selectAcceptedTurnModel(message);
     push(
       SessionEventType.TurnStarted,
       {
@@ -2152,7 +2143,7 @@ function transcriptFootprint(
 ): TranscriptFootprint {
   const compactOperations = new Set<string>();
   const goalVerificationKeys = new Set<string>();
-  const modelChangeKeys = new Set<string>();
+  let pendingModel: HydratedTimelineModel | null = null;
   for (const fact of mergeGoalVerificationEntryFacts(goalVerificationEntries)) {
     goalVerificationKeys.add(fact.key);
   }
@@ -2168,8 +2159,7 @@ function transcriptFootprint(
     modelChangeCount: 0,
     worktreeCreatedCount: 0,
   };
-  // 模型切换 footprint = 相邻真实 user 轮持久化选型快照的变化次数（与投影 marker 的
-  // 生成条件同源：本轮实际选型 ≠ 上一轮）。
+  // 只在开轮时消耗选型；guide 等内联消息不另开一轮。
   let lastModelKey: string | null = null;
 
   for (const message of messages) {
@@ -2178,10 +2168,17 @@ function transcriptFootprint(
     }
     if (isRealUserTurnStarter(message)) {
       footprint.userTurnCount += 1;
-      const model = turnModelSelectionOfUserMessage(message);
-      if (model) {
-        const key = hydratedModelKey(model);
-        if (lastModelKey !== null && key !== lastModelKey) {
+    }
+    if (isTurnBoundaryStarter(message)) {
+      const selected = acceptedTurnModel(message, pendingModel);
+      pendingModel = null;
+      if (selected) {
+        const model = selected.modelSelection;
+        const key = `${model.providerId}\u0000${model.modelId}`;
+        if (
+          key !== lastModelKey &&
+          (selected.previousModelSelection === null || lastModelKey !== null)
+        ) {
           footprint.modelChangeCount += 1;
         }
         lastModelKey = key;
@@ -2217,7 +2214,7 @@ function transcriptFootprint(
         continue;
       }
       if (part.type === "timeline" && part.timelineType === "model_change") {
-        modelChangeKeys.add(modelChangeKeyOfPart(part));
+        pendingModel = modelChangeToModelOf(message);
         continue;
       }
       if (part.type === "timeline" && part.timelineType === "worktree_creation") {
@@ -2237,9 +2234,6 @@ function transcriptFootprint(
   }
   footprint.compactMarkerCount = compactOperations.size;
   footprint.goalVerificationCount = goalVerificationKeys.size;
-  // 新数据的 timeline part 是显式 boundary authority；旧数据无 part 时才依赖
-  // 相邻轮 model 快照变化数。两者表达同一批边界，取 max 避免重复计数。
-  footprint.modelChangeCount = Math.max(footprint.modelChangeCount, modelChangeKeys.size);
   return footprint;
 }
 

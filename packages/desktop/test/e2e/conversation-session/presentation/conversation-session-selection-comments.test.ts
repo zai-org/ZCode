@@ -226,4 +226,47 @@ describe("选区注释 manual review", () => {
     });
     expect(hit).toEqual({ upper: true, lowerEdge: false });
   });
+
+  it("SCM16: 注释条数不设上限，连续加 10 条都能加入并随消息发给模型", async function () {
+    this.timeout(240000);
+    // 原先最多 8 条，第 9 条会被拒并提示“最多可添加 8 条注释”；2026-11-25 去掉条数上限，只保留原文总长上限。
+    await prepareV4ConversationE2E();
+    await pinE2ELocale("zh-CN");
+    const markers = Array.from(
+      { length: 10 },
+      (_, index) => `E2E_SCM_MANY_${String(index + 1).padStart(2, "0")}`,
+    );
+
+    await sendV4Prompt("E2E_SCM_MANY_SEED: answer with ten short paragraphs");
+    await waitForV4AssistantMessageContaining(markers.at(-1)!, 60000);
+    await waitForIdle("多段回答没有完成");
+
+    for (const [index, marker] of markers.entries()) {
+      await dragSelectMainTimelineText(marker);
+      await clickSelectionAction("comment");
+      await $("[data-conversation-selection-comment-input]").waitForDisplayed({ timeout: 5000 });
+      await browser.keys("Enter");
+      await $("[data-conversation-selection-comment-editor]").waitForDisplayed({ reverse: true });
+      await waitForAnnotations(
+        index + 1,
+        Array.from({ length: index + 1 }, () => "quote"),
+      );
+    }
+    const toastText = await browser.execute(
+      () => document.querySelector("#zcode-toast-host")?.textContent ?? "",
+    );
+    expect(toastText).not.toContain("最多可添加");
+    await browser.saveScreenshot(join(artifacts(), "scm16-ten-annotations.png"));
+
+    await setV4ComposerText("E2E_SCM_MANY_SEND: 请结合注释回答");
+    await clickV4Send();
+    await waitForUpstreamRequest(
+      { lastUserMessageIncludes: ["E2E_SCM_MANY_SEND", ...markers] },
+      "带 10 条注释的模型请求没有发出",
+      60000,
+    );
+    await waitForV4AssistantMessageContaining("E2E_SCM_MANY_SEND_DONE", 60000);
+    await waitForIdle("带 10 条注释的消息没有完成");
+    expect((await readMainComposerSelectionChip()).count).toBeNull();
+  });
 });

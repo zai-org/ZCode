@@ -28,6 +28,26 @@ describe("tool JSON schema validator", () => {
     ).toBe(false);
   });
 
+  it("accepts a positive pageCount on an attachment source and rejects other counts", () => {
+    const pdfBlock = (pageCount: unknown) => ({
+      type: "file",
+      mediaType: "application/pdf",
+      dataUrl: "data:application/pdf;base64,cGRm",
+      source: { id: "pdf-1", kind: "inline", pageCount },
+    });
+    const message = (block: unknown) => ({ role: "user", content: [block] });
+
+    expect(validateJsonSchemaValue(message(pdfBlock(23)), modelInputMessageJsonSchema).valid).toBe(
+      true,
+    );
+    // 页数未知时整字段缺省；0、负数和小数都不是合法页数。
+    for (const pageCount of [0, -1, 2.5]) {
+      expect(
+        validateJsonSchemaValue(message(pdfBlock(pageCount)), modelInputMessageJsonSchema).valid,
+      ).toBe(false);
+    }
+  });
+
   it("accepts blockIndex on assistant text and reasoning blocks and still rejects unknown fields", () => {
     const message = {
       role: "assistant",

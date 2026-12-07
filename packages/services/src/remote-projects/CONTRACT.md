@@ -12,6 +12,8 @@ schema 由 project-storage 的启动迁移准备。本模块仅操作 hosts 与 
 
 历史影子 host 的 target_json=NULL 占位不属于连接入口，不展示。未改变缓存内容的刷新仍推进 CAS 版本，但不广播项目变化。
 
+updateHost 供手机远控更新远端 ZCode Server：按 Host 读取当前成员，经装配端口调用设备管理既有 updateSource，本模块不判断版本、不重试、不持有更新状态。端口在运行中任务守卫拒绝时返回 running-tasks 与本次 expectedTarget，调用方确认后带 force 和同一 expectedTarget 重试，目标变化由更新链拒绝。成功后端口返回更新后线路解析的 Host ID（首次握手可能把地址身份合并为稳定身份），服务按它回读；ID 未变时校验开始时的 membershipId，成员已换代时报 remote-project.host-removed。readDirectory 的 canUpdateServer 与 errorCode 同为连接管理器实时投影，canUpdateServer 是手机显示更新入口的能力声明。合同见 docs/web-remote-control/mobile-remote-host-update.md。
+
 connectHost 从成员表取得已保存连接，再通过装配端口调用既有连接器的 retain 路径；自身不加载凭据、不重试、不创建 Host/runtime，不增加入口。readDirectory 可附加连接管理器提供的当前 connectionStatus，字段仅为实时展示投影，禁止落盘或成为连接实例的第二 owner。
 
 连接成员实例由 membership_id 标识；显式移除/重加换代。握手 bindHost 比较开始时的实例 ID，条件不匹配不得插入。旧地址与稳定 Source 合并时只迁移本机入口，重复的已解析项目保留目标现有 entry ID；旧稳定 Source 不允许直接改绑成另一个稳定 Source。连接实例和 Profile 路由依然归既有连接管理器/Directory。

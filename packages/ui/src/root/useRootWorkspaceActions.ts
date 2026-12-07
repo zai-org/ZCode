@@ -23,6 +23,7 @@ import { isRendererReloadNavigation } from "@/lib/rendererNavigation.js";
 import { parseWslUncWorkspacePath } from "@/lib/wslUncWorkspace.js";
 import { logger } from "@/logger.js";
 import { toast } from "@/components/ui/toast.js";
+import { formatRemoteWorkspaceActionError } from "@/lib/remoteConnectionPresentation.js";
 import { ensureTaskNavigationWorkspace } from "@/app-shell/taskNavigationWorkspace.js";
 import { useComposerClientNamespace } from "@/hooks/useServices.js";
 import {
@@ -384,10 +385,6 @@ export function useRootWorkspaceActions({
         const target = await services.projectService.prepareSession({
           ...(projectId ? { projectId } : {}),
           ...(hostId ? { hostId } : {}),
-          // worktree 模式由 Host 新建受管 worktree 并返回其中的 cwd；不复用未归类草稿目录。
-          ...(typeof request === "object" && request.worktree && projectId
-            ? { worktree: request.worktree }
-            : {}),
           // 显式 local 与省略 Host 是同一入口，不能漏掉待发送身份而另建目录。
           ...(pendingDraft
             ? { draftId: pendingDraft.draftId, reuseDraft: Boolean(pendingDraft.workspacePath) }
@@ -438,10 +435,11 @@ export function useRootWorkspaceActions({
             typeof error.message === "string"
               ? error.message
               : String(error);
+          // 远程 workspace 报错带公开错误码时按码翻译，不再原样显示 message（见 formatRemoteWorkspaceActionError）。
           toast(
             message === "project.primaryRootMissing" || message === "project.primaryRootUnavailable"
               ? intl.formatMessage({ id: message })
-              : message,
+              : formatRemoteWorkspaceActionError(error, intl.formatMessage),
           );
         }
       }

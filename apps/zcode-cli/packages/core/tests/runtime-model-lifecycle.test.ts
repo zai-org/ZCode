@@ -99,6 +99,49 @@ describe("Agent Runtime Model lifecycle", () => {
     expect(runtime.getSessionModelSelection().modelId).toBe("model-c");
   });
 
+  it.each(["/compact", "/rewind", "/fork"])(
+    "typed text %s stays a normal prompt rather than falling into a legacy control command",
+    async (text) => {
+      const sessionId = createSessionId("typed-slash-text");
+      const store = createTestSessionEventStore();
+      const modelSelection = createTestModelSelection("test/model");
+      const generateText = vi.fn(async (_request: ModelRequest) =>
+        result(modelSelection, { finishReason: "stop", text: "normal reply" }),
+      );
+      const runtime = createTestAgentRuntime(
+        sessionId,
+        { mode: "build", modelSelection },
+        {
+          eventStore: store,
+          modelFactory: ({ selection }) => ({
+            ...createLifecycleTestModel(selection),
+            generateText,
+          }),
+        },
+      );
+      await runtime.executeTurn(text, undefined, {
+        intent: {
+          kind: "sendText",
+          inputSyntax: "resolved",
+          sourceCommandId: "typed-text",
+          modelSelection,
+        },
+      });
+      expect(
+        generateText.mock.calls.some(([request]) =>
+          JSON.stringify(request.messages).includes(text),
+        ),
+      ).toBe(true);
+      expect(
+        (await store.getEvents(sessionId)).some(
+          (event) =>
+            event.type === SessionEventType.TurnStarted &&
+            (event.payload as { inputVisibility?: string }).inputVisibility !== "model-only",
+        ),
+      ).toBe(true);
+    },
+  );
+
   it("does not fall back to the Adapter when the explicit ModelFactory is unavailable", async () => {
     const eventStore = createTestSessionEventStore();
     const modelSelection = createTestModelSelection("test/adapter-only-model");

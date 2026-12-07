@@ -30,11 +30,11 @@ it.each([
       ? Array.from({ length: 2_000 }, (_, i) =>
           `mcp__demo__lookup_${String(i).padStart(4, "0")}_`.padEnd(64, "x"),
         )
-      : ["TaskOutput", "TodoRead"];
+      : ["TaskStop", "TodoRead"];
     const discoveredNames = large ? names.slice(0, -1) : names;
     const searchInput = large
       ? { query: "lookup", max_results: -1 }
-      : { query: "select:TaskOutput,TodoRead", max_results: 5 };
+      : { query: "select:TaskStop,TodoRead", max_results: 5 };
     const root = await mkdtemp(join(tmpdir(), "zcode-toolsearch-hook-"));
     const dbPath = join(root, "session.sqlite");
     const sessionId = createSessionId("toolsearch-hook-cold");
@@ -144,7 +144,7 @@ it.each([
         time: { created: 1, updated: 1 },
       });
       runtime = makeRuntime();
-      await runtime.executeTurn("Load TaskOutput and TodoRead definitions.");
+      await runtime.executeTurn("Load TaskStop and TodoRead definitions.");
       expect(requests).toHaveLength(2);
       expect(callback).toHaveBeenCalledOnce();
       expect(requests[0]?.tools?.map((tool) => tool.name)).toEqual(["ToolSearch"]);

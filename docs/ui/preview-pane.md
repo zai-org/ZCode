@@ -6,7 +6,7 @@
 
 ## 支持的预览类型
 
-- `file`：按路径读取真实文件内容；不超过 `256KB` 的文本文件一次完整读取，超过上限时显示本地化的大文件提示；二进制文件按文件类型分派专门的预览适配（当前为图片、媒体、PDF、PPTX），未适配的类型仍显示不可预览提示
+- `file`：按路径读取真实文件内容；不超过 `512KB` 的文本文件一次完整读取，超过上限时只显示文件前部分并在顶栏提示（规则见「通用渲染规则」）；二进制文件按文件类型分派专门的预览适配（当前为图片、媒体、PDF、PPTX），未适配的类型仍显示不可预览提示
 - `text`：直接渲染内存中的文本内容，按 `language` 使用代码高亮
 - `patch`：渲染 unified diff / patch，保留增删行语义
 - `image`：读取媒体预览并显示图片；当前识别 `apng`、`avif`、`bmp`、`gif`、`ico`、`jpeg`、`jpg`、`png`、`svg`、`webp`
@@ -14,6 +14,25 @@
 - `pdf`：渲染 PDF 只读预览；当前识别 `pdf`，只提供预览能力，不提供编辑能力。所有入口统一创建 `file` source，由 PreviewPane 的 `resolvePreviewPanePdfSource` 惰性升级为 `pdf`（与 image 的升级模式一致），保证 tab key 全部走 `file:{path}` 去重。数据加载走 `fileService` 的分段读取（`stat` 拿 size；小于 `2MB` 循环 `readFileRange` 拉全量，超过则交给 pdf.js range 按需分段加载），无整档大小上限；旧远端（`stat` 不返回 `size`）回退整档 base64 的 `readMediaPreview` 旧通道，保留其 8MB 上限
 - `office`：以只读模式预览 `.xlsx`、`.xlsm`、`.xls`、`.docx` 和 `.doc`；Excel 以 `.xlsx` 为完整支持路径，`.xlsm` / `.xls` 仅展示渲染库能够解析的数据，`.docx` / `.doc` 统一交给 Word 渲染器。`.xlsx` 在插件面板可用时优先分流到内置 `spreadsheets` 查看面板，Preview Pane 只承接 `.xlsm` / `.xls` 与回退路径，分流规则见 [office-file-preview](office-file-preview.md) 的入口路由章节
 - `pptx`：渲染 PPTX 只读预览；当前识别 `.pptx`，以左侧垂直缩略图列表和右侧单页预览展示，底部工具栏提供翻页、页码跳转和缩放。所有入口仍创建 `file` source，由 PreviewPane 惰性升级为 `pptx`，保证 tab key 继续走 `file:{path}` 去重。第一期只实现 `PresentationPreviewEngine`，编辑、导出、写回仅保留分层接口。新 Host 使用 `64MB` 上限；旧远端缺少 `stat.size/readFileRange` 时保留 `8MB` base64 兼容上限，并显示独立的本地化提示而不是误报 `64MB` 或透出远端路径。详见 `docs/ui/pptx-preview.md`
+
+## 读取来源
+
+PreviewPane 的文件读取经一个「读取来源」接口 `PreviewPaneReadSource`（`packages/ui/src/PreviewPane.tsx`），
+覆盖它用到的 `stat`、`readTextFile`、`readFileRange`、`readMediaPreview`、`readBinaryPreview` 与
+媒体播放地址 `mediaPreviewService.prepare`。
+
+```text
+readSource 缺省 ──> 当前 workspace 的 fileService / mediaPreviewService（工作区文件、远程工作区，行为不变）
+readSource 注入 ──> 调用方的实现（附件预览：attachment/read、输入框 Blob、本机路径）
+```
+
+- 注入的来源按只读快照处理：不显示文件动作（Open 下拉），视图菜单（Markdown 预览/源码、SVG、
+  自动换行）收进「更多」按钮；不能加代码评论；PPTX 不监听文件变化。
+- `defaultMarkdownViewMode` 指定 Markdown 打开时的默认视图，缺省 `preview`；附件预览传 `code`。
+- 注入来源需保持引用稳定，变化即重新读取。
+- 只有文件名、没有目录的路径不显示根目录，面包屑只显示文件名。
+
+附件预览的读取来源见 [chat-file-attachments](chat-file-attachments.md)「附件预览落点」。
 
 ## 文件与文本渲染规则
 
@@ -36,8 +55,16 @@
 - 普通代码文件使用基于 Shiki tokens 的语法高亮，更多菜单提供自动换行开关
 - 代码源码渲染为逐行结构：每行包含不可选中的 `line` 行号区和可选中的 `code` 内容区
 - 横向滚动时 `line` 行号区保持 sticky 固定；开启自动换行后，仅 `code` 内容区参与换行
-- 普通文本/代码文件以 `256KB` 为预览上限：上限内一次读取并作为单个完整文档渲染，保证 UTF-8 解码、行号和滚动上下文连续；超过上限时不渲染局部内容，显示本地化提示，引导用户使用其他编辑器打开
-- `256KB` 上限只约束普通文本/代码预览；PDF、PPTX 和 Office 文件继续使用各自的二进制读取、大小限制和渲染链路
+- 普通文本/代码文件以 `512KB` 为预览上限：始终从 offset 0 一次读取最多 `512KB`，作为单个文档渲染，保证 UTF-8 解码、行号和滚动上下文连续。UI 常量 `FILE_VIEWER_MAX_TEXT_BYTES` 与 service 的 `MAX_TEXT_READ_BYTES` 必须一致（service 对本地和远程 Source Server 都按它硬截断）
+  - 不超过 `512KB`：完整显示，顶栏没有提示
+  - 超过 `512KB`（部分显示）：只显示前 `512KB` 中最后一个换行符（含）之前的完整行，行号从 1 连续，结尾不出现半行或被截断的多字节字符（U+FFFD）；正文区不显示整页过大提示。顶栏在「打开」按钮左边显示警告色（`text-warning`）短提示「只显示前 512 KB」，悬停显示完整说明（文件较大，只显示前部分，可用「打开」查看完整内容）。窄面板下提示先省略（truncate），不挤掉「打开」按钮和面包屑末段：面包屑最小宽度保留末段文件名（上限为顶栏一半），用户没有主动往左滚时，面包屑变窄后仍贴住最右侧
+  - 部分显示时，正文滚动容器内容的最后面有一条警告横条，滚到底才看到：`bg-warning/30`、圆角，左边 `TriangleAlertIcon`（`text-warning`），中间文案「文件超过预览上限，请使用其他工具打开」，右边小号「打开」按钮。代码视图里横条接在最后一行代码之后，不是代码行：不占行号，不参与行选择、行评论和行号跳转；横向滚动时横条贴住可视区左侧。Markdown 渲染预览里横条接在渲染内容之后。显示条件与顶栏提示相同（SVG 渲染预览模式被整页提示挡住时没有横条）
+  - 横条「打开」与顶栏「打开」主按钮执行同一个动作（`OpenSplitButton` 的主按钮 handler，经 `onPrimaryActionChange` 交给预览内容区；不另写打开逻辑）。顶栏没有渲染「打开」按钮，或按钮不可用（例如手机远控、Web 端、只读外部来源）时，横条只显示文字，不显示按钮
+  - 前 `512KB` 内没有换行符（单行巨型文件）：无法在完整行处截断，仍显示整页本地化过大提示，引导用户用其他编辑器打开
+  - 超过 `512KB` 的 `.svg`：部分显示只用于代码视图。默认的 SVG 渲染预览模式不渲染前部分（截断的 XML 无法解析，只会显示破图），仍显示整页本地化过大提示，顶栏不显示部分显示提示，也没有底部警告横条；用户切到代码视图后按上面的部分显示规则展示前部分，并显示顶栏提示和底部横条。Markdown 渲染预览拿到的是完整行，可以直接渲染前部分
+  - 部分显示时，文件链接的行号超出显示部分按现有规则处理：起始行超出的段丢弃，结束行截到最后一行；Preview Pane 没有写回入口
+  - 不做加载全部、虚拟滚动或分段加载
+- `512KB` 上限只约束普通文本/代码预览；PDF、PPTX 和 Office 文件继续使用各自的二进制读取、大小限制和渲染链路
 - `.pdf` 文件进入 PDF 只读预览，按页渲染并支持滚动浏览；不提供源码视图切换，当前版本不提供编辑、批注能力
 - Word、Excel、PPTX 与 PDF 文档预览的通用顶部标题栏下方必须展示 `border-border` 横向分隔线；普通代码、图片、Markdown 等预览保持原有无分隔线标题栏。
 - `.pptx` 文件进入 PPTX 只读预览，主区域只挂载选中页；不提供源码视图、内置编辑、导出或保存能力，

@@ -540,6 +540,74 @@ describe("NodeSkillAdapter", () => {
       await rm(dir, { force: true, recursive: true });
     }
   });
+
+  // Bugfix 回归：description 超过 1024 字符时旧逻辑直接丢弃整个 skill，
+  // 导致第三方/社区长描述 skill 无法发现和调用。改为截断至 1024 字符并降级为 warning 诊断。
+  it("truncates overly long descriptions instead of dropping the skill", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "zcode-skills-long-desc-"));
+    const longDir = join(dir, ".zcode", "skills", "long-desc-skill");
+    const exactDir = join(dir, ".zcode", "skills", "exact-desc-skill");
+    const exactDescription = "e".repeat(1024);
+    const longDescription = `${"a".repeat(1024)}EXTRA_TAIL`;
+
+    try {
+      await mkdir(longDir, { recursive: true });
+      await mkdir(exactDir, { recursive: true });
+      await writeSkill(longDir, "long-desc-skill", longDescription);
+      await writeSkill(exactDir, "exact-desc-skill", exactDescription);
+
+      const adapter = createNodeSkillAdapter({ homeDirectory: join(dir, "home") });
+      const outcome = await adapter.discoverSkills({ workingDirectory: dir });
+      const byName = new Map(outcome.skills.map((skill) => [skill.name, skill]));
+
+      expect(outcome.skills.map((skill) => skill.name)).toEqual([
+        "exact-desc-skill",
+        "long-desc-skill",
+      ]);
+      expect(byName.get("exact-desc-skill")?.description).toBe(exactDescription);
+      expect(byName.get("long-desc-skill")?.description).toBe("a".repeat(1024));
+      expect(outcome.diagnostics).toEqual([
+        expect.objectContaining({
+          code: "skill_description_too_long",
+          severity: "warning",
+          path: join(longDir, "SKILL.md"),
+          skillName: "long-desc-skill",
+        }),
+      ]);
+
+      const loaded = await adapter.loadSkill({ name: "long-desc-skill", workingDirectory: dir });
+      expect(loaded.content).toContain("# Body");
+    } finally {
+      await rm(dir, { force: true, recursive: true });
+    }
+  });
+
+  it("does not split a UTF-16 surrogate pair when truncating a long description", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "zcode-skills-surrogate-desc-"));
+    const skillDir = join(dir, ".zcode", "skills", "emoji-boundary-skill");
+    const prefix = "a".repeat(1023);
+    const longDescription = `${prefix}😀tail`;
+
+    try {
+      await mkdir(skillDir, { recursive: true });
+      await writeSkill(skillDir, "emoji-boundary-skill", longDescription);
+
+      const adapter = createNodeSkillAdapter({ homeDirectory: join(dir, "home") });
+      const outcome = await adapter.discoverSkills({ workingDirectory: dir });
+
+      expect(outcome.skills).toHaveLength(1);
+      expect(outcome.skills[0]?.description).toBe(prefix);
+      expect(outcome.diagnostics).toEqual([
+        expect.objectContaining({
+          code: "skill_description_too_long",
+          severity: "warning",
+          skillName: "emoji-boundary-skill",
+        }),
+      ]);
+    } finally {
+      await rm(dir, { force: true, recursive: true });
+    }
+  });
 });
 
 async function writeSkill(dir: string, name: string, description: string): Promise<void> {

@@ -1,3 +1,4 @@
+import { performFileMutation } from "../executor/timeout.js";
 // ============================================================
 // Write Tool Handler
 // ============================================================
@@ -142,19 +143,36 @@ export const writeHandler: ToolHandler = async (input, context) => {
   })
     ? context.workingDirectory
     : undefined;
-  const writeResult = await fileSystemPort.writeTextFile(
+  const writeResult = await performFileMutation(
+    context,
     {
       path: filePath,
-      content: contentToWrite,
-      encoding: originalEncoding,
-      lineEndings: originalLineEndings,
-      createParents: true,
-      atomic: true,
-      expectedRevision: originalRevision,
-      ...(symlinkFreeBase === undefined ? {} : { symlinkFreeBase }),
-      trace: createWriteTrace(context),
+      beforeContent: originalFile,
+      beforeEncoding: originalEncoding,
+      beforeLineEndings: originalLineEndings,
+      afterContent: contentToWrite,
+      existedBefore: originalFile !== null,
+      structuredPatch: createStructuredPatch({
+        filePath,
+        oldContent: originalFile ?? "",
+        newContent: contentToWrite,
+      }),
     },
-    { signal: context.abortSignal },
+    () =>
+      fileSystemPort.writeTextFile(
+        {
+          path: filePath,
+          content: contentToWrite,
+          encoding: originalEncoding,
+          lineEndings: originalLineEndings,
+          createParents: true,
+          atomic: true,
+          expectedRevision: originalRevision,
+          ...(symlinkFreeBase === undefined ? {} : { symlinkFreeBase }),
+          trace: createWriteTrace(context),
+        },
+        { signal: context.abortSignal },
+      ),
   );
   const fsWriteMs = elapsedMsSince(writeStartedAt);
 

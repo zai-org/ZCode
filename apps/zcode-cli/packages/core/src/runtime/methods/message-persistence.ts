@@ -1,5 +1,9 @@
 import type { RuntimeInputPresentation, ToolSearchDelivery } from "@zcode/contracts";
-import { createModelId, createModelProviderId } from "@zcode/contracts";
+import {
+  createModelId,
+  createModelProviderId,
+  providerReplayPartMetadata,
+} from "@zcode/contracts";
 import { SessionEventType, createPartId, traceContextToLogContext } from "../deps.js";
 import { withConversationQuotes } from "../helpers/conversation-quotes.js";
 import type {
@@ -58,6 +62,7 @@ export async function persistUserPrompt(
     intent?: TurnInputIntentMetadata;
     /** 冷恢复所需的执行语义；不能只存在于 live TurnStarted。 */
     executionKind?: TurnExecutionKind;
+    goalBoundary?: import("@zcode/contracts").StableForkGoalBoundaryMetadata;
     /** 引擎附加文本的起点；同样为冷恢复而存。 */
     epilogueStart?: number;
   },
@@ -89,11 +94,14 @@ export async function persistUserPrompt(
       providerVisibility: "visible",
       transcriptVisibility: "visible",
     },
-    anchor: buildProjectionAnchor(
-      traceContext,
-      "realUser",
-      options?.intent?.sourceCommandId ?? options?.sourceCommandId,
-    ),
+    anchor: {
+      ...buildProjectionAnchor(
+        traceContext,
+        "realUser",
+        options?.intent?.sourceCommandId ?? options?.sourceCommandId,
+      ),
+      ...(options?.goalBoundary ? { goalBoundary: options.goalBoundary } : {}),
+    },
     system: this.config.systemPrompt,
     tools,
     ...(options?.inputPresentation ||
@@ -421,6 +429,10 @@ export async function persistTextBlockParts(
         type: "text",
         text: block.text,
         ...(block.blockIndex !== undefined ? { blockIndex: block.blockIndex } : {}),
+        // 只有 Gemini 签名会写入；其他 Provider 的 text part 仍不带 metadata，存储内容不变。
+        ...(block.providerReplay
+          ? { metadata: providerReplayPartMetadata(block.providerReplay) }
+          : {}),
         time: { ...input.time },
       },
       traceContext,

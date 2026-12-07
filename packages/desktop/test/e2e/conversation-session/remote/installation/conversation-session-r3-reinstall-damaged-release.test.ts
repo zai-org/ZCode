@@ -33,6 +33,8 @@ interface RemoteReleaseSnapshot {
   releaseId: string;
   /** 当前 release 的 runtime/package.json 字节数与 sha256。 */
   packageJson: string;
+  /** 当前 release 的 .release-integrity.json 是否存在且非空。 */
+  integrityRecord: boolean;
   /** releases/ 下的全部条目（含隐藏的 .damaged-* / .incoming-*）。 */
   entries: string[];
 }
@@ -45,6 +47,7 @@ async function readRemoteRelease(config: SSHConnectionConfig): Promise<RemoteRel
       'id=$(sed -n \'s/^[[:space:]]*"releaseId"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p\' "$R/current.json" | head -n 1)',
       'echo "release=$id"',
       'echo "package=$(wc -c < "$R/releases/$id/runtime/package.json" | tr -d " ") $(sha256sum "$R/releases/$id/runtime/package.json" | cut -d " " -f 1)"',
+      'if [ -s "$R/releases/$id/.release-integrity.json" ]; then echo "integrity=yes"; else echo "integrity=no"; fi',
       'echo "entries=$(ls -A "$R/releases" | tr "\\n" " ")"',
     ].join("; "),
   );
@@ -57,6 +60,7 @@ async function readRemoteRelease(config: SSHConnectionConfig): Promise<RemoteRel
   return {
     releaseId: line("release"),
     packageJson: line("package"),
+    integrityRecord: line("integrity") === "yes",
     entries: line("entries").split(/\s+/u).filter(Boolean).sort(),
   };
 }
@@ -64,8 +68,13 @@ async function readRemoteRelease(config: SSHConnectionConfig): Promise<RemoteRel
 /**
  * 复现 A2：本机断开后停止远端服务，再把当前 release 的 runtime/package.json 截为空文件。
  * 之后 `serve --daemon` 会在 Node 判断入口格式时报 ERR_INVALID_PACKAGE_CONFIG。
+ * `dropIntegrityRecord` 同时删除完整性记录，复现断电后 fsck 连记录一起损坏的现场
+ * （ZCT-2125034051092520960）；修复前同一 archive 重装会报 immutable 冲突。
  */
-async function damageCurrentRelease(config: SSHConnectionConfig): Promise<string> {
+async function damageCurrentRelease(
+  config: SSHConnectionConfig,
+  options: { dropIntegrityRecord?: boolean } = {},
+): Promise<string> {
   const result = await runSSHCommand(
     config,
     [
@@ -73,6 +82,7 @@ async function damageCurrentRelease(config: SSHConnectionConfig): Promise<string
       '"$R/bin/zcode" stop --wait --server-root "$R" --json >/dev/null 2>&1 || true',
       'id=$(sed -n \'s/^[[:space:]]*"releaseId"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p\' "$R/current.json" | head -n 1)',
       ': > "$R/releases/$id/runtime/package.json"',
+      ...(options.dropIntegrityRecord ? ['rm -f "$R/releases/$id/.release-integrity.json"'] : []),
       // 直接执行一次与 Desktop 相同的启动命令，确认损坏能复现事故签名。
       '"$R/bin/zcode" serve --daemon --json --server-root "$R" 2>&1 | grep -c ERR_INVALID_PACKAGE_CONFIG',
     ].join("; "),
@@ -166,6 +176,7 @@ function expectRepaired(before: RemoteReleaseSnapshot, after: RemoteReleaseSnaps
   // 同一 archive 重装：releaseId 不变，package.json 恢复为原内容，不留隔离目录或半成品。
   expect(after.releaseId).toBe(before.releaseId);
   expect(after.packageJson).toBe(before.packageJson);
+  expect(after.integrityRecord).toBe(true);
   expect(after.entries.filter((entry) => entry.startsWith("."))).toEqual([]);
 }
 
@@ -190,6 +201,7 @@ describe(`${CASE_MARKER}: 远端 release 损坏后重新安装远端服务`, () 
     const installed = await readRemoteRelease(config);
     expect(installed.releaseId).not.toBe("");
     expect(installed.packageJson).not.toMatch(/^0 /u);
+    expect(installed.integrityRecord).toBe(true);
     facts.installed = installed;
 
     // 1. 设备卡：断开 → 远端损坏 → 设置页连接失败。设置页连接失败会打开连接向导，先确认向导失败页
@@ -245,11 +257,12 @@ describe(`${CASE_MARKER}: 远端 release 损坏后重新安装远端服务`, () 
     expectRepaired(installed, afterCard);
     facts.afterDeviceCard = afterCard;
 
-    // 2. 连接向导失败页：再次损坏后从侧栏项目「连接」进入向导，失败页「重新安装远端服务」。
+    // 2. 连接向导失败页：再次损坏（这次连完整性记录一起删除）后从侧栏项目「连接」进入向导，
+    //    失败页「重新安装远端服务」。
     // 设备卡步骤停在设置页；断开入口会自行打开设置，先回到工作区。
     await clickTestIdByDom(TID_SETTINGS_BACK_BUTTON, { timeout: 15_000 });
     await disconnectRemoteSource(sourceId, CASE_MARKER, { workspaceIdentities: [identity] });
-    facts.secondDamage = await damageCurrentRelease(config);
+    facts.secondDamage = await damageCurrentRelease(config, { dropIntegrityRecord: true });
     expect(facts.secondDamage).not.toBe("0");
     // 未连接的项目点「连接」在后台拨号，失败只显示在项目行与会话横幅；项目已是连接失败时，
     // 横幅「重新连接」打开带原故障的向导失败页。

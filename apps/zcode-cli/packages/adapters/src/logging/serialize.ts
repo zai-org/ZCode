@@ -1,4 +1,5 @@
 import type { LogContext, LogEntry, LogRedactor } from "@zcode/contracts";
+import { isTokenCountKeyName } from "@zcode/shared";
 
 export interface SerializedLogError {
   name: string;
@@ -20,6 +21,15 @@ export class DefaultLogRedactor implements LogRedactor {
     return this.redactValue(value, new WeakSet(), 0);
   }
 
+  // ZCT-2124401327008817152：只按键名判断时，inputTokens、hasAccessToken 这类用量计数和开关
+  // 写盘前就被删掉，上传侧无法恢复，无法用日志证明压缩为何连续触发。计数键用与手动导出、反馈上传
+  // 共用的逐个列出的白名单；布尔、null 和 undefined 承载不了凭据。没有值的敏感键（如未配置的
+  // apiKey）不写成 [Redacted]，否则看起来像有值被删掉了。password/token 等键下的数字口令仍删除。
+  private shouldRedact(key: string, value: unknown): boolean {
+    if (!this.sensitiveKeyPattern.test(key) || isTokenCountKeyName(key)) return false;
+    return !(typeof value === "boolean" || value === null || value === undefined);
+  }
+
   private redactValue(value: unknown, seen: WeakSet<object>, depth: number): unknown {
     if (depth > 8) {
       return "[Redacted:DepthLimit]";
@@ -39,7 +49,7 @@ export class DefaultLogRedactor implements LogRedactor {
     return Object.fromEntries(
       Object.entries(value as Record<string, unknown>).map(([key, entryValue]) => [
         key,
-        this.sensitiveKeyPattern.test(key)
+        this.shouldRedact(key, entryValue)
           ? "[Redacted]"
           : this.redactValue(entryValue, seen, depth + 1),
       ]),

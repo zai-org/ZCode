@@ -73,7 +73,7 @@ async function fixture() {
         modelStreaming: "off",
         titleGeneration: { enabled: false },
         workspacePath: root,
-        toolAllowlist: ["ToolSearch", "Read", "TaskOutput", "TodoRead"],
+        toolAllowlist: ["ToolSearch", "Read", "TaskStop", "TodoRead"],
       },
       {
         sessionStore: store,
@@ -134,18 +134,18 @@ it("restores ordered add/remove/readd facts and forks only the selected prefix",
     },
   });
   const registry = f.internal.getToolRegistry();
-  const taskOutput = registry.get("TaskOutput")!;
-  registry.unregister("TaskOutput");
+  const taskStop = registry.get("TaskStop")!;
+  registry.unregister("TaskStop");
   f.internal.invalidateToolCache();
   await f.runtime.executeTurn("tool removed");
-  registry.register(taskOutput);
+  registry.register(taskStop);
   f.internal.invalidateToolCache();
   await f.runtime.executeTurn("tool restored");
   const original = announcements(f.internal);
   expect(original.map((entry) => entry.metadata?.toolSearchAnnouncement)).toEqual([
-    { addedNames: ["TaskOutput", "TodoRead"], removedNames: [], readdedNames: [] },
-    { addedNames: [], removedNames: ["TaskOutput"], readdedNames: [] },
-    { addedNames: ["TaskOutput"], removedNames: [], readdedNames: ["TaskOutput"] },
+    { addedNames: ["TaskStop", "TodoRead"], removedNames: [], readdedNames: [] },
+    { addedNames: [], removedNames: ["TaskStop"], readdedNames: [] },
+    { addedNames: ["TaskStop"], removedNames: [], readdedNames: ["TaskStop"] },
   ]);
 
   const childId = createSessionId("announcement-fork");
@@ -200,7 +200,7 @@ it("restores retained incremental announcements and rebuilt names in their origi
   const original = announcements(f.internal);
   expect(original.map((entry) => entry.metadata?.toolSearchAnnouncement)).toEqual([
     { addedNames: ["TodoRead"], removedNames: [], readdedNames: [] },
-    { addedNames: ["TaskOutput"], removedNames: [], readdedNames: [] },
+    { addedNames: ["TaskStop"], removedNames: [], readdedNames: [] },
   ]);
   const cold = await f.reopen();
   expect(announcements(cold.internal)).toEqual(original);

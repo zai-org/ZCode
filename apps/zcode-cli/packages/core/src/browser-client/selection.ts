@@ -1,4 +1,8 @@
 import { isIP } from "node:net";
+import {
+  BROWSER_DEFAULT_BROWSER_NAME_METADATA_KEY,
+  BROWSER_NAME_METADATA_KEY,
+} from "@zcode/contracts/browser-control";
 import type { BrowserInfo } from "./facade.js";
 
 export type BrowserTabsByBrowserId = ReadonlyMap<string, readonly string[]>;
@@ -20,8 +24,27 @@ function backendFallbackRank(info: BrowserInfo): number {
   return 3;
 }
 
+/** 用户把「默认浏览器」设为 Chrome / Edge 时，Desktop 在每个 descriptor 上写入该浏览器名。 */
+export function defaultBrowserPreference(infos: readonly BrowserInfo[]): string | undefined {
+  for (const info of infos) {
+    const name = info.metadata?.[BROWSER_DEFAULT_BROWSER_NAME_METADATA_KEY];
+    if (name) return name;
+  }
+  return undefined;
+}
+
+/** 是否为设置选中的那个浏览器的扩展 backend。 */
+export function isPreferredBrowser(info: BrowserInfo, browserName: string): boolean {
+  return info.type === "extension" && info.metadata?.[BROWSER_NAME_METADATA_KEY] === browserName;
+}
+
+function selectableBrowsers(infos: readonly BrowserInfo[]): readonly BrowserInfo[] {
+  const browserName = defaultBrowserPreference(infos);
+  return browserName ? infos.filter((info) => isPreferredBrowser(info, browserName)) : infos;
+}
+
 export function selectDefaultBrowser(infos: readonly BrowserInfo[]): BrowserInfo | undefined {
-  return [...infos].sort(
+  return [...selectableBrowsers(infos)].sort(
     (left, right) => backendFallbackRank(left) - backendFallbackRank(right),
   )[0];
 }
@@ -103,10 +126,11 @@ export function selectTabForUrl<T extends { url?: string; active?: boolean }>(
  * 显式 browser selection 不走这里，因此这里的 fallback 不会造成跨 backend 静默切换。
  */
 export function selectBrowserForUrl(
-  infos: readonly BrowserInfo[],
+  allInfos: readonly BrowserInfo[],
   targetValue: string,
   tabsByBrowserId: BrowserTabsByBrowserId,
 ): BrowserInfo {
+  const infos = selectableBrowsers(allInfos);
   if (infos.length === 0) {
     throw new Error("No browser backend is available");
   }

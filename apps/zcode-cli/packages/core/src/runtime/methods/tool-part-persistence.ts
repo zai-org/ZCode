@@ -1,3 +1,4 @@
+import { providerReplayPartMetadata } from "@zcode/contracts";
 import type {
   CompletedToolPartMetadata,
   MessageId,
@@ -68,6 +69,7 @@ export async function persistPendingToolPart(
         ...(options.toolCall.modelCallWrapper
           ? { modelCallWrapper: options.toolCall.modelCallWrapper }
           : {}),
+        ...providerReplayPartMetadata(options.toolCall.providerReplay),
       },
       state: {
         status: "pending",

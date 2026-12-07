@@ -2,10 +2,16 @@
 import {
   RESPOND_TO_COORDINATOR_TOOL_NAME,
   SESSION_ENTRY_MODEL_SELECTION,
+  SessionEventType,
   SkillNotFoundError,
   parseModelSelectionValue,
 } from "@zcode/contracts";
-import type { CollaborationMode, SubagentRunOptions, WorkspaceId } from "@zcode/contracts";
+import type {
+  CollaborationMode,
+  SessionEvent,
+  SubagentRunOptions,
+  WorkspaceId,
+} from "@zcode/contracts";
 import { inheritPermissionMode, restrictPermissionMode } from "@zcode/contracts";
 import {
   defaultScheduler,
@@ -34,6 +40,14 @@ import { resolveSubagentSelection } from "../helpers/subagent-selection.js";
 import type { AgentRuntimeDeps } from "../types.js";
 import { toMcpToolName } from "../../mcp/index.js";
 import { createSubagentMessageSink } from "../../subagent/message-steering.js";
+import {
+  childRunResult,
+  errorFromTurnErrorEvent,
+  isChildRunResultEvent,
+  waitForChildRunEnd,
+  type ChildRunEnd,
+} from "../../subagent/child-run-end.js";
+import { runningBackgroundRuntimeTasks } from "../../runtime-task/registry.js";
 import { latestAnnouncedEnvironment } from "./context-refresh.js";
 import {
   extractRequiredMcpServerNames,
@@ -97,6 +111,7 @@ export function createDefaultSubagentPort(
     findTranscriptAgentOutputFile: (agentId) => this.transcriptAgentOutputFiles.get(agentId),
     getAgentDefinitions: this.getAgentDefinitions,
     builtInModelSelectionOverrides: this.config.subagents?.builtInModelSelectionOverrides,
+    builtInModelInheritParent: this.config.subagents?.builtInModelInheritParent,
     runtimeTaskRegistry: this.runtimeTaskRegistry,
     emitParentEvent: async (event, traceContext) => {
       if (isStaleBranchRuntimeTaskEvent(this, event)) return;
@@ -133,6 +148,8 @@ export function createDefaultSubagentPort(
             },
           };
       }
+      // child runtime 的关闭：在下面的 finally 里开始，不等它完成就返回执行结果。
+      let cleanup: Promise<void> | undefined;
       try {
         request.reportActivity?.();
         const builtInExplore = isBuiltInExploreAgentProfile(request.profile);
@@ -142,8 +159,14 @@ export function createDefaultSubagentPort(
             : undefined;
         const { selection: profileChildSelection, hasConcreteModel } = resolveSubagentSelection({
           profileSelection: request.profile.modelSelection,
-          parentSelection: this.getSessionModelSelection(),
+          // 默认规则看父会话「实际在用」的模型，与下面继承路径取的 options.model 同源。
+          parentSelection: options?.model
+            ? modelSelectionFromActiveModel(options.model)
+            : this.getSessionModelSelection(),
           overrideSelection: options?.modelOverride?.selection,
+          // 只有内置 profile 且没选「跟随主模型」才套用默认规则；自定义/插件 profile 不受影响。
+          applyDefaultModelRule:
+            request.profile.source === "built-in" && request.profile.inheritParentModel !== true,
           resolveSelection: deps.resolveEffectiveModelSelection,
         });
         const modelOverride = options?.modelOverride;
@@ -295,6 +318,14 @@ export function createDefaultSubagentPort(
             tabOwner: "parent",
           }) ?? this.browserControlPort;
         const mirroredToolNameByChildToolCallId = new Map<string, string>();
+        // 创建时读一次 runner 的实时状态：前台启动的子代理之后转后台，仍按前台处理（后台 Bash 文案、运行结束）。
+        // 前提：前台转后台的入口（立即发送的认领、自动转后台计时器）都在 child session 就绪后才打开，
+        // 晚于这里，所以前台启动时读到的一定是 false。以后若允许启动阶段转后台
+        // （例如 runner 的 backgroundTask() 接入 UI），要改为由 runner 传入启动时的静态值。
+        const startedInForeground = request.background !== true;
+        // 后台启动的子代理一次运行可能有多轮，结果与失败从 child 事件取（07-subagent.md「子代理自己的后台工作」）。
+        const runEvents: SessionEvent[] = [];
+        let turnError: Error | undefined;
         let sessionReadyNotified = false;
         const notifySessionReady = async () => {
           if (sessionReadyNotified) return;
@@ -366,11 +397,7 @@ export function createDefaultSubagentPort(
             subagents: {
               backgroundBashMaxMs: this.config.subagents?.backgroundBashMaxMs,
               enabled: false,
-              // 构造时读一次 runner 的实时状态：前台启动的子代理之后转后台，仍按同步语义说明后台 Bash。
-              // 前提：前台转后台的入口（立即发送的认领、自动转后台计时器）都在 child session 就绪后才打开，
-              // 晚于这里的构造，所以前台启动时读到的一定是 false。以后若允许启动阶段转后台
-              // （例如 runner 的 backgroundTask() 接入 UI），要改为由 runner 传入启动时的静态值。
-              startedInForeground: request.background !== true,
+              startedInForeground,
             },
             mcp: childMcpAccess.config,
           },
@@ -429,6 +456,12 @@ export function createDefaultSubagentPort(
               onSessionEvent: async (event) => {
                 request.reportActivity?.();
                 request.onEvent?.(event);
+                if (!startedInForeground && event.sessionId === request.sessionId) {
+                  if (isChildRunResultEvent(event)) runEvents.push(event);
+                  // 首轮失败时 executeTurn 直接抛出，不会进入下面的等待；等待期间记下的都是之后某一轮的失败。
+                  if (event.type === SessionEventType.TurnError)
+                    turnError ??= errorFromTurnErrorEvent(event);
+                }
                 noteSubagentActivity(
                   this.runtimeTaskRegistry,
                   request.agentId,
@@ -471,7 +504,7 @@ export function createDefaultSubagentPort(
           },
         );
 
-        // 已完成的 child 仍可能拥有后台 Bash、title/MCP 等工作；父 session 关闭时仍需找到它。
+        // 已结束的 child 在关闭完成前仍可能有正在停止的后台 Bash 等工作；父 session 关闭时仍需找到它。
         ownedRuntimes.add(childRuntime);
         try {
           const resumesExistingChild = request.resumeFromStore === true;
@@ -540,8 +573,34 @@ export function createDefaultSubagentPort(
               traceContext: request.traceContext,
             });
           }
-          request.registerMessageSink?.(createSubagentMessageSink(childRuntime, request));
-          return await childRuntime.executeTurn(request.prompt, undefined, {
+          // 后台启动的子代理首轮之后才有。SendMessage 只经它判断 parked 并开始新的一轮，不读 registry 的 parked：
+          // registry 要到写入终态时才去掉 parked，等待结束到 runner 写入终态之间仍是 true，
+          // 按它开始的一轮会在已开始关闭的 child runtime 上调用模型，结果没有去处。
+          let childRunEnd: ChildRunEnd | undefined;
+          request.registerMessageSink?.(
+            createSubagentMessageSink(childRuntime, request, {
+              startTurnIfParked: (input, traceContext) =>
+                childRunEnd?.startTurnIfParked(() => {
+                  // executeTurn 同步放进 child 命令队列；入队失败（已取消）时队列里没有这一轮，检查不改 parked。
+                  void childRuntime
+                    .executeTurn(input, undefined, {
+                      abortSignal: options?.signal,
+                      inputSource: "subagent",
+                      inputPresentation: "coordinator_input",
+                      traceContext,
+                    })
+                    // 这一轮失败会写 TurnError，由下面的等待按失败结束；这里只防止未处理的拒绝。
+                    .catch((error: unknown) =>
+                      this.logger?.warn("Parked subagent message turn failed", {
+                        event: "subagent.parked.message_turn_failed",
+                        childSessionId: request.sessionId,
+                        error: error instanceof Error ? error.message : String(error),
+                      }),
+                    );
+                }) === true,
+            }),
+          );
+          const firstTurn = await childRuntime.executeTurn(request.prompt, undefined, {
             ...(childBinding
               ? {
                   offPeakTaskId: offPeak!.offPeakTaskId,
@@ -558,15 +617,52 @@ export function createDefaultSubagentPort(
             inputPresentation: "coordinator_input",
             traceContext: request.traceContext,
           });
+          if (startedInForeground) return firstTurn;
+          // 后台启动的子代理：一轮结束时还有后台工作就 parked，等后台工作的通知或 SendMessage 让 child runtime
+          // 开始新的一轮；child runtime 没有在跑或排队的一轮、也没有后台工作时，这次运行才结束。
+          childRunEnd = waitForChildRunEnd({
+            runtime: {
+              runningBackgroundTasks: () =>
+                runningBackgroundRuntimeTasks(
+                  (childRuntime as unknown as AgentRuntimeInternal).runtimeTaskRegistry,
+                ),
+              hasActiveOrQueuedTurnWork: () => childRuntime.hasActiveOrQueuedTurnWork(),
+              onResidencyWorkChanged: (notify) => childRuntime.onResidencyWorkChanged(notify),
+            },
+            signal: options?.signal,
+            turnError: () => turnError,
+            onParked: (runningBackgroundTasks) =>
+              request.onParked?.({
+                result: childRunResult(firstTurn, runEvents),
+                runningBackgroundTasks,
+              }),
+            onUnparked: () => request.onUnparked?.(),
+            // 进入和去掉 parked 时的登记（registry、metadata.json、中间通知）不决定这次运行的结果：
+            // 抛出异常时只记日志，后台工作结束后仍开始新的一轮，仍发终态通知。
+            onCallbackError: (step, error) =>
+              this.logger?.warn("Subagent parked note failed", {
+                event: "subagent.parked.note_failed",
+                childSessionId: request.sessionId,
+                step,
+                error: error instanceof Error ? error.message : String(error),
+              }),
+          });
+          await childRunEnd.done;
+          return { ...firstTurn, ...childRunResult(firstTurn, runEvents) };
         } finally {
           const cancelled = options?.signal?.aborted === true;
           childRuntime.sealBackgroundTaskNotifications({
             reason: cancelled ? "subagent_cancelled" : "subagent_terminal",
             traceContext: request.traceContext,
           });
+          // 修复原因：正常结束原来调用 retire()，后台 Bash 继续运行，通知却已封存，结果到不了任何模型。
+          // 现在运行一结束（前台启动的最终回复、后台启动的没有后台工作、失败、取消）都关闭 child runtime，
+          // 停止仍在运行的后台工作。
           // 执行结果与资源释放分开；失败保留句柄，最终 owner close 依据当时释放结果判断。
-          const released = cancelled ? childRuntime.close() : childRuntime.retire();
-          const release = released.then(
+          // 不等关闭完成就返回（07-subagent.md「子代理自己的后台工作」）：关闭里有没有上限的部分（取消后还在收尾的
+          // 一轮等），卡住时结果和终态照常交出。关闭交给 runner 记在 agentId 名下（见下面的 finally），旧 runtime
+          // 关闭完之前 SendMessage 不恢复，不在同一个 child session 上再开一个 runtime。
+          cleanup = childRuntime.close().then(
             () => {
               ownedRuntimes.delete(childRuntime);
             },
@@ -577,9 +673,14 @@ export function createDefaultSubagentPort(
                 error: error instanceof Error ? error.message : String(error),
               }),
           );
-          if (cancelled || !childRuntime.hasResidencyBlockingWork()) await release;
         }
       } finally {
+        // 在返回执行结果之前同步交出：runner 读到这次执行结束时，一定也读到还在进行的关闭。
+        if (cleanup) request.registerCleanup?.(cleanup);
+        // 闲时绑定在开始关闭时释放，不等关闭完（07-subagent.md「子代理自己的后台工作」）：绑定只管模型请求，
+        // close() 一开始就中止了 child 正在跑的一轮；等关闭完再释放，关闭卡住时闲时任务一直不能完成。
+        // 提前释放不会让闲时任务提前完成：runner 认领终态之前，registry 记录一直是 running 并带闲时执行的 id。
+        // child runtime 创建之前就失败时没有关闭，也在这里释放。
         childBinding?.release();
       }
     },

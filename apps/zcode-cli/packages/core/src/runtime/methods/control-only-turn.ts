@@ -19,6 +19,8 @@ import type { ControlOnlyTurnRuntimeCommand } from "../command-queue.js";
 import { buildProjectionAnchor } from "./projection-anchor.js";
 import { maybeStartGoalSummaryTitleGeneration } from "./goal-summary-title.js";
 import { maybeStartSessionTitleGeneration } from "./session-title.js";
+import { captureGoalInputBoundary } from "./stable-fork-boundary.js";
+import type { SessionGoal } from "@zcode/contracts";
 
 /**
  * controlOnly 用户轮的公共边界（`/goal` 外部 query 与中枢直接启动工作流共用）。
@@ -212,6 +214,7 @@ export async function recordExternalUserPrompt(
   input: string,
   options?: {
     goalSummaryTargetID?: string;
+    goalBefore?: SessionGoal | null;
     traceContext?: TraceContext;
     intent?: TurnInputIntentMetadata;
   },
@@ -219,6 +222,10 @@ export async function recordExternalUserPrompt(
   const traceContext = options?.traceContext ?? this.rootTraceContext;
   const canonicalInput = options?.intent?.text?.trim() || input;
   const messageId = createMessageId();
+  const goalBoundary =
+    options?.goalBefore === undefined
+      ? undefined
+      : await captureGoalInputBoundary(this, options.goalBefore);
   await emitControlOnlyUserTurn.call(this, {
     messageId,
     titleInput: canonicalInput,
@@ -234,6 +241,7 @@ export async function recordExternalUserPrompt(
         intent: options?.intent,
         sessionInputId: options?.intent?.queueItemId,
         executionKind: "controlOnly",
+        goalBoundary,
       }),
     afterTurnBoundary: () => {
       // 首条 query 必须在 turnNumber 仍为 0 时启动标题 sidecar，否则首轮 gate 会把

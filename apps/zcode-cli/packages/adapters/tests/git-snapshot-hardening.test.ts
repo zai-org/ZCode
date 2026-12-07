@@ -84,4 +84,58 @@ describe.skipIf(!runnable)("automatic git hardening with a real git", () => {
       else process.env.GIT_DIR = saved;
     }
   });
+
+  it("does not run configured clean, process, included, or '=' filter drivers during status", async () => {
+    const filterRepo = join(root, "filter-repo");
+    const filterMarker = join(root, "filter-ran");
+    const filterScript = join(root, "filter.sh");
+    const includedConfig = join(root, "included.cfg");
+    await mkdir(filterRepo, { recursive: true });
+    await writeFile(filterScript, `#!/bin/sh\necho "$1" >> "${filterMarker}"\ncat\n`);
+    await chmod(filterScript, 0o755);
+
+    await git(filterRepo, ["init", "-q"]);
+    await git(filterRepo, ["config", "user.name", "zcode-test"]);
+    await git(filterRepo, ["config", "user.email", "zcode-test@example.com"]);
+    await writeFile(
+      join(filterRepo, ".gitattributes"),
+      "a.txt filter=cleanDriver\nb.txt filter=Has=Eq\nc.txt filter=procDriver\nd.txt filter=incDriver\n",
+    );
+    await writeFile(join(filterRepo, "a.txt"), "1\n");
+    await writeFile(join(filterRepo, "b.txt"), "1\n");
+    await writeFile(join(filterRepo, "c.txt"), "1\n");
+    await writeFile(join(filterRepo, "d.txt"), "1\n");
+    await git(filterRepo, ["add", "."]);
+    await git(filterRepo, ["commit", "-q", "-m", "init"]);
+
+    await git(filterRepo, ["config", "filter.cleanDriver.clean", `"${filterScript}" clean`]);
+    await git(filterRepo, ["config", "filter.cleanDriver.required", "true"]);
+    await git(filterRepo, ["config", "filter.Has=Eq.clean", `"${filterScript}" eq`]);
+    await git(filterRepo, ["config", "filter.Has=Eq.required", "true"]);
+    await git(filterRepo, ["config", "filter.procDriver.process", `"${filterScript}" proc`]);
+    await git(filterRepo, ["config", "filter.procDriver.required", "true"]);
+    await writeFile(
+      includedConfig,
+      `[filter "incDriver"]\n\tclean = "${filterScript}" inc\n\trequired = true\n`,
+    );
+    await git(filterRepo, ["config", "include.path", includedConfig]);
+
+    // 等长修改使工作树文件与 index 缓存字节数一致，迫使 git status 调用 clean/process filter 比对内容。
+    await writeFile(join(filterRepo, "a.txt"), "2\n");
+    await writeFile(join(filterRepo, "b.txt"), "2\n");
+    await writeFile(join(filterRepo, "c.txt"), "2\n");
+    await writeFile(join(filterRepo, "d.txt"), "2\n");
+
+    // 对照：裸 git status 会触发 filter 脚本。
+    await rm(filterMarker, { force: true });
+    await git(filterRepo, ["status", "--short"]).catch(() => "");
+    expect(existsSync(filterMarker)).toBe(true);
+    await rm(filterMarker, { force: true });
+
+    const snapshot = await resolveGitSnapshot(filterRepo);
+    expect(snapshot.isGitRepository).toBe(true);
+    expect(snapshot.gitStatus).toBe("dirty");
+    expect(snapshot.gitStatusLines).toEqual(["M a.txt", " M b.txt", " M c.txt", " M d.txt"]);
+    expect(existsSync(filterMarker)).toBe(false);
+  });
 });

@@ -48,10 +48,14 @@ provider-visible 结果，涉及 UI 的场景再检查 DOM。使用 case-local r
 | BDO01 | 中文空格路径脚本，stdout/stderr 无换行，小输出与空输出/非零退出                                                      | 两流合并、编码完整、exit code 不丢失、小输出文件清理                                                                                                 | accepted |
 | BDO02 | 正常前台输出超过 64 MiB                                                                                              | 完整文件保留、30000-byte 头部摘要、尾部完整；前台只显示正文，不附加提示或文件入口                                                                    | accepted |
 | BDO03 | 两个独立会话的前台 Bash 同时产生超过 4 KiB 的多行输出；先结束一个再推进另一个                                        | 展开预览有界、另一任务仍更新、收起不显示输出、终态不残留预览                                                                                         | accepted |
-| BDO04 | 后台 Bash 分段输出；运行时两次 TaskOutput，再自然退出查询                                                            | 运行时头读且可重复相同前缀，终态尾读；文件不截断                                                                                                     | accepted |
+| BDO04 | 后台 Bash 分段输出；运行时两次 TaskOutput，再自然退出查询                                                            | 运行时头读且可重复相同前缀，终态尾读；文件不截断                                                                                                     | pruned   |
 | BDO05 | 前台/后台分别真实写入恰好 5 GiB，跨检查周期后再写 1 byte                                                             | 等于阈值仍 running；严格大于阈值后 watchdog 终止；真实 producer 退出，结果保留 output-limit 诊断；后台只通知一次；137 的结构化赋值另由执行层测试验证 | accepted |
 | BDO06 | 普通 Bash 运行中删除其拥有的输出文件后退出；准备时输出路径为目录                                                     | 读取失败有明确诊断；打开失败可见；下一次 Bash 可正常执行                                                                                             | accepted |
 | BDO07 | 同一前台 Bash 经文件 barrier 分三次向 stdout/stderr 写出无换行文本；展开态连续更新前两段，收起期间产生第三段后再展开 | 每段文件及展开预览均先更新，producer 仍活着、工具仍 in_progress、无最终 tool_result；最后放行才退出，结果包含三段且进度消失                          | accepted |
+
+BDO04 已剪枝（2026-11-20）：main 没有 TaskOutput（只给 workflow actor，见
+`apps/zcode-cli/docs/design/v2/tool/07-subagent.md`「ZCode 当前实现」），桌面会话里不再可达；运行时头读、终态尾读由
+CLI `task-output-tool.test.ts` 覆盖。用例、fixture 条目与 writer 的 `query` 模式一并删除。
 
 ### BDO07 实时刷新时序
 

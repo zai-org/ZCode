@@ -1,5 +1,5 @@
 import { TID_SIDE_PANE_TOGGLE } from "@zcode/shared/test-ids";
-import { PanelRightClose, PanelRightOpen } from "lucide-react";
+import { PanelRightExpanded, PanelRightCollapsed } from "@/components/icons/windowIcons.js";
 import { cn } from "@/components/lib/utils.js";
 import { Button } from "@/components/ui/button.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
@@ -18,7 +18,7 @@ export function WorkspaceSidePaneToggleButton({
   useWindowsCaptionSpacing?: boolean;
 }) {
   const { intl } = useZCodeIntl();
-  const SidePaneToggleIcon = isSidePaneOpen ? PanelRightClose : PanelRightOpen;
+  const SidePaneToggleIcon = isSidePaneOpen ? PanelRightExpanded : PanelRightCollapsed;
 
   return (
     <ControlHintTooltip
@@ -31,6 +31,7 @@ export function WorkspaceSidePaneToggleButton({
         variant="ghost"
         size="icon-md"
         data-testid={TID_SIDE_PANE_TOGGLE}
+        aria-expanded={isSidePaneOpen}
         className={cn(
           "text-foreground hover:bg-hover hover:text-foreground [app-region:no-drag]",
           useWindowsCaptionSpacing && WINDOWS_CAPTION_CONTROL_CLASS,

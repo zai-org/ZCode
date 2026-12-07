@@ -90,7 +90,9 @@ export function createDynamicWorkflowSnippetService(
 
       const table = collectSites(workflow);
       // world.run：snippet 是这些调用的工作台（提交前先对真命令跑通 gate 逻辑）。
-      // 非字面量 cmd 与生产同一诊断（授权面在编译期闭合，driver 不另持名单）。
+      // 非字面量 cmd 与生产同一诊断。命令集（worldRun.commands）随同一次编译的 lowered 体交给引擎：
+      // 确认门只扫 world.run 字面量，脚本却能绕过 lowering 直接从宿主桥发 run，所以引擎要拦下脚本
+      // 没声明的命令（修 bug 2026-12-01）。
       const worldRun = collectWorldRunCommands(workflow, table);
       if (worldRun.diagnostics.length > 0) {
         return { kind: "diagnostics", diagnostics: worldRun.diagnostics };
@@ -127,6 +129,7 @@ export function createDynamicWorkflowSnippetService(
 
       const settlement = await runWorkflowScript({
         askSpecs,
+        worldRunCommands: new Set(worldRun.commands),
         caps: caps(),
         ...(childSpawn === undefined ? {} : { childSpawn }),
         cwd: request.cwd,

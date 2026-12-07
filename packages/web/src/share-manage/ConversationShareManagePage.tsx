@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  conversationShareArtifactUrlMaxMinutes,
   conversationShareTtlChoices,
   localizeConversationShareUrl,
   type ConversationShareAccessMode,
@@ -48,6 +49,7 @@ import {
 } from "../share/ConversationShareLandingPage.js";
 import type { ConversationSharePreviewClientError } from "../share/conversationSharePreviewClient.js";
 import type { ConversationShareManageApi } from "./contract.js";
+import { MANAGE_COPY, type ManageCopy } from "./manageCopy.js";
 import { errorKindOf, logManageFailure } from "./manageFailure.js";
 
 type Visibility = "private" | "link";
@@ -57,171 +59,21 @@ type ConfirmAction =
   | { kind: "revoke"; item: ConversationShareManagedItem }
   | { kind: "delete"; item: ConversationShareManagedItem };
 
-interface ManageCopy {
-  brand: string;
-  pageTitle: string;
-  loginTitle: string;
-  loginDescription: string;
-  emptyTitle: string;
-  emptyDescription: string;
-  statusActive: string;
-  statusRevoked: string;
-  createdAt: string;
-  expiresAt: string;
-  visibilityLabel: string;
-  visibilityPrivate: string;
-  visibilityLink: string;
-  importLabel: string;
-  importReadonly: string;
-  importImportable: string;
-  expiryLabel: string;
-  remainingDay: string;
-  remainingDays: string;
-  remainingHour: string;
-  remainingHours: string;
-  remainingLessThanHour: string;
-  more: string;
-  hour: string;
-  hours: string;
-  day: string;
-  days: string;
-  copyLink: string;
-  copied: string;
-  open: string;
-  revoke: string;
-  restore: string;
-  remove: string;
-  loadMore: string;
-  loadingMore: string;
-  cancel: string;
-  makePublicTitle: string;
-  makePublicDescription: string;
-  makePublicConfirm: string;
-  revokeTitle: string;
-  revokeDescription: string;
-  removeTitle: string;
-  removeDescription: string;
-  rowFailed: string;
-  rowRateLimited: string;
-  rowRemovedNotice: string;
-  loadMoreFailed: string;
-  switchToDarkTheme: string;
-  switchToLightTheme: string;
-}
-
-const COPY: Record<ConversationShareLandingLocale, ManageCopy> = {
-  "zh-CN": {
-    brand: "ZCode",
-    pageTitle: "我的分享",
-    loginTitle: "登录后管理分享",
-    loginDescription: "请使用创建分享时的账号登录，查看和管理你的分享。",
-    emptyTitle: "还没有生效中的分享",
-    emptyDescription: "在 ZCode 中分享会话后会显示在这里。已过期的分享不会显示。",
-    statusActive: "生效中",
-    statusRevoked: "已撤销",
-    createdAt: "创建于 {time}",
-    expiresAt: "到期 {time}",
-    visibilityLabel: "可见范围",
-    visibilityPrivate: "仅自己",
-    visibilityLink: "凭链接查看",
-    importLabel: "导入权限",
-    importReadonly: "仅查看",
-    importImportable: "可导入并继续",
-    expiryLabel: "有效期（从现在起）",
-    remainingDay: "剩余 1 天",
-    remainingDays: "剩余 {count} 天",
-    remainingHour: "剩余 1 小时",
-    remainingHours: "剩余 {count} 小时",
-    remainingLessThanHour: "不足 1 小时",
-    more: "更多操作",
-    hour: "1 小时",
-    hours: "{count} 小时",
-    day: "1 天",
-    days: "{count} 天",
-    copyLink: "复制链接",
-    copied: "已复制",
-    open: "打开",
-    revoke: "撤销",
-    restore: "恢复",
-    remove: "删除",
-    loadMore: "加载更多",
-    loadingMore: "正在加载…",
-    cancel: "取消",
-    makePublicTitle: "改为凭链接可见？",
-    makePublicDescription: "拥有链接的任何人都可以查看这个分享，包括未登录的访客。",
-    makePublicConfirm: "确认公开",
-    revokeTitle: "撤销这个分享？",
-    revokeDescription:
-      "链接会立即失效，之后可以恢复。已打开页面中的下载链接会在短时间内自然失效，已导入的副本不受影响。",
-    removeTitle: "删除这个分享？",
-    removeDescription: "删除后链接永久失效，分享内容会被清除，无法恢复。",
-    rowFailed: "操作失败，请重试。",
-    rowRateLimited: "操作过于频繁，请稍后重试。",
-    rowRemovedNotice: "有分享已失效，已从列表中移除。",
-    loadMoreFailed: "加载失败，请重试。",
-    switchToDarkTheme: "切换到深色主题",
-    switchToLightTheme: "切换到浅色主题",
-  },
-  "en-US": {
-    brand: "ZCode",
-    pageTitle: "My shares",
-    loginTitle: "Sign in to manage your shares",
-    loginDescription: "Sign in with the account you used to create the shares.",
-    emptyTitle: "No active shares",
-    emptyDescription:
-      "Conversations you share from ZCode appear here. Expired shares are not shown.",
-    statusActive: "Active",
-    statusRevoked: "Revoked",
-    createdAt: "Created {time}",
-    expiresAt: "Expires {time}",
-    visibilityLabel: "Visibility",
-    visibilityPrivate: "Only me",
-    visibilityLink: "Anyone with the link",
-    importLabel: "Import",
-    importReadonly: "View only",
-    importImportable: "Import & continue",
-    expiryLabel: "Expires after (from now)",
-    remainingDay: "1 day left",
-    remainingDays: "{count} days left",
-    remainingHour: "1 hour left",
-    remainingHours: "{count} hours left",
-    remainingLessThanHour: "Less than 1 hour left",
-    more: "More actions",
-    hour: "1 hour",
-    hours: "{count} hours",
-    day: "1 day",
-    days: "{count} days",
-    copyLink: "Copy link",
-    copied: "Copied",
-    open: "Open",
-    revoke: "Revoke",
-    restore: "Restore",
-    remove: "Delete",
-    loadMore: "Load more",
-    loadingMore: "Loading…",
-    cancel: "Cancel",
-    makePublicTitle: "Make visible to anyone with the link?",
-    makePublicDescription:
-      "Anyone who has the link can view this share, including visitors who are not signed in.",
-    makePublicConfirm: "Make visible",
-    revokeTitle: "Revoke this share?",
-    revokeDescription:
-      "The link stops working now. You can restore it later. Download links in pages that are already open expire shortly; imported copies are not affected.",
-    removeTitle: "Delete this share?",
-    removeDescription:
-      "The link stops working permanently and the shared content is removed. You cannot undo this.",
-    rowFailed: "The action failed. Try again.",
-    rowRateLimited: "Too many requests. Try again later.",
-    rowRemovedNotice: "A share is no longer available and was removed from the list.",
-    loadMoreFailed: "Unable to load more. Try again.",
-    switchToDarkTheme: "Switch to dark theme",
-    switchToLightTheme: "Switch to light theme",
-  },
-};
-
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 const COPIED_FEEDBACK_MS = 1500;
+
+// OSS 签名地址无法撤销：服务端下发了剩余时长时明确告知访问者最长还能下载多久；
+// 为 0 时（没有可下载的附件）不提附件下载；旧服务端未下发时用原来的通用文案。
+function withArtifactTtl(
+  copies: { withTtl: string; noAccess: string; legacy: string },
+  item: ConversationShareManagedItem,
+) {
+  const minutes = conversationShareArtifactUrlMaxMinutes(item);
+  if (minutes === undefined) return copies.legacy;
+  if (minutes === 0) return copies.noAccess;
+  return copies.withTtl.replace("{minutes}", String(minutes));
+}
 
 function formatTtl(copy: ManageCopy, ttlMs: number): string {
   if (ttlMs % DAY_MS === 0) {
@@ -493,7 +345,7 @@ export function ConversationShareManageLoader({
   locale: ConversationShareLandingLocale;
   theme?: Theme;
 }) {
-  const copy = COPY[locale];
+  const copy = MANAGE_COPY[locale];
   // 列表、分页游标、行状态与确认对话框都只由本组件持有；服务端响应是唯一事实源，不做乐观更新。
   const [state, setState] = useState<
     Exclude<ConversationShareLandingState, { kind: "ready" }> | { kind: "ready" }
@@ -685,8 +537,31 @@ export function ConversationShareManageLoader({
           action: copy.makePublicConfirm,
         }
       : confirm.kind === "revoke"
-        ? { title: copy.revokeTitle, description: copy.revokeDescription, action: copy.revoke }
-        : { title: copy.removeTitle, description: copy.removeDescription, action: copy.remove }
+        ? {
+            title: copy.revokeTitle,
+            description: withArtifactTtl(
+              {
+                withTtl: copy.revokeDescriptionWithArtifactTtl,
+                noAccess: copy.revokeDescriptionNoArtifactAccess,
+                legacy: copy.revokeDescription,
+              },
+              confirm.item,
+            ),
+            action: copy.revoke,
+          }
+        : {
+            title: copy.removeTitle,
+            description: withArtifactTtl(
+              {
+                withTtl: copy.removeDescriptionWithArtifactTtl,
+                // 删除的通用文案本来就不提附件下载，直接复用。
+                noAccess: copy.removeDescription,
+                legacy: copy.removeDescription,
+              },
+              confirm.item,
+            ),
+            action: copy.remove,
+          }
     : null;
 
   return (

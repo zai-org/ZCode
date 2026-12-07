@@ -19,6 +19,9 @@ const cases = [
   { name: "packaged-direct", packaged: true, input: "direct", expected: "trusted" },
   { name: "packaged-backend-override", packaged: true, input: "backend", expected: "trusted" },
   { name: "packaged-deep-link", packaged: true, input: "deep-link", expected: "trusted" },
+  ...(useNsisUpdater
+    ? [{ name: "packaged-fallback-invalid", packaged: true, input: "direct", expected: "trusted" }]
+    : []),
   { name: "dev-argv", packaged: false, input: "argv", expected: "override" },
   { name: "dev-env", packaged: false, input: "env", expected: "override" },
   { name: "dev-delimiter", packaged: false, input: "deep-link", expected: "trusted" },
@@ -36,7 +39,7 @@ import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { writeFile } from 'node:fs/promises';
 import pkg from 'electron-updater';
-import { initAutoUpdater, resolveUpdateFeedSourceFromStartupConfig } from './src/main/autoUpdater.ts';
+import { initAutoUpdater, getAutoUpdaterState, resolveUpdateFeedSourceFromStartupConfig } from './src/main/autoUpdater.ts';
 import { setSecuritySmokeOrigin } from 'security-smoke-origin';
 import { extractDeepLinkUrlFromArgs } from './src/main/desktopDeepLinkUrl.ts';
 const scenario = JSON.parse(process.env.ZCODE_SECURITY_SCENARIO);
@@ -88,6 +91,11 @@ async function listen(label) {
   const installOrder = [];
   let loginToken = null;
   let failCredentialRead = false;
+  // 分开模拟打包版 Windows 与原生查询。这个夹具也会在 macOS 运行。
+  const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  if (scenario.packaged && autoUpdater instanceof pkg.NsisUpdater) {
+    Object.defineProperty(process, 'platform', {value: 'win32'});
+  }
   await initAutoUpdater({ onBeforeQuitAndInstall: async () => { installOrder.push('prepare'); }, updateFeedSource, deviceMid: '00000000-0000-4000-8000-000000000000', resolveZcodeJwtToken: async () => {
     if (failCredentialRead) throw new Error('sensitive-fixture-credential-error');
     return loginToken;
@@ -110,48 +118,72 @@ async function listen(label) {
   }
   const signatureChecks = [];
   const cachedInstallChecks = [];
-  if (autoUpdater instanceof pkg.NsisUpdater) {
+  if (scenario.packaged && autoUpdater instanceof pkg.NsisUpdater) {
     const childProcess = require('node:child_process');
     const original = childProcess.execFile;
-    let signature = {status: 0, subject: 'CN=New Publisher, O=New Company, C=GB'};
-    childProcess.execFile = (...args) => {
+    const fixture = {
+      'packaged-argv': { code: 0x80092013, order: 'verify,powershell,prepare,install', failure: null },
+      'packaged-env': { launchFails: true, order: 'verify,powershell,prepare,install', failure: null },
+      'packaged-direct': { invalid: true, order: 'verify', failure: 'invalid' },
+      'packaged-backend-override': { code: 0x800B010E, powershellFails: true, order: 'verify,powershell', failure: 'unavailable' },
+      'packaged-deep-link': { code: 0x800B0004, order: 'verify', failure: 'unavailable' },
+      'packaged-fallback-invalid': { code: 0x80092013, powershellStatus: 3, order: 'verify,powershell', failure: 'invalid' },
+    }[scenario.name];
+    let nativeRecovered = false;
+    childProcess.execFile = (file, args, _options, callback) => {
+      if (file === 'powershell.exe') {
+        installOrder.push('powershell');
+        const script = Buffer.from(args.at(-1), 'base64').toString('utf16le');
+        const output = script.match(/\\$zcodeSignatureOutput='((?:[^'‘’‚‛]|(['‘’‚‛])\\2)*)';/)?.[1]?.replace(/(['‘’‚‛])\\1/g, '$1');
+        if (!output || !script.includes("$zcodeArg0='C:/cached/update.exe';")) throw new Error('fallback must verify the same file');
+        if (fixture.powershellFails) {
+          queueMicrotask(() => callback(new Error('PowerShell could not verify'), '', ''));
+          return {};
+        }
+        void writeFile(output, JSON.stringify({status: fixture.powershellStatus ?? 0, subject: 'CN=Renewed Publisher'}), 'utf8').then(
+          () => callback(null, '', ''), error => callback(error, '', ''),
+        );
+        return {};
+      }
+      if (!file.endsWith('zcode-update-signature.exe') || args[0] !== 'C:/cached/update.exe') {
+        callback(new Error('unexpected verifier invocation'), '', '');
+        return {};
+      }
       installOrder.push('verify');
-      const command = Buffer.from(args[1].at(-1), 'base64').toString('utf16le');
-      const output = command.match(/\\$zcodeSignatureOutput='((?:[^'‘’‚‛]|(['‘’‚‛])\\2)*)';/)?.[1]?.replace(/(['‘’‚‛])\\1/g, '$1');
-      if (!output) throw new Error('signature output path missing');
-      void writeFile(output, '\\uFEFF' + JSON.stringify(signature), 'utf8').then(
-        () => args.at(-1)(null, '', ''),
-        error => args.at(-1)(error, '', ''),
-      );
+      const result = nativeRecovered ? {result:'valid', subject:'CN=Renewed Publisher'} :
+        {result: fixture.invalid ? 'invalid' : 'unavailable', code: fixture.code ?? 1};
+      const error = fixture.launchFails && !nativeRecovered ? Object.assign(new Error('Native helper missing'), {code: 'ENOENT'}) : null;
+      queueMicrotask(() => callback(error, error ? '' : JSON.stringify(result), ''));
       return {};
     };
     try {
-      // 包内仅有旧 DN，仍必须调用真实装配的自定义校验，不能因缺配置而免检。
-      await writeFile(configPath, 'publisherName: ["CN=Old Publisher, O=Old Company, C=US"]\\n');
-      signatureChecks.push(await autoUpdater.verifySignature('C:\\\\update.exe') === null);
-      signature = {status: 2, subject: null};
-      signatureChecks.push(await autoUpdater.verifySignature('C:\\\\update.exe') !== null);
-      if (scenario.packaged) {
-        // 已缓存包不会重走 NSIS 下载 hook，直接从真实 IPC 安装入口验证。
-        const platform = Object.getOwnPropertyDescriptor(process, 'platform');
-        Object.defineProperty(process, 'platform', {value: 'win32'});
-        Object.defineProperty(autoUpdater, 'installerPath', {get: () => 'C:/cached/update.exe'});
-        autoUpdater.checkForUpdates = async () => null;
-        autoUpdater.quitAndInstall = () => installOrder.push('install');
-        const install = handlers.get('zcode:quit-and-install-update');
-        try {
-          installOrder.length = 0;
-          autoUpdater.emit('update-downloaded', {version: '99.0.0'});
-          await install().then(() => cachedInstallChecks.push(false), () => cachedInstallChecks.push(true));
-          cachedInstallChecks.push(installOrder.join(',') === 'verify');
-          signature = {status: 0, subject: 'CN=Renewed Publisher'};
-          installOrder.length = 0;
-          autoUpdater.emit('update-downloaded', {version: '99.0.0'});
-          await Promise.all([install(), install()]);
-          cachedInstallChecks.push(installOrder.join(',') === 'verify,prepare,install');
-        } finally {Object.defineProperty(process, 'platform', platform);}
+      // 下载回调不验签。不能只移除覆写，退回到上游缺省实现。
+      signatureChecks.push(await autoUpdater.verifyUpdateCodeSignature(['CN=Old Publisher'], 'C:/download/update.exe') === null);
+      signatureChecks.push(installOrder.length === 0);
+      Object.defineProperty(autoUpdater, 'installerPath', {get: () => 'C:/cached/update.exe'});
+      autoUpdater.checkForUpdates = async () => null;
+      autoUpdater.downloadUpdate = async () => { installOrder.push('download'); throw new Error('waiting for verification must not download again'); };
+      autoUpdater.quitAndInstall = () => installOrder.push('install');
+      const install = handlers.get('zcode:quit-and-install-update');
+      autoUpdater.emit('update-downloaded', {version: '99.0.0'});
+      const outcome = await install().then(() => null, () => getAutoUpdaterState().installVerification?.kind);
+      cachedInstallChecks.push(outcome === fixture.failure);
+      cachedInstallChecks.push(installOrder.join(',') === fixture.order);
+      nativeRecovered = true;
+      if (fixture.failure === 'invalid') {
+        await install().catch(() => {});
+        cachedInstallChecks.push(installOrder.join(',') === fixture.order);
+      } else if (fixture.failure === 'unavailable') {
+        // 同一个已下载目标重试，不重新发布 update-downloaded，主路径恢复时也不启动 PowerShell。
+        await Promise.allSettled([install(), install()]);
+        cachedInstallChecks.push(installOrder.join(',') === fixture.order + ',verify,prepare,install');
+      } else {
+        cachedInstallChecks.push((await Promise.allSettled([install()]))[0].status === 'rejected' && installOrder.join(',') === fixture.order);
       }
-    } finally { childProcess.execFile = original; }
+    } finally {
+      childProcess.execFile = original;
+      Object.defineProperty(process, 'platform', realPlatform);
+    }
   }
   const callbacks = ['zcode://oauth/callback?state=example&code=test', 'zcode://payment/callback?provider=example&channel=web&status=success', 'zcode://workspace/open?path=%2Ftmp%2Fexample', 'zcode://share/import?code=example'];
   const result = { cachedInstallChecks, signatureChecks, scenario: scenario.name, updaterType: autoUpdater.constructor.name, requests, autoDownload: autoUpdater.autoDownload, autoInstallOnAppQuit: autoUpdater.autoInstallOnAppQuit, callbacks: callbacks.map(url => extractDeepLinkUrlFromArgs(['app', '--', url]) === url) };
@@ -296,8 +328,9 @@ for (const scenario of cases) {
     if (useAppImageUpdater) assert.equal(result.updaterType, "AppImageUpdater");
     if (useNsisUpdater) {
       assert.equal(result.updaterType, "NsisUpdater");
-      assert.deepEqual(result.signatureChecks, [true, true]);
-      if (scenario.packaged) assert.deepEqual(result.cachedInstallChecks, [true, true, true]);
+      assert.deepEqual(result.signatureChecks, scenario.packaged ? [true, true] : []);
+      if (scenario.packaged)
+        assert.deepEqual(result.cachedInstallChecks, [true, true, true], scenario.name);
     }
     assert.equal(result.autoDownload, false);
     assert.equal(result.autoInstallOnAppQuit, false);

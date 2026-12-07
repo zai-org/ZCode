@@ -8,7 +8,7 @@ import {
   type CliSessionControlRuntime,
 } from "../cli-session-control/index.js";
 import type { SessionControlBinding } from "@zcode/core/session-control";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, posix as posixPath, resolve, win32 as win32Path } from "node:path";
 import { tmpdir } from "node:os";
 import {
   createInMemorySessionEventStore,
@@ -53,7 +53,12 @@ import {
   type ExecutionShellSelection,
   type MessageId,
 } from "@zcode/contracts";
-import { isRemoteWorkspaceIdentity, resolveZCodeRuntimeEnv } from "@zcode/shared";
+import {
+  isOfficePreviewPayload,
+  isRemoteWorkspaceIdentity,
+  isTextLikePreviewPayload,
+  resolveZCodeRuntimeEnv,
+} from "@zcode/shared";
 import {
   ZCODE_ATTACHMENT_FAULT_CODES,
   ZCodeAttachmentFaultError,
@@ -165,11 +170,11 @@ function decodePromptAttachmentDataUrl(
     !mediaType.startsWith("image/") &&
     !mediaType.startsWith("video/") &&
     mediaType !== "application/pdf" &&
-    // 根因：文本材料复用上传 artifact，但原 data URL 解码器仅接受媒体，合法预览被二次拒绝。
-    !(
-      mediaType === "text/plain" &&
-      fallbackMime.split(";", 1)[0]?.trim().toLowerCase() === "text/plain"
-    )
+    // 根因：文本与 Office 附件复用上传 artifact，但原 data URL 解码器只接受媒体和 text/plain
+    // 材料，md、json、docx 等已通过 gateway row 授权的附件被二次拒绝。这里只要求 data URL
+    // 记录的类型仍是文本类或 Office，类型范围由 gateway 授权决定。
+    !isTextLikePreviewPayload(mediaType, fallbackMime) &&
+    !isOfficePreviewPayload(mediaType, fallbackMime)
   ) {
     throw new Error("fault.attachment.previewNotMedia");
   }
@@ -382,13 +387,16 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
     }
     const localSettingStore = asLocalSettingStore(sessionStore);
     // 受管 worktree 会话的项目身份（权限 project_id、项目记忆）映射回源仓库路径，与 Hook Trust
-    // 继承同一 resolver（docs/git/worktree.md §6.6.3）。远程 workspace 的 Trust identity 是
-    // 不透明身份而不是目录，保持按工作目录派生；映射失败时 resolver 已退回工作目录。
-    const projectDirectory =
-      !options.runtimeConfig?.memory?.workspaceIdentity?.trim() &&
-      workspaceHookTrustIdentity !== workingDirectory
-        ? workspaceHookTrustIdentity
-        : undefined;
+    // 继承同一 resolver（docs/git/worktree.md §6.6.3）。远程 workspace 相同（§3.13）：它的 Trust
+    // identity 是不透明身份而不是目录，所以单独按工作目录解析（CLI 运行在仓库所在的机器上）；
+    // 映射失败时 resolver 已退回工作目录。远程的项目记忆按 identity 派生，本来就与项目共用。
+    const sourceDirectory = options.runtimeConfig?.memory?.workspaceIdentity?.trim()
+      ? await resolveWorkspaceHookTrustIdentityForWorkspace({
+          workspacePath: workingDirectory,
+          ...(options.env ? { env: options.env } : {}),
+        })
+      : workspaceHookTrustIdentity;
+    const projectDirectory = sourceDirectory !== workingDirectory ? sourceDirectory : undefined;
     const projectID = projectIdFromDirectory(projectDirectory ?? workingDirectory);
     const persistedMode = options.runtimeConfig?.mode
       ? undefined
@@ -443,6 +451,7 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
       pluginRuntimeFeatures,
       builtInSubagentModelSelectionOverrides:
         zcodeSubagentProfileOutcome.builtInModelSelectionOverrides,
+      builtInSubagentModelInheritParent: zcodeSubagentProfileOutcome.builtInModelInheritParent,
       subagentOutputRootDir: getSubagentOutputRootDir(cliStorageRoot),
       subagentProfiles,
       storageRoot,
@@ -1030,6 +1039,13 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
                       ...parsed.builtInModelSelectionOverrides,
                       ...options.runtimeConfig?.subagents?.builtInModelSelectionOverrides,
                     },
+                    builtInModelInheritParent: [
+                      ...parsed.builtInModelInheritParent,
+                      ...(options.runtimeConfig?.subagents?.builtInModelInheritParent ?? []),
+                    ].filter(
+                      (name) =>
+                        !options.runtimeConfig?.subagents?.builtInModelSelectionOverrides?.[name],
+                    ),
                   },
                 ),
               };
@@ -1271,9 +1287,16 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
             (persistedAttachment.url.startsWith("zcode-artifact://")
               ? persistedAttachment.url
               : undefined);
+          // 根因：无路径文本附件（粘贴、Web）上传成 artifact 后，发送时被还原成内联文本，
+          // 落库的 FilePart.url 只剩文件名；按它走 FileSystemPort 会报「需要绝对路径」，
+          // 右侧附件预览读不到。只有绝对路径才算可读的原始位置，其余沿用已授权的 input.ref。
+          const persistedUrl = persistedAttachment.url;
           ref =
             artifactUri ??
-            (!persistedAttachment.url.startsWith("data:") ? persistedAttachment.url : input.ref);
+            (!persistedUrl.startsWith("data:") &&
+            (posixPath.isAbsolute(persistedUrl) || win32Path.isAbsolute(persistedUrl))
+              ? persistedUrl
+              : input.ref);
         }
         // message row 会先于后续 FilePart 逐条落库；目标 part 尚未可见时仍应
         // 使用已经由当前 projection 授权的 input.ref，不能制造短暂的预览失败窗口。

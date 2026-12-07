@@ -70,6 +70,8 @@ const GENERAL_REMOTE_CHANGED = {
 };
 // 远端已有的其他字段：推送只改 builtInModelSelectionOverrides 中选中的项，这些必须原样保留。
 const REMOTE_OTHER_FIELDS = {
+  // 带修订标记，否则存储迁移会把测试种下的内置覆盖当作旧默认下的覆盖清空。
+  builtInModelDefaultsRevision: 1,
   disabledAgentIds: ["user:user:e2e-dsync-remote-only"],
   pluginAgentModelSelectionOverrides: {
     "plugin:e2e-dsync@example:reviewer": {
@@ -149,7 +151,10 @@ async function readRowError(key: string) {
 async function writeLocalAgentState(home: string, state: unknown): Promise<void> {
   const stateDir = join(home, ".zcode", "v2");
   await mkdir(stateDir, { recursive: true });
-  await writeFile(join(stateDir, "agents-state.json"), `${JSON.stringify(state, null, 2)}\n`);
+  await writeFile(
+    join(stateDir, "agents-state.json"),
+    `${JSON.stringify({ builtInModelDefaultsRevision: 1, ...(state as object) }, null, 2)}\n`,
+  );
 }
 
 async function readRemoteAgentState(container: string): Promise<Record<string, unknown>> {

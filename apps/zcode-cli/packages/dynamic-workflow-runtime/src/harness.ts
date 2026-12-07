@@ -43,7 +43,12 @@ import {
   type WorkflowDriver,
   type WorkflowReportSink,
 } from "@zcode/dynamic-workflow";
-import { type ChildMessage, type ChildPayload, type ResponseMessage } from "./protocol.js";
+import {
+  type ChildMessage,
+  type ChildPayload,
+  malformedChildMessage,
+  type ResponseMessage,
+} from "./protocol.js";
 import { renderChildEntry } from "./child-source.js";
 import { writeChildEntryFile, type HarnessWarning } from "./child-entry-file.js";
 
@@ -107,6 +112,12 @@ export interface RunWorkflowOptions {
    * 缺席即空表：引擎对每个站点都退回动态当前阶段（老编译产物、snippet、直接投喂 lowered 体）。
    */
   sitePhases?: ReadonlyMap<string, string>;
+  /**
+   * 脚本声明的 world.run 命令集（`collectWorldRunCommands().commands`，确认窗展示的那一份）；verbatim 转交
+   * `EngineConfig.worldRunCommands`。**缺席即空集：这次启动一条 world.run 也跑不了**——手喂 lowered 体
+   * 又要跑命令的测试必须把命令集一起递进来（同 askSpecs 的做法）。
+   */
+  worldRunCommands?: ReadonlySet<string>;
   /** 注入的 schema 校验器（引擎不 import schema 实现）。 */
   validate: ValidateFn;
   /** 外部取消信号：中止在飞 ask 并 kill 子进程，run 结算 cancelled。 */
@@ -237,6 +248,9 @@ export async function runWorkflowScript(options: RunWorkflowOptions): Promise<Ru
     askSpecs: options.askSpecs,
     validate: options.validate,
     ...(options.sitePhases === undefined ? {} : { sitePhases: options.sitePhases }),
+    ...(options.worldRunCommands === undefined
+      ? {}
+      : { worldRunCommands: options.worldRunCommands }),
     // 元数据 verbatim 转交，缺省保持缺席（不落成 undefined 键）。cwd 与子进程实际使用的
     // 是同一个值，所以这里也记 process.cwd() 的兜底——落库的 cwd 就是 run 真正跑的目录。
     ...(options.scriptText === undefined ? {} : { scriptText: options.scriptText }),
@@ -450,6 +464,16 @@ function bridge(deps: BridgeDeps): Promise<RunSettlement> {
         interruptRun(
           `The workflow sandbox process emitted a line that is not valid NDJSON: ${line}`,
           cause,
+        );
+        return;
+      }
+      // cell 不可信：JSON 合法但形状不对的消息同样算协议损坏（与解析失败同一条路）。不校验的话，一个
+      // 类型用错的字段会在宿主进程里变成同步异常——line 回调外面没有 try/catch（修 bug 2026-12-01：
+      // `args: {}` 的 world-read 曾让宿主抛 `args is not iterable`，run 永远停在 pending）。
+      const malformed = malformedChildMessage(message);
+      if (malformed !== undefined) {
+        interruptRun(
+          `The workflow sandbox process emitted a message with a malformed shape: ${malformed} (line: ${line.slice(0, 200)})`,
         );
         return;
       }

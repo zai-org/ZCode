@@ -141,10 +141,13 @@ function formatLocalBashTaskNotification(input: TaskNotificationInput): string {
   return lines.join("\n");
 }
 
-// 每条后台 agent 通知都带这句 <note>。child 结束时封存自己的后台通知、不会自己恢复，
-// 所以 completed 且还有后台子任务时也用这一句。
+// 终态通知的 <note>。
 const LOCAL_AGENT_NOTIFICATION_NOTE =
   "A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.";
+// 中间通知（status 为 parked）的 <note>：子代理 parked，还有自己的后台工作在运行
+// （07-subagent.md「子代理自己的后台工作」）。
+const LOCAL_AGENT_INTERIM_NOTIFICATION_NOTE =
+  "This agent stopped with background work of its own still running. It may resume on its own when that work completes or reports, and the same task-id notifies again if it does; the result below may be interim.";
 
 // 只转义 & < >（引号原样），summary 后固定跟 <note>，不输出 <error>——
 // 失败原因已经在 summary 的 "failed: " 后面。
@@ -154,7 +157,11 @@ function formatLocalAgentTaskNotification(input: TaskNotificationInput): string 
   if (input.outputFile) lines.push(`<output-file>${escapeXmlText(input.outputFile)}</output-file>`);
   lines.push(`<status>${escapeXmlText(input.status)}</status>`);
   lines.push(`<summary>${escapeXmlText(input.summary)}</summary>`);
-  lines.push(`<note>${LOCAL_AGENT_NOTIFICATION_NOTE}</note>`);
+  const note =
+    input.status === "parked"
+      ? LOCAL_AGENT_INTERIM_NOTIFICATION_NOTE
+      : LOCAL_AGENT_NOTIFICATION_NOTE;
+  lines.push(`<note>${note}</note>`);
   if (input.result !== undefined) lines.push(`<result>${escapeXmlText(input.result)}</result>`);
 
   const usage = formatLocalAgentUsage(input.usage);

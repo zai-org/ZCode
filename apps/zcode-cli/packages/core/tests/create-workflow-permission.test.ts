@@ -735,10 +735,11 @@ describe("CreateWorkflow backgrounded submit", () => {
     expect(output.response).toContain("dwfrun-alpha");
     expect(output.response).toMatch(/background/i);
     expect(output.response).toMatch(/notified/i);
-    // 异步引导（桌面实测：模型拿到 backgrounded 输出后立刻 TaskOutput 阻塞等待）：
-    // 文案必须劝阻等待/轮询并点名 TaskOutput。钉住存在性，不钉逐字。
-    expect(output.response).toMatch(/do not wait/i);
-    expect(output.response).toContain("TaskOutput");
+    // 异步引导（桌面实测：模型拿到 backgrounded 输出后立刻用 TaskOutput 阻塞等待）：
+    // 文案必须劝阻轮询；main 没有 TaskOutput，用户要等时结束本轮。钉住存在性，不钉逐字。
+    expect(output.response).toMatch(/do not poll/i);
+    expect(output.response).toMatch(/end your turn/i);
+    expect(output.response).not.toContain("TaskOutput");
     expect(output.response).not.toContain("NOT executed");
     expect(output.response).not.toContain("still under development");
 

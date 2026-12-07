@@ -70,7 +70,7 @@ UI 的 Scope 选择只存在于 `MemorySettingsSection` 挂载期间，不写入
 
 ## 平台与架构边界
 
-- Desktop Settings 仍固定通过本地 Base Host 读取当前本地 profile。
+- Desktop Settings 仍固定通过本地 Base Host 读取项目记忆；目录为本机内置 Agent 的默认目录 `os.homedir()/.zcode/cli/memories/projects`。它不随 Desktop 的 `dataBaseDir` 改变，也不合并或回退到 App 数据根。
 - Memory 目录解析和打开前的 `stat` 同样固定使用本地 Base Host；当前激活 SSH、WSL 或 Docker
   workspace 时不得把本机 Memory 路径交给远端 Host。
 - catalog 返回每个文件的真实绝对路径；文件按钮将该路径交给既有 `IPlatformService.openInEditor`，Renderer 不自行拼接路径。

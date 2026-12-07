@@ -9,7 +9,7 @@ App 从 Finder/Dock 启动时进程没有 `LANG`，Node ICU 回退为 `en-US`；
 `marketing/touch` 不受影响：UI 把 `useZCodeIntl().locale` 作为参数传给服务，服务显式写入该 header，
 覆盖 `NodeApiClient` 的默认值。
 
-取值是界面语言的 BCP-47 值：`zh-CN`、`en-US`、`ja-JP`、`ru-RU`、`ko-KR`（见 [界面语言](i18n/ui-locales.md)）。
+取值是界面语言的 BCP-47 值：`zh-CN`、`en-US`、`ja-JP`、`ko-KR`、`es-ES`、`pt-BR`、`ru-RU`、`id-ID`、`hi-IN`、`tr-TR`（见 [界面语言](i18n/ui-locales.md)）。
 header 不降级成中英；只有中英内容的 body 字段、链接和 webview 参数才用 `toZhOrEnLocale`。
 
 ## 状态 owner
@@ -59,7 +59,7 @@ E2E：`packages/desktop/test/e2e/settings/general/settings-client-language-heade
 | ------ | -------------------------------------------------------------------- | -------------------------------------------------------------- |
 | CLH-01 | 持久化 `en-US`（不同于启动默认 `zh-CN`）后重启 App                   | 启动预热与 Host 请求都带 `en-US`                               |
 | CLH-02 | 第二个窗口的 Host 写 `setting.json` 失败；在该窗口设置页切到 `zh-CN` | 两个窗口的 Host 与 Main 的新请求都带 `zh-CN`；磁盘仍是 `en-US` |
-| CLH-03 | 设置页依次切到 `ja-JP`、`ru-RU`、`ko-KR`                             | Host 与 Main 的新请求带对应值；社群链接打开英文渠道            |
+| CLH-03 | 设置页依次切到中英以外的每种界面语言                                 | Host 与 Main 的新请求带对应值；社群链接打开英文渠道            |
 
 E2E 无法稳定守住的约束：
 

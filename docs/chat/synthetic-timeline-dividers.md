@@ -14,7 +14,7 @@
 - running `context_compaction` 与 `goal_verification` timeline 已经是专用进度反馈，对应 active work 期间底部 ChatLoading 必须隐藏。`session_fork` 与 `model_change` 只是说明性 divider，本身不续住主轮 running 状态。
 - running / retrying compact 和 goal verification 是 assistant 输出边界，不属于前一条或后一条 assistant 的工作耗时；进入这类 divider 前必须冻结此前仍处于 streaming 的普通 assistant。completed auto compact 作为后续 assistant 的 worklog prefix 渲染，不再单独冻结为顶层边界。`session_fork` 与 `model_change` 不冻结 assistant 耗时。
 - `session_fork` 和 `goal_verification` 来自 agent / snapshot 的 synthetic timeline，需要随 snapshot 恢复。
-- legacy `model_change` 是 renderer 本地 UI timeline，用来标记模型切换发生的位置；transcript v2 后，新发生的 model change 应写入 agent 侧 `part.type="timeline"`。它仍不注入 agent 上下文，也不作为 agent message 持久化。
+- 普通会话只比较相邻轮提交采用的 provider/model；草稿、预热或空闲时的配置选择不是一轮，保存当前选择不写切换历史。首轮静默，同模型续发无提示，实际 A→B 只提示一次，冷启动与实时一致。旧 `model_change` part 只给缺少选型的旧轮补值，不覆盖该轮已有选型；子代理“正在使用”初始提示和单轮加速的隔离不变。
 
 ## 稳定身份
 

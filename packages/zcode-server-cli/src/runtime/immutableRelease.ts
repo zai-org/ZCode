@@ -20,7 +20,7 @@ async function hashReleaseTree(root: string, relativeRoot = ""): Promise<string>
   const hash = createHash("sha256");
   const visit = async (relativeDirectory: string): Promise<void> => {
     const entries = await readdir(join(root, relativeDirectory), { withFileTypes: true });
-    entries.sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
+    entries.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
     for (const entry of entries) {
       const relativePath = join(relativeDirectory, entry.name);
       if (relativePath === RELEASE_INTEGRITY_FILE) continue;
@@ -49,26 +49,36 @@ function immutableReleaseConflict(releaseDir: string, error: unknown): Error {
 /**
  * 已存在的同 id release 只有两种合法结论：与本次 archive 一致可复用，或是本次 archive 的损坏副本。
  * Bug 原因（A2）：旧实现把“完整性记录与本次 archive 一致、但磁盘内容已偏离记录”也判成冲突，
- * 同一 archive 强制重装永远失败，用户只能手动删除 releases/<id>。记录缺失或指向别的身份时
- * 无法证明它是本 release 的副本，仍按冲突失败。
+ * 同一 archive 强制重装永远失败，用户只能手动删除 releases/<id>。
+ *
+ * Bug 原因（ZCT-2125034051092520960）：A2 仍把“记录缺失或无法解析”判成冲突。断电后 fsck 这类损坏
+ * 不会只放过记录文件，release 与记录一起坏掉时同一 archive 重装照样永远失败。记录在 rename 前就写入
+ * incoming，正常 promote 出的同名目录从出现起就带可解析的记录，读不到只能是损坏；目录名已声明
+ * version/target/archive SHA，incoming 也已按完整 SHA 校验，所以按损坏副本替换。记录能解析但指向
+ * 别的身份时才是真冲突。
  */
 async function inspectExistingRelease(
   releaseDir: string,
   expected: ReleaseIntegrity,
 ): Promise<"match" | "damaged"> {
-  let integrity: Partial<ReleaseIntegrity>;
+  let integrity: unknown;
   try {
-    integrity = JSON.parse(
-      await readFile(join(releaseDir, RELEASE_INTEGRITY_FILE), "utf8"),
-    ) as Partial<ReleaseIntegrity>;
-  } catch (error) {
-    throw immutableReleaseConflict(releaseDir, error);
+    integrity = JSON.parse(await readFile(join(releaseDir, RELEASE_INTEGRITY_FILE), "utf8"));
+  } catch {
+    return "damaged";
   }
+  // `null`、数字、数组等合法 JSON 同样不是记录；旧实现读 null 的字段会抛 TypeError，绕过冲突与修复两条路径。
+  // Bug 原因：`typeof [] === "object"`，数组曾漏过本检查，身份字段全为 undefined 被误报为冲突，
+  // 与规格“不是可解析的 JSON 对象按损坏副本处理”不符，所以显式排除数组。
+  if (typeof integrity !== "object" || integrity === null || Array.isArray(integrity)) {
+    return "damaged";
+  }
+  const record = integrity as Partial<ReleaseIntegrity>;
   if (
-    integrity.archiveSha256 !== expected.archiveSha256 ||
-    integrity.contentSha256 !== expected.contentSha256 ||
-    integrity.target !== expected.target ||
-    integrity.version !== expected.version
+    record.archiveSha256 !== expected.archiveSha256 ||
+    record.contentSha256 !== expected.contentSha256 ||
+    record.target !== expected.target ||
+    record.version !== expected.version
   ) {
     throw immutableReleaseConflict(releaseDir, "identity mismatch");
   }
@@ -158,7 +168,9 @@ export async function promoteImmutableReleaseDirectory(options: {
     const existingKind = await existingPathKind(options.targetDir);
     if (existingKind !== null) {
       if (existingKind !== "directory") {
-        throw new Error(`Existing immutable release conflict at ${options.targetDir}: target is not a directory`);
+        throw new Error(
+          `Existing immutable release conflict at ${options.targetDir}: target is not a directory`,
+        );
       }
       if ((await inspectExistingRelease(options.targetDir, integrity)) === "match") return;
       await replaceDamagedRelease(options.incomingDir, options.targetDir);

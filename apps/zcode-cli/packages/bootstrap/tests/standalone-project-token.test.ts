@@ -1,3 +1,5 @@
+import { createCodingPlanApiKeyResolver } from "@zcode/adapters/auth";
+import type { HttpClientResponse } from "@zcode/contracts";
 import { ProviderConfig, ProviderConfigMap, ZhipuAccountAccessConfig } from "@zcode/provider";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -8,15 +10,15 @@ import {
   standaloneAccountProviderCredentialKey,
 } from "../src/app/standalone-account-provider-runtime.js";
 
-function fixture() {
-  const providerId = "account:bigmodel-individual-coding-plan";
+function fixture(family: "bigmodel" | "zai" = "bigmodel", status?: number) {
+  const providerId = `account:${family}-individual-coding-plan`;
   const identityKey = standaloneAccountIdentityCredentialKey(providerId);
   const sourceKey = standaloneAccountAuthSourceCredentialKey(providerId);
   const legacyKey = standaloneAccountProviderCredentialKey({
     providerId,
     accountIdentity: "account-a",
   });
-  const loginKey = "oauth:bigmodel:access_token";
+  const loginKey = `oauth:${family}:access_token`;
   const values = new Map([
     [identityKey, "account-a"],
     [sourceKey, "oauth"],
@@ -44,7 +46,25 @@ function fixture() {
     })),
     clear: vi.fn(),
   };
-  const port = createStandaloneProviderRuntimeHeadersPort(store, {}, resolver);
+  const httpRequest = vi.fn(async (): Promise<HttpClientResponse> => {
+    const body = new TextEncoder().encode("private response");
+    return {
+      url: "https://example.test",
+      status: status ?? 200,
+      statusText: "test",
+      headers: {},
+      body,
+      bytes: body.length,
+      durationMs: 0,
+    };
+  });
+  const port = createStandaloneProviderRuntimeHeadersPort(
+    store,
+    {},
+    status === undefined
+      ? resolver
+      : createCodingPlanApiKeyResolver({ httpClient: { request: httpRequest } }),
+  );
   const request = (
     recovery: { expectedAccountScope?: string; rejectedProjectTokenFingerprint?: string } = {},
   ) =>
@@ -54,7 +74,7 @@ function fixture() {
       modelId: "glm",
       accountAccess: {
         type: "zhipu-account",
-        accountType: "bigmodel",
+        accountType: family,
         entitled: true,
         mode: "individual-coding-plan",
       },
@@ -68,6 +88,7 @@ function fixture() {
     resolver,
     port,
     request,
+    httpRequest,
     providerId,
     loginKey,
     identityKey,
@@ -77,6 +98,18 @@ function fixture() {
 }
 
 describe("Standalone Project Token", () => {
+  it.each([
+    ["zai", 401, "Z.AI rejected the login credential. Run zcode login zai to sign in again."],
+    ["zai", 403, "project_token_http_403"],
+    ["bigmodel", 401, "project_token_http_401"],
+  ] as const)("%s HTTP %s 返回对应的请求失败文案", async (family, status, message) => {
+    const f = fixture(family, status);
+    await expect(f.request()).rejects.toMatchObject({ message });
+    expect(f.httpRequest).toHaveBeenCalledTimes(1);
+    expect(f.store.save).not.toHaveBeenCalled();
+    expect(f.values.get(f.loginKey)).toBe("login-a");
+  });
+
   it("401 恢复携带失败指纹；重新登录和手工模式切换后拒绝旧作用域", async () => {
     const f = fixture();
     const initial = await f.request();

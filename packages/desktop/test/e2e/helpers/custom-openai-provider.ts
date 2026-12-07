@@ -6,6 +6,7 @@ import {
   TID_TASK_SETTINGS_BUTTON,
   testId,
 } from "@zcode/shared/test-ids";
+import type { ProviderApiType } from "@zcode/provider";
 import {
   DEFAULT_WORKSPACE,
   clickTestIdByDom,
@@ -30,7 +31,7 @@ export { seedCustomOpenAIChatCompletionsProvider, saveProviderModelMetadataDialo
 export { seedCustomAnthropicMessagesProvider };
 
 interface CreateCustomOpenAIProviderOptions {
-  apiFormat?: "openai-chat-completions" | "anthropic-messages";
+  apiFormat?: Exclude<ProviderApiType, "openai-responses">;
   baseURL?: string;
   modelId: string;
   providerName: string;
@@ -213,8 +214,7 @@ async function waitForCreatedOpenAIProvider(
       return Boolean(
         provider &&
         provider.apiFormat === apiFormat &&
-        provider.defaultKind ===
-          (apiFormat === "anthropic-messages" ? "anthropic" : "openai-compatible") &&
+        provider.defaultKind === expectedProviderKind(apiFormat) &&
         provider.apiKey.trim() === getUpstreamApiKey() &&
         hasEndpoint(provider, baseURL) &&
         resolveE2EProviderRuntimeBaseUrl(provider) === baseURL &&
@@ -232,6 +232,18 @@ async function waitForCreatedOpenAIProvider(
     throw new Error(`新增 provider 等待后仍不存在: ${providerName}`);
   }
   return provider;
+}
+
+function expectedProviderKind(apiFormat: CreateCustomOpenAIProviderOptions["apiFormat"]) {
+  switch (apiFormat) {
+    case "anthropic-messages":
+      return "anthropic";
+    case "google-interactions":
+    case "google-generative-ai":
+      return "google";
+    default:
+      return "openai-compatible";
+  }
 }
 
 function hasEndpoint(provider: E2EModelProviderSnapshot, baseURL: string) {

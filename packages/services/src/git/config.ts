@@ -31,7 +31,7 @@ const WINDOWS_GIT_BINARY_CANDIDATES = [
   join(process.env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)", "Git", "cmd", "git.exe"),
   join(process.env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)", "Git", "bin", "git.exe"),
 ];
-const GIT_LOCAL_ENV_VARS = [
+const GIT_LOCAL_ENV_VARS = new Set([
   "GIT_ALTERNATE_OBJECT_DIRECTORIES",
   "GIT_COMMON_DIR",
   "GIT_CONFIG",
@@ -48,7 +48,17 @@ const GIT_LOCAL_ENV_VARS = [
   "GIT_REPLACE_REF_BASE",
   "GIT_SHALLOW_FILE",
   "GIT_WORK_TREE",
-];
+]);
+const GIT_CONFIG_INDEXED_ENV_PATTERN = /^GIT_CONFIG_(KEY|VALUE)_\d+$/i;
+const FIXED_GIT_COMMAND_ENV = {
+  GIT_OPTIONAL_LOCKS: "0",
+  GIT_PAGER: "cat",
+  PAGER: "cat",
+  TERM: "dumb",
+  LC_ALL: "C",
+  LANG: "C",
+} as const;
+const FIXED_GIT_COMMAND_ENV_KEYS = new Set(Object.keys(FIXED_GIT_COMMAND_ENV));
 
 export function getGitBinaryCandidates(): string[] {
   const candidates = [process.env.ZCODE_GIT_BINARY?.trim(), "git"];
@@ -59,26 +69,27 @@ export function getGitBinaryCandidates(): string[] {
   return candidates.filter((candidate): candidate is string => Boolean(candidate));
 }
 
-export function getGitCommandEnv(): NodeJS.ProcessEnv {
-  const env = {
-    ...process.env,
-  };
+export function getGitCommandEnv(baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
 
-  // pre-push hook 会向子进程注入当前仓库的 GIT_DIR/GIT_WORK_TREE 等 local env。
-  // 如果这里原样透传，Git 服务命令会“串仓”到 hook 所在仓库，临时仓库/远端仓库操作都会被污染。
-  // 统一先清理 local env，再叠加 ZCode 约束变量，保证命令只依赖显式 cwd。
-  for (const variableName of GIT_LOCAL_ENV_VARS) {
-    delete env[variableName];
+  // pre-push hook 或宿主环境会向子进程注入 GIT_DIR/GIT_WORK_TREE/GIT_CONFIG_* 等变量。
+  // 如果原样透传，Git 服务命令会“串仓”或与产品注入的 GIT_CONFIG_COUNT 覆写冲突。
+  // 这里按大小写无关规则清理（兼容 Windows 环境变量大小写不敏感），再叠加 ZCode 约束变量。
+  for (const [key, value] of Object.entries(baseEnv)) {
+    const upper = key.toUpperCase();
+    if (
+      GIT_LOCAL_ENV_VARS.has(upper) ||
+      GIT_CONFIG_INDEXED_ENV_PATTERN.test(key) ||
+      FIXED_GIT_COMMAND_ENV_KEYS.has(upper)
+    ) {
+      continue;
+    }
+    env[key] = value;
   }
 
   return {
     ...env,
-    GIT_OPTIONAL_LOCKS: "0",
-    GIT_PAGER: "cat",
-    PAGER: "cat",
-    TERM: "dumb",
-    LC_ALL: "C",
-    LANG: "C",
+    ...FIXED_GIT_COMMAND_ENV,
   };
 }
 

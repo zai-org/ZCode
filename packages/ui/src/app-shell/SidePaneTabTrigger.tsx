@@ -1,3 +1,4 @@
+import { getPathLeaf } from "@/lib/path.js";
 import { ZCODE_AGENT_PROVIDER } from "@zcode/shared";
 import { useSubagents } from "@/hooks/useSubagents.js";
 import { SUBAGENT_WORKFLOW_COLOR } from "@/lib/subagentColors.js";
@@ -276,25 +277,25 @@ function isDiffPreviewTab(tab: WorkspaceSidePaneTab): boolean {
 }
 
 export function SidePaneTabIcon({ tab }: { tab: WorkspaceSidePaneTab }) {
-  if (tab.type === "file-manager") return <FolderOpenIcon className="size-3.5" />;
+  if (tab.type === "file-manager") return <FolderOpenIcon className="size-4" />;
   // plan-detail tab 由 switch-mode（ExitPlanMode）工具调用卡片打开，来源卡片
   // 用 NotepadTextIcon；tab 必须与来源一致，避免点击后图标跳变。不用 ListChecksIcon：
   // 那会与状态面板 Todo section 撞图标，语义上也偏向 todo 而非计划方案文档。
   if (tab.type === "plan-detail") {
-    return <NotepadTextIcon className="size-3.5" />;
+    return <NotepadTextIcon className="size-4" />;
   }
   if (tab.type === "plugin-ui") {
-    return <PlugIcon className="size-3.5" />;
+    return <PlugIcon className="size-4" />;
   }
   if (tab.type === "extension-view") {
     // 只渲染白名单里的图标，其余为通用插件图标（DESIGN.md「Extension slots」）。
     const Icon = resolveExtensionIcon(tab.icon);
-    return <Icon className="size-3.5" />;
+    return <Icon className="size-4" />;
   }
-  if (tab.type === "extension-logs") return <ScrollTextIcon className="size-3.5" />;
+  if (tab.type === "extension-logs") return <ScrollTextIcon className="size-4" />;
   // 同一条约定：来源卡片（CreateWorkflow）用 lucide Workflow，tab 必须与它一致。
   if (tab.type === "workflow-run") {
-    return <WorkflowIcon className="size-3.5" />;
+    return <WorkflowIcon className="size-4" />;
   }
   // run 目录与单个 run 的详情使用不同图标，区分名单入口与一次运行。
   if (tab.type === "workflow-directory") {
@@ -303,19 +304,24 @@ export function SidePaneTabIcon({ tab }: { tab: WorkspaceSidePaneTab }) {
   // actor transcript 是「一个 actor 的对话记录」：既不是整次运行（Workflow），也不是子智能体
   // 会话（Bot）。三者在 tab 条上必须能一眼分开——它们的可见性与回收语义都不同。
   if (tab.type === "workflow-actor-session") {
-    return <BotMessageSquareIcon className="size-3.5" />;
+    return <BotMessageSquareIcon className="size-4" />;
   }
   // 脚本 transcript 与脚本药丸同一枚字形（终端）：来源与 tab 一致，点开不跳变。
   if (tab.type === "workflow-workspace") {
-    return <TerminalIcon className="size-3.5" />;
+    return <TerminalIcon className="size-4" />;
   }
   // 产物 tab 的图标**按 kind 变**是错的：tab 条上的图标要在打开前就稳定（tab 从内存恢复时
   // 元数据还没读回来）。所以用一枚固定的「交付物」图标，kind 的区分留给 tab 内部的头部与卡片。
   if (tab.type === "workflow-artifact") {
-    return <PackageIcon className="size-3.5" />;
+    return <PackageIcon className="size-4" />;
+  }
+  // 附件 tab 与文件 tab 一样按扩展名取图标（docs/ui/chat-file-attachments.md「附件预览落点」）。
+  if (tab.type === "attachment-preview") {
+    const descriptor = resolveFileDisplayDescriptor(tab.localPath || tab.filename);
+    return <FileDisplayIcon src={descriptor.fileIconSrc} size={16} className="shrink-0" />;
   }
   if (tab.type === "selection-side-chat") {
-    return <MessageSquareTextIcon className="size-3.5" />;
+    return <MessageSquareTextIcon className="size-4" />;
   }
   if (tab.type === "subagent-session") {
     return <SubagentTabAvatar tab={tab} />;
@@ -331,34 +337,34 @@ export function SidePaneTabIcon({ tab }: { tab: WorkspaceSidePaneTab }) {
   }
 
   if (tab.type === "browser-permissions") {
-    return <ShieldCheckIcon className="size-3.5" />;
+    return <ShieldCheckIcon className="size-4" />;
   }
 
   if (tab.type === "git") {
-    return <FileDiffIcon className="size-3.5" />;
+    return <FileDiffIcon className="size-4" />;
   }
 
   if (tab.type === "treemapping") {
-    return <MapIcon className="size-3.5" />;
+    return <MapIcon className="size-4" />;
   }
 
   if (tab.type === "whiteboard") {
-    return <PaletteIcon className="size-3.5" />;
+    return <PaletteIcon className="size-4" />;
   }
 
   if (tab.type === "model-trajectory") {
-    return <WaypointsIcon className="size-3.5" />;
+    return <WaypointsIcon className="size-4" />;
   }
 
-  if (tab.type === "new-tab") return <FileIcon className="size-3.5" />;
-  if (tab.type === "plugin-market") return <PuzzleIcon className="size-3.5" />;
+  if (tab.type === "new-tab") return <FileIcon className="size-4" />;
+  if (tab.type === "plugin-market") return <PuzzleIcon className="size-4" />;
 
   if (tab.type === "developer-tools") {
-    return <BugIcon className="size-3.5" />;
+    return <BugIcon className="size-4" />;
   }
 
   if (tab.type === "terminal" || tab.type === "bash-output") {
-    return <SquareTerminalIcon className="size-3.5" />;
+    return <SquareTerminalIcon className="size-4" />;
   }
 
   // 同 getSidePaneTabTitle——browser-use tab 无 source，若不在此拦截会 fallthrough
@@ -373,27 +379,27 @@ export function SidePaneTabIcon({ tab }: { tab: WorkspaceSidePaneTab }) {
     const fileDisplayTarget = getPatchFileDisplayTarget(tab.source);
     if (fileDisplayTarget) {
       const descriptor = resolveFileDisplayDescriptor(fileDisplayTarget);
-      return <FileDisplayIcon src={descriptor.fileIconSrc} size={14} className="shrink-0" />;
+      return <FileDisplayIcon src={descriptor.fileIconSrc} size={16} className="shrink-0" />;
     }
 
-    return <FileDiffIcon className="size-3.5" />;
+    return <FileDiffIcon className="size-4" />;
   }
 
   if (tab.source.type === "multi-file-diff") {
     if (tab.source.path) {
       const descriptor = resolveFileDisplayDescriptor(tab.source.path);
-      return <FileDisplayIcon src={descriptor.fileIconSrc} size={14} className="shrink-0" />;
+      return <FileDisplayIcon src={descriptor.fileIconSrc} size={16} className="shrink-0" />;
     }
 
-    return <FileDiffIcon className="size-3.5" />;
+    return <FileDiffIcon className="size-4" />;
   }
 
   if (tab.source.path) {
     const descriptor = resolveFileDisplayDescriptor(tab.source.path);
-    return <FileDisplayIcon src={descriptor.fileIconSrc} size={14} className="shrink-0" />;
+    return <FileDisplayIcon src={descriptor.fileIconSrc} size={16} className="shrink-0" />;
   }
 
-  return <FileCode2Icon className="size-3.5" />;
+  return <FileCode2Icon className="size-4" />;
 }
 
 function isUsablePatchFileTarget(target: string | null | undefined): target is string {
@@ -531,6 +537,9 @@ export function getSidePaneTabTitle(
       tab.title?.trim() || tab.artifactId || formatMessage({ id: "sidePane.workflowArtifact" })
     );
   }
+  if (tab.type === "attachment-preview") {
+    return tab.filename.trim() || formatMessage({ id: "sidePane.attachmentPreview" });
+  }
   if (tab.type === "selection-side-chat") {
     return `${formatMessage({ id: "sidePane.selectionChat" })} ${tab.ordinal}`;
   }
@@ -552,7 +561,10 @@ export function getSidePaneTabTitle(
   }
 
   if (tab.type === "git") {
-    return formatMessage({ id: "sidePane.review" });
+    // 轮次与仓库来源共用 Review 标签，通过面板内来源下拉区分。
+    const title = formatMessage({ id: "sidePane.repositoryReview" });
+    const directory = tab.repositorySource ? getPathLeaf(tab.repositorySource.workspacePath) : null;
+    return directory ? `${title} · ${directory}` : title;
   }
 
   if (tab.type === "treemapping") {
@@ -620,7 +632,7 @@ function SubagentTabAvatar({
       status={undefined}
       idle
       // 头像默认最小尺寸为 20px；紧凑标签必须同时覆盖，否则 size 不生效。
-      className="size-3.5 min-h-3.5! min-w-3.5!"
+      className="size-4 min-h-4! min-w-4!"
     />
   );
 }

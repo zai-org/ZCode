@@ -28,6 +28,12 @@ export interface BotSaveBotParams {
   webhookSecretValue?: string;
 }
 
+export interface BotStorageIssue {
+  kind: "config" | "state";
+  filename: string;
+  fingerprint: string;
+}
+
 export interface BotTestResult {
   ok: boolean;
   message: string;
@@ -142,6 +148,10 @@ export interface IBotsService {
   syncAppRuntimePreferences(preferences: ZCodeAgentAppRuntimePreferences): Promise<void>;
   getStatus(): Promise<BotServiceStatus>;
   getConfig(): Promise<BotsConfigFile>;
+  /** 返回可显式恢复的损坏文件快照；普通 IO 失败仍抛错，不作为清空依据。 */
+  getStorageIssues(): Promise<BotStorageIssue[]>;
+  /** 仅对用户已确认且指纹未变化的文件执行备份和重建；不删除凭据。 */
+  recoverStorage(issues: BotStorageIssue[]): Promise<void>;
   listWorkspaceRefs(params?: BotListWorkspaceRefsParams): Promise<BotWorkspaceRef[]>;
   getUserConfigOptions(params: BotUserConfigOptionsParams): Promise<ZCodeConfigOption[]>;
   beginFeishuRegistration(

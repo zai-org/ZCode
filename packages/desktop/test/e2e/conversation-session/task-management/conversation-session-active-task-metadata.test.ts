@@ -247,4 +247,89 @@ describe("当前任务元数据与自动归档", () => {
       join(process.env.ZCODE_E2E_ARTIFACT_DIR!, "AMT05-reenabled-restart.png"),
     );
   });
+  it("AMT06：自动归档的超期会话在归档管理永久删除成功", async () => {
+    // 前置：AMT05 结束时停在归档管理，自动归档开启（7 天），旧未读任务已被自动归档。
+    expect(facts(oldUnread).archived).toBe(1);
+    await expandArchiveGroups();
+    const target = archiveRow(oldUnread);
+    await target.waitForDisplayed({ timeout: 15_000 });
+    await target.$('[data-testid="archive-delete"]').click();
+    const confirm = $('[data-testid="confirm-dialog-confirm"]');
+    await expect(confirm).toBeEnabled();
+    await confirm.click();
+    await target.waitForExist({ reverse: true, timeout: 30_000 });
+    expect(facts(oldUnread)).toBeUndefined();
+    const cli = new DatabaseSync(join(home, ".zcode/cli/db/db.sqlite"), { readOnly: true });
+    try {
+      expect(cli.prepare("SELECT id FROM session WHERE id=?").get(oldUnread)).toBeUndefined();
+    } finally {
+      cli.close();
+    }
+  });
+  it("AMT07：取消归档后，设置补扫与重启扫描都不再把它归档回去", async () => {
+    await expandArchiveGroups();
+    await archiveRow(oldRead).$('[data-testid="archive-unarchive"]').click();
+    await archiveRow(oldRead).waitForExist({ reverse: true, timeout: 15_000 });
+    expect(facts(oldRead).archived).toBe(0);
+    // 哨兵：同样超期且未置顶的任务一定会被下一轮扫描归档，用它确认扫描确实跑过，
+    // 不用固定等待来证明“没有被归档回去”。
+    setSentinel(oldPinned);
+    const toggle = $('[data-testid="archive-auto-archive-switch"]');
+    await toggle.click();
+    await browser.waitUntil(async () => (await readSettings()).taskAutoArchiveEnabled === false);
+    await toggle.click();
+    await browser.waitUntil(async () => (await readSettings()).taskAutoArchiveEnabled === true);
+    await browser.waitUntil(() => facts(oldPinned).archived === 1, {
+      timeout: 15_000,
+      timeoutMsg: "设置变更补扫没有归档哨兵任务",
+    });
+    expect(facts(oldRead).archived).toBe(0);
+    // 重启：启动首轮扫描同样不能把手动取消归档的任务归档回去。
+    await restartIntoWorkspacePreservingProfile(DEFAULT_WORKSPACE, {
+      afterElectronProcessExit: async () => setSentinel(oldPinned),
+    });
+    await browser.waitUntil(() => facts(oldPinned).archived === 1, {
+      timeout: 30_000,
+      timeoutMsg: "启动首轮扫描没有归档哨兵任务",
+    });
+    expect(facts(oldRead).archived).toBe(0);
+    await revealProject(oldRead);
+    expect(await item(oldRead).isDisplayed()).toBe(true);
+    await browser.saveScreenshot(
+      join(process.env.ZCODE_E2E_ARTIFACT_DIR!, "AMT07-unarchived-after-restart.png"),
+    );
+  });
 });
+
+const archiveRow = (id: string) => $(`[data-testid="archive-task"][data-task-id="${id}"]`);
+async function readSettings() {
+  return JSON.parse(await readFile(join(home, ".zcode/v2/setting.json"), "utf8")) as {
+    taskAutoArchiveEnabled?: boolean;
+  };
+}
+/** 把夹具任务恢复成“超期、未置顶、未归档”，作为下一轮扫描必定归档的哨兵。 */
+function setSentinel(id: string) {
+  const db = new DatabaseSync(join(home, ".zcode/v2/tasks-index.sqlite"));
+  try {
+    db.prepare("UPDATE tasks SET pinned=0,archived=0 WHERE task_id=?").run(id);
+  } finally {
+    db.close();
+  }
+}
+async function expandArchiveGroups() {
+  await $('[data-testid="archive-management"]').waitForDisplayed({ timeout: 15_000 });
+  for (const toggle of await $$('[data-testid="archive-group-toggle"]')) {
+    if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  }
+  // 展开动画中按钮可能仍被裁剪；等动画结束再点击，不用固定暂停。
+  await browser.waitUntil(
+    () =>
+      browser.execute(() =>
+        document
+          .querySelector('[data-testid="archive-management"]')!
+          .getAnimations({ subtree: true })
+          .every((animation) => animation.playState !== "running"),
+      ),
+    { timeout: 15_000, timeoutMsg: "归档分组展开动画未结束" },
+  );
+}

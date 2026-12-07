@@ -310,6 +310,26 @@ export function createWorkspaceSlice(set: SetFn) {
       );
     },
 
+    invalidateDraftsForDynamicWorkflowModeChange: () => {
+      // 修复原因：草稿在模式变化前就持有两份旧模式快照——预热会话（CLI 侧已按旧模式建好工具面）
+      // 和 workspace 的 slash 目录缓存。两者都不随设置变化刷新，于是关闭后已打开的草稿仍列出
+      // `/workflow`、发出去仍能起工作流；或预热会话因别的原因重建而目录没重读，命令被当成普通文本
+      // 交给模型，报 Unknown skill。模式是 app 级设置，影响所有 workspace，所以按桶全量作废：
+      // 递增版本让各 pane 回收预热会话，清空目录让目录水合按新版本重读（launch.md「When it takes effect」）。
+      set((state) => {
+        const workspaces: typeof state.workspaces = {};
+        for (const [key, current] of Object.entries(state.workspaces)) {
+          workspaces[key] = {
+            ...current,
+            draftRuntimeInvalidationVersion: current.draftRuntimeInvalidationVersion + 1,
+            pluginUiOpenRequest: null,
+            slashCommands: [],
+          };
+        }
+        return { workspaces };
+      });
+    },
+
     requestPluginUiOpen: (request: DraftPluginUiOpenRequest) => {
       set((state) =>
         updateWorkspaceState(

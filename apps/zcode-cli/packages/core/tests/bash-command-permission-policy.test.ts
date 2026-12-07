@@ -86,6 +86,12 @@ describe("Bash command permission rule policy", () => {
     expect(check("xxd *.bin && npm run test", rules).decision).toBe("ask");
     expect(check("unzip -l -- -l a.zip && npm run test", rules).decision).toBe("ask");
     expect(check("unzip -:-l a.zip && npm run test", rules).decision).toBe("ask");
+    // uniq 带输出参数或未引用通配符时不能作为只读段省略，必须单独授权。
+    expect(check("sort a.txt | uniq -c && npm run test", rules).decision).toBe("allow");
+    expect(check("uniq src.txt dst.txt && npm run test", rules).decision).toBe("ask");
+    expect(check("uniq -c src.txt dst.txt && npm run test", rules).decision).toBe("ask");
+    expect(check("uniq - dst.txt && npm run test", rules).decision).toBe("ask");
+    expect(check("uniq *.txt && npm run test", rules).decision).toBe("ask");
   });
 
   it("falls back to the whole exact command above the five-rule limit", () => {

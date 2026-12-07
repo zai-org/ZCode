@@ -17,9 +17,9 @@ import { useState, useCallback } from "react";
 import { createRoot } from "react-dom/client";
 import { ZCodeIntlProvider } from "@/i18n/IntlProvider.js";
 import { ServiceProvider } from "@/hooks/useServices.js";
-import { GitBranchActionsHost } from "@/GitBranchSwitcher.js";
-import { ComposerStatusRow, ConversationStatusPanel } from "@/v4/ConversationStatusPanel.js";
-import { GitStatusRepositoryContext } from "@/hooks/useGitRepository.js";
+import { GitBranchActionsHost, HostedGitBranchSwitcher } from "@/GitBranchSwitcher.js";
+
+
 import { TooltipProvider } from "@/components/ui/tooltip.js";
 import "@/styles.css";
 const query = new URLSearchParams(location.search);
@@ -47,9 +47,9 @@ function Fixture(){
  <button data-testid="session" onClick={()=>{setSession(s=>s==="a"?"b":"a");setDirty(true)}}>Session</button>
  <button data-testid="cwd" onClick={()=>setCwd("/example/worktree")}>Cwd</button>
  <GitBranchActionsHost scopeKey={session} workspacePath={cwd} gitSummary={summary} dirtyFileCount={dirty?1:0} onRefreshGit={refresh}>
- <input data-testid="retained-editor" defaultValue="draft"/><GitStatusRepositoryContext.Provider value={{state:{datasets:{unstaged:{sections:dirty?[{changes:[{path:"file.txt",added:1,removed:0}]}]:[]},staged:{sections:[]}}}}}>
- {!hidden ? <div className="fixed bottom-4 left-4 right-4"><ComposerStatusRow><ConversationStatusPanel workspacePath="/example" gitSummary={summary} gitDirtyFileCount={dirty?1:0} onRefreshGit={refresh} /></ComposerStatusRow></div>:null}
- </GitStatusRepositoryContext.Provider></GitBranchActionsHost>
+ <input data-testid="retained-editor" defaultValue="draft"/>
+ {!hidden ? <div className="fixed bottom-4 left-4 right-4" data-testid="git-current-branch"><HostedGitBranchSwitcher workspacePath={cwd} gitSummary={summary} dirtyFileCount={dirty?1:0} onRefreshGit={refresh} onModalOpen={()=>{}} /></div>:null}
+ </GitBranchActionsHost>
  </TooltipProvider></ServiceProvider></ZCodeIntlProvider>
 }
 createRoot(document.getElementById("root")).render(<Fixture/>);
@@ -121,13 +121,12 @@ after(async () => {
 });
 
 async function openBranch(page) {
-  await page.locator('[data-status-capsule="git"]').click();
-  await page.getByTestId("status-git-current-branch").getByRole("button").click();
+  await page.getByTestId("git-current-branch").getByRole("button").click();
   await page.locator("[cmdk-input]").waitFor();
 }
 for (const theme of ["light", "dark"])
   for (const width of [390, 1200]) {
-    test(`graph survives status removal ${theme}/${width}`, async () => {
+    test(`graph survives entry removal ${theme}/${width}`, async () => {
       const page = await browser.newPage({ viewport: { width, height: 844 } });
       try {
         await page.goto(origin + `fixture?theme=${theme}`);
@@ -148,7 +147,7 @@ for (const theme of ["light", "dark"])
         await page.close();
       }
     });
-    test(`create survives capsule close ${theme}/${width}`, async () => {
+    test(`create survives entry removal ${theme}/${width}`, async () => {
       const page = await browser.newPage({ viewport: { width, height: 844 } });
       try {
         await page.goto(origin + `fixture?theme=${theme}`);

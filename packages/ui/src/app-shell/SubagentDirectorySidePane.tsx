@@ -48,12 +48,14 @@ const DirectoryRow = memo(function DirectoryRow({
   const timestamp = "endedAt" in item ? item.endedAt : item.startedAt;
   const presentation = useToolPresentationCapabilities();
   const configuredColor = presentation.agentColor?.(item.subagentType);
+  // parked 是 running 项的可选字段（不是 status 值）：显示等待表情和「等待后台任务」。
+  const status = "parked" in item && item.parked === true ? "parked" : item.status;
   const faceStatus =
-    item.status === "success"
+    status === "success"
       ? "done"
-      : item.status === "running"
+      : status === "running"
         ? "running"
-        : item.status === "failed"
+        : status === "failed"
           ? "failed"
           : undefined;
   return (
@@ -77,9 +79,9 @@ const DirectoryRow = memo(function DirectoryRow({
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-2">
           <span className="truncate font-medium text-foreground">{item.title}</span>
-          {item.status !== "success" ? (
+          {status !== "success" ? (
             <span className="shrink-0 text-ui-sm text-foreground-subtle">
-              {intl.formatMessage({ id: `subagentDirectory.status.${item.status}` })}
+              {intl.formatMessage({ id: `subagentDirectory.status.${status}` })}
             </span>
           ) : null}
         </span>

@@ -65,25 +65,25 @@ flowchart TD
 
 1. **智谱专区 → 国内供应商 → 海外原厂 → 聚合平台。** 百炼、TokenHub、方舟归对应国内品牌；独立聚合服务 SiliconFlow、OpenRouter、OpenCode 放在聚合区。
 2. **同品牌连续，普通 API 在前，套餐随后。** Coding/Token/Agent 等产品按下表稳定排列；新产品插在同品牌最相关产品之后，不追加到整个目录末尾。
-3. **先产品，再地区，再协议。** 同产品国内在前、国际在后；普通 API 国内/国际相邻，然后再排套餐。相同产品、地区已有多个协议时固定 Responses → Messages（界面可显示 Anthropic）→ Chat。此顺序不代表性能排名，不新增协议或改变请求路径。
+3. **先产品，再地区，再协议。** 同产品国内在前、国际在后；普通 API 国内/国际相邻，然后再排套餐。相同产品、地区已有多个协议时固定 Responses → Messages（界面可显示 Anthropic）→ Chat → Google（2026-12-01 新增协议排在同产品末尾）。此顺序不代表性能排名，不新增协议或改变请求路径。
 4. **新品牌进入所属类别尾部，保留已有品牌相对顺序。** 品牌移动、分类调整和排序例外先列具体差异并讨论；确认后同步规范、库存和排序断言。
 5. **正式单源，测试派生。** 两环境模板 ID 顺序完全一致。只移动模板块，不顺手排序有覆盖语义的模型规则数组；启停、模型成员顺序、能力、端点和参数保持独立维护。
 
 当前品牌块与产品顺序（每行保持连续）：
 
-| 类别       | 品牌                              | 产品入口顺序                                                            |
-| ---------- | --------------------------------- | ----------------------------------------------------------------------- |
-| 智谱专区   | BigModel / Z.ai                   | 保留客户端固定专区顺序，见下文                                          |
-| 国内供应商 | Kimi                              | API → Code 国内 → Code 国际                                             |
-| 国内供应商 | MiniMax                           | API → M Plan                                                            |
-| 国内供应商 | DeepSeek                          | API                                                                     |
-| 国内供应商 | 百炼                              | API 中国 → API 国际 → Coding Plan 中国 → Token Plan 团队版中国          |
-| 国内供应商 | 小米 MiMo                         | API → Token Plan                                                        |
-| 国内供应商 | 腾讯 TokenHub                     | 广州 API（中国站）→ 新加坡 API（中国站）                                                     |
-| 国内供应商 | 火山方舟                          | API → Coding Plan → Agent Plan                                          |
-| 国内供应商 | 阶跃星辰                          | API → Step Plan                                                         |
-| 海外原厂   | OpenAI、Anthropic、xAI            | 按此品牌顺序，各保留已有 API 入口                                       |
-| 聚合平台   | SiliconFlow、OpenRouter、OpenCode | 按此品牌顺序；OpenCode 内先 Go 后 Zen，各按 Responses → Messages → Chat |
+| 类别       | 品牌                              | 产品入口顺序                                                                     |
+| ---------- | --------------------------------- | -------------------------------------------------------------------------------- |
+| 智谱专区   | BigModel / Z.ai                   | 保留客户端固定专区顺序，见下文                                                   |
+| 国内供应商 | Kimi                              | API → Code 国内 → Code 国际                                                      |
+| 国内供应商 | MiniMax                           | API → M Plan                                                                     |
+| 国内供应商 | DeepSeek                          | API                                                                              |
+| 国内供应商 | 百炼                              | API 中国 → API 国际 → Coding Plan 中国 → Token Plan 团队版中国                   |
+| 国内供应商 | 小米 MiMo                         | API → Token Plan                                                                 |
+| 国内供应商 | 腾讯 TokenHub                     | 广州 API（中国站）→ 新加坡 API（中国站）                                         |
+| 国内供应商 | 火山方舟                          | API → Coding Plan → Agent Plan                                                   |
+| 国内供应商 | 阶跃星辰                          | API → Step Plan                                                                  |
+| 海外原厂   | OpenAI、Anthropic、xAI、Google    | 按此品牌顺序，各保留已有 API 入口；Google 为 2026-12-01 新增品牌                 |
+| 聚合平台   | SiliconFlow、OpenRouter、OpenCode | 按此品牌顺序；OpenCode 内先 Go 后 Zen，各按 Responses → Messages → Chat → Google |
 
 **智谱专区保留已有例外。** ProviderTemplatePicker 固定显示 BigModel Coding Plan → Z.ai Coding Plan → BigModel API → Z.ai API，不采用 JSON 内这四项的相对顺序。本轮保留四项原始数组顺序和专区 UI 行为，不能声称只改 JSON 就能改变专区次序。“创建自定义供应商”是其他供应商区第一张操作卡，不属于模板排序。
 
@@ -98,6 +98,8 @@ flowchart TD
 实例规则外层保存 `providerId`、可选 `templateId/providerName/enabled` 和 `config`。`enabled` 的实例总开关与模型 `config.enabled` 不同；固定账号 Provider 不使用总禁用开关，仍受账号资格和模型启停约束。`group` 是产品分组，`visibility` 是展示控制，二者都不能替代鉴权或完整性检查。
 
 `api` 保存 `type/baseUrl` 及可选静态 `headers`，URL 必须对应具体产品和协议，不将供应商宣传首页当作 API 地址。模板 ID、原始模型 ID 和实例名称分别维护；改模板展示名不能重命名已保存实例。模型 ID 中的前缀、斜杠和大小写原样用于请求。
+
+型号 ID 大小写原则（2026-12-02 维护者确认）：智谱官方入口（Z.ai / BigModel 的 API、Coding Plan、Start Plan、闲时、Highspeed）服务端型号 ID 大小写兼容，内置 ID 统一采用展示格式，如 `GLM-5.3-Flash`；其他入口（OpenRouter、OpenCode、SiliconFlow 等）按各自官方文档原样书写，不为统一外观改写。现存例外 `zai-standard-api` 的 `glm-5.3-flashx` 暂时搁置：改 ID 会让用户按旧 ID 保存的启停与选择无法对应，且未用大写 ID 实测，处理前需另行确认迁移方式。
 
 成员按内置在前、个人在后的来源顺序组成；单集合去重保留第一次，个人与内置重名时保留内置来源。`modelOrder` 排序已有成员，不创建成员。缺模板、缺 Key、坏 URL 或能力不完整的候选可以在设置页显示，但不能因此进入 Registry；禁用模型也不能执行。`selectable` 还受 Provider 可见性限制，隐藏不是删除或失去内部精确查找身份。
 
@@ -139,6 +141,18 @@ modelRules                    型号通用能力
 | `builtinProviderModelRules` | `providerId + modelId`                           |
 
 Personal 只允许具体 Provider/Model 的智能精确覆盖或手动配置，同一身份不能同时进入两种集合，也没有个人全局正则层。手动模式固定产品开放的可编辑字段，系统字段仍由规则提供；维护 Builtin 不能顺带重写这些用户意图。智能/手动切换的字段归属可核验[手动配置实现](../../packages/provider/src/config/manual-model-config.ts)。
+
+### 家族通用规则跟随最新主力版本
+
+2026-11-12，GLM-5 家族通用规则按维护者确认的 GLM-5.4 配置更新：上下文 1,000,000，输出上限 128,000，图片、视频、PDF 输入开启，思考档位为 `low/high/max`。其能力与已有 GLM-5.3-Flash 一致；Messages 映射固定开启 `thinking` 并通过 `output_config.effort` 传档位，Chat 沿用现有映射。其余属性保留原有规则来源，不凭型号扩大站点能力。
+
+通用规则更新会影响用户手动添加、没有专属规则的新型号，也会影响三方入口的同家族型号。已知旧版本的模型规则继续覆盖通用规则：原始 GLM-5（含日期快照）单独保留旧能力和 Messages 开关映射；5.1、5.2、5.3 标准版、5-Turbo、5V-Turbo 显式保持原有 PDF 声明，Flash 在后续规则中开启。验证使用实际 Decoder、规则解析和 Option Map，检查已有目录的有效配置不变，并比较新型号与 Flash 的结果。
+
+型号最后一个路径段以 `glm` 开头（大小写不敏感）时，推理档位默认采用 `low / high / max`，主动新选默认取 `max`。此规则适用于原厂和第三方，按协议沿用已有参数映射；已知旧型号专属档位优先。同一条 GLM 前缀规则同时声明 100 万上下文、128,000 输出上限，以及图片、视频、PDF 输入。旧型号通过后续专属规则覆盖。revision 49 起 GLM-5.4 由专属规则 `.*glm-5\.4.*` 只覆盖上下文为 500,000，原厂与三方入口相同。revision 50 起 GLM-5.3 标准版由专属规则 `.*glm-5\.3`（完整匹配，不含 `-flash` 等后缀）覆盖上下文为 500,000，范围包括原厂模板、全部账号入口（含闲时、Highspeed）和三方前缀 ID；OpenCode Go 的站点规则与 SiliconFlow 的模板精确规则在模型规则之后执行，二者自带的上下文同步改为 500,000。GLM-5.3-Flash / FlashX 保持原值；未知新型号仍按 100 万。
+
+通用规则调整不改变旧模型默认启停；GLM-5.4 的 2 个手动 Coding Plan 模板、2 个按量 API 模板与 6 个套餐账号成员，以及 Highspeed 完全不变的范围见[上线规格](./glm-5-4.md)。正式配置是唯一编辑源，测试配置由脚本派生；本地候选 revision 为 49，真实调用结果见上线规格；测试环境投放已按维护者要求取消。演练期间配置、报告和含配置的安装包只保存在本地或受限网络内，不上传公网 CDN、不执行开源同步或发布任务。后续正式投放前重新核对 revision、目标客户端与套餐开放范围。
+
+本轮静态验证：修改前复现 GLM-5.4 继承旧通用规则，修改后通过实际 Decoder、ModelConfigRules 和 Option Map 执行器验证 72 组新型号映射、391 组旧配置对比；正式到测试的生成检查及 7 项生成器测试通过。这些结果不代替真实 API 或 App 演练。
 
 ### 匹配与简化
 

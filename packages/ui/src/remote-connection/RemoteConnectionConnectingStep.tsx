@@ -5,6 +5,7 @@ import {
   classifyRemoteConnectionError,
   resolveRemoteConnectionPresentation,
 } from "@/lib/remoteConnectionPresentation.js";
+import { describeSourceServerRunningTask } from "@/lib/sourceServerUpdateAction.js";
 import {
   RemoteConnectionStatusTag,
   RemoteConnectionKindTag,
@@ -441,17 +442,23 @@ export function RemoteConnectionConnectingStep({
   }, [logs.length, latestLogId, latestLogTimestamp]);
 
   const handleOpenFeedback = async () => {
+    // Bug 原因（ZCT-2128076327787577344）：更新进行中 errorMessage 仍是上次连接的“需要升级”，
+    // 面板标题已改为更新中，反馈却直接用 errorMessage，上传中提交的摘要成了“需要先升级”。
+    // 修复：更新进行中按面板当前展示的状态填写标题与摘要（规格：更新中优先于需升级错误）。
+    const feedbackSummary = upgradeLoading
+      ? intl.formatMessage({ id: "remote.connectingSubtitleUpdating" })
+      : errorMessage;
     // 入口草稿曾显式关闭日志，覆盖表单默认值，导致连接反馈只有正文而没有诊断附件。
     // 新反馈统一默认开启，用户仍可在表单中取消勾选；正文保留脱敏连接日志。
     openFeedbackSubmit({
       title:
-        errorMessage.slice(0, 80) ||
+        feedbackSummary.slice(0, 80) ||
         intl.formatMessage({ id: "feedback.submit.template.section.remoteConnectFailed" }),
       type: "bug",
       module: kind === "ssh" ? "SSH连接失败" : kind === "wsl" ? "WSL连接失败" : "Agent任务执行失败",
       severity: "P2-中",
       includeLogs: true,
-      description: buildRemoteConnectionFeedbackDescription(errorMessage, logs, (id, values) =>
+      description: buildRemoteConnectionFeedbackDescription(feedbackSummary, logs, (id, values) =>
         intl.formatMessage({ id }, values),
       ),
       screenshots: [],
@@ -881,15 +888,19 @@ export function RemoteConnectionConnectingStep({
                       </p>
                       {forceUpdate.tasks?.length ? (
                         <ul className="space-y-1">
-                          {forceUpdate.tasks.map((task) => (
-                            <li
-                              key={`${task.workspaceIdentity ?? task.workspacePath}:${task.sessionId}`}
-                              className="break-all text-ui-sm"
-                            >
-                              <span>{task.sessionId}</span>
-                              <span className="ml-2 font-mono">{task.workspacePath}</span>
-                            </li>
-                          ))}
+                          {forceUpdate.tasks.map((task) => {
+                            // 清单也包含正在创建或删除的受管 worktree（docs/git/worktree.md §6.4）。
+                            const { key, label, path } = describeSourceServerRunningTask(
+                              task,
+                              (id) => intl.formatMessage({ id }),
+                            );
+                            return (
+                              <li key={key} className="break-all text-ui-sm">
+                                <span>{label}</span>
+                                <span className="ml-2 font-mono">{path}</span>
+                              </li>
+                            );
+                          })}
                         </ul>
                       ) : (
                         <p>

@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "caseName": "conversation-session-pdf-page-limit",
+  "spec": "./test/e2e/conversation-session/attachments/conversation-session-pdf-page-limit.test.ts",
+  "providerFixtures": [
+    "./test/e2e/fixtures/upstream/common.json",
+    "./test/e2e/fixtures/upstream/conversation-session/conversation-session-pdf-page-limit.json"
+  ],
+  "fileFixtures": [],
+  "requests": [
+    {
+      "id": "pdf-page-limit-title",
+      "kind": "common",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "标题内容不属于 PDF 页数上限合同，只需与主请求隔离。"
+    },
+    {
+      "id": "pdf-page-limit-first",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "响应只稳定收口；E2E 对真实捕获 requestJson 断言 12 页 PDF 的数据被含路径的引用文字替换、10 页 PDF 整份发送并保留路径行。"
+    },
+    {
+      "id": "pdf-page-limit-cold",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "响应只稳定收口；E2E 断言冷恢复后引用文字不变，文字里的路径和保留的路径行改用 pdf-cache 派生路径。"
+    },
+    {
+      "id": "pdf-page-limit-text-only",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "响应只稳定收口；E2E 断言模型不支持 PDF 时只有能力省略文本和路径行，没有引用文字。"
+    }
+  ]
+}

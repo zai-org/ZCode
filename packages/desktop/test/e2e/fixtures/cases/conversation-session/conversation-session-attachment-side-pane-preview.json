@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "caseName": "conversation-session-attachment-side-pane-preview",
+  "spec": "./test/e2e/conversation-session/attachments/conversation-session-attachment-side-pane-preview.test.ts",
+  "providerFixtures": [
+    "./test/e2e/fixtures/upstream/common.json",
+    "./test/e2e/fixtures/upstream/conversation-session/conversation-session-attachment-side-pane-preview.json"
+  ],
+  "fileFixtures": [
+    {
+      "path": ".zcode-e2e/conversation-session-attachment-side-pane/*.{docx,xlsx,pptx,md,html}",
+      "source": "created-by-spec",
+      "description": "spec 从 case-local Office fixture 复制 docx/xlsx/pptx，并写入磁盘 md/html，经文件选择器加入输入框，验证本机路径附件在右侧文件预览里显示真实内容与路径。"
+    }
+  ],
+  "requests": [
+    {
+      "id": "attachment-side-pane-preview-send",
+      "description": "ASP01：带 md/json/html/pdf/mp4/png/docx/xlsx 附件的首发请求。",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "本用例只验证附件点击后的右侧面板落点，回复正文无语义要求，用固定标记确认发送完成。"
+    },
+    {
+      "id": "attachment-side-pane-preview-disk-send",
+      "description": "ASP01：带磁盘 pptx/md/html 附件的第二条请求。",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "本用例只验证附件点击后的右侧面板落点，回复正文无语义要求，用固定标记确认发送完成。"
+    }
+  ]
+}

@@ -380,7 +380,7 @@ describe("受管 worktree 作为会话 cwd（集成：真 git worktree + sqlite 
         return messages.some((message) => message.info.role === "user");
       });
       const stored = await live.store.getSession(sessionId as SessionId);
-      expect(stored).toMatchObject({ directory: paths.worktree, path: paths.worktree });
+      expect(stored).toMatchObject({ directory: paths.worktree, path: paths.worktree, ownerProjectPath: paths.source });
       expect(stored?.workspaceID).toBeUndefined();
       const firstMessage = (await live.store.messages({ sessionID: sessionId as SessionId }))[0]!;
       expect(firstMessage.parts).toEqual([
@@ -643,7 +643,7 @@ describe("受管 worktree 作为会话 cwd（集成：真 git worktree + sqlite 
     }
   });
 
-  it("createSession.cwd 指向普通目录：项目身份回退为 cwd；远程 workspace 结构化拒绝", async () => {
+  it("createSession.cwd 指向普通目录：项目身份回退为 cwd", async () => {
     const booted = await bootServer(join(root, "fallback.db"), paths.dataBaseDir);
     try {
       const ack = commandAckSchema.parse(
@@ -656,17 +656,140 @@ describe("受管 worktree 作为会话 cwd（集成：真 git worktree + sqlite 
       expect(booted.apps.at(-1)!.app.runtime.getProjectId()).toBe(
         projectIdFromDirectory(paths.plain),
       );
+    } finally {
+      await booted.close();
+    }
+  });
 
-      const remote = commandAckSchema.parse(
+  // 远程项目（docs/git/worktree.md §3.13）：CLI 运行在仓库所在的机器上，workspace key 是远程 identity，
+  // 归属判定只依赖本机（即远端机器）的文件系统。这里用本机目录模拟远端机器上的项目与受管 worktree。
+  it("远程 workspace：createSession.cwd、冷恢复、冷列表与本地相同", async () => {
+    const identity = `remote:ssh:example.test:22:coder:${paths.source}`;
+    const dbPath = join(root, "remote-create.db");
+    const live = await bootServer(dbPath, paths.dataBaseDir);
+    let sessionId = "";
+    try {
+      const ack = commandAckSchema.parse(
         await requestResult(
-          booted.server,
-          command("create-remote", "createSession", {
-            workspaceId: "remote:ssh:example.test:22:coder:/workspace/project",
-            cwd: "/workspace/project-wt",
+          live.server,
+          command("create-remote-wt", "createSession", {
+            workspaceId: identity,
+            cwd: paths.worktree,
+            worktreeCreation: { path: paths.worktree, sha: paths.sha, ref: null, output: "" },
+            firstInput: { text: "远程 worktree", modelSelection: MODEL },
           }),
         ),
       );
-      expect(remote.status).not.toBe("accepted");
+      expect(ack.status).toBe("accepted");
+      if (ack.result?.type !== "createSession") throw new Error("Expected createSession result");
+      sessionId = ack.result.sessionId;
+      const created = live.apps.at(-1)!;
+      expect(created.options.runtimeConfig?.workingDirectory).toBe(paths.worktree);
+      expect(created.options.workspaceKey).toBe(identity);
+      // 权限的项目身份按远端文件系统映射回源仓库，与远程项目主目录的会话共用（§6.6.3）。
+      expect(created.app.runtime.getProjectId()).toBe(projectIdFromDirectory(paths.source));
+      await waitFor(async () => {
+        const messages = await live.store.messages({ sessionID: sessionId as SessionId });
+        return messages.some((message) => message.info.role === "user");
+      });
+      const stored = await live.store.getSession(sessionId as SessionId);
+      expect(stored).toMatchObject({ directory: paths.worktree, workspaceID: identity });
+      expect(await sessionsIndexIds(live, identity)).toContain(sessionId);
+    } finally {
+      await live.close();
+    }
+
+    const cold = await bootServer(dbPath, paths.dataBaseDir);
+    try {
+      const project = { workspaceKey: identity, workspaceIdentity: identity, workspacePath: paths.source };
+      // 普通目录不能借用远程项目 key 激活会话。
+      const rejected = await cold.server.handleMessage({
+        id: "reject-remote-foreign",
+        method: zcodeProtocolMethods.sessionLifecycleEnsureReady,
+        params: {
+          sessionId,
+          workspace: { ...project, workspacePath: paths.plain },
+        },
+      });
+      expect(rejected).toHaveProperty("error");
+      expect(cold.apps).toHaveLength(0);
+      // 冷列表：Host 用 worktreeSessionIds 精确提供远程 worktree 会话。
+      expect(await sessionsIndexIds(cold, identity)).not.toContain(sessionId);
+      expect(await sessionsIndexIds(cold, identity, [sessionId])).toContain(sessionId);
+      const snapshot = await conversationSnapshot(cold, sessionId, project);
+      expect(rowKinds(snapshot)).toContain("userInput");
+      const resumed = cold.apps.at(-1)!;
+      expect(resumed.options.runtimeConfig?.workingDirectory).toBe(paths.worktree);
+      expect(resumed.options.workspaceKey).toBe(identity);
+      await requestResult(cold.server, {
+        id: "ensure-remote-active",
+        method: zcodeProtocolMethods.sessionLifecycleEnsureReady,
+        params: { sessionId, workspace: project },
+      });
+    } finally {
+      await cold.close();
+    }
+  });
+
+  it("远程 workspace：forkAssistant.targetCwd 的 child 在远程 workspace 中注册", async () => {
+    const identity = `remote:ssh:example.test:22:coder:${paths.source}`;
+    const dbPath = join(root, "remote-fork.db");
+    await seedParentSession(dbPath, paths.source);
+    // 父会话属于远程 workspace：直接改写存储的 workspaceID（seed 写的是本地会话）。
+    const store = await createSqliteSessionStore({ dbPath });
+    try {
+      await store.claimLegacySessionWorkspace?.({
+        sessionIDs: [PARENT_SESSION_ID as SessionId],
+        directory: paths.source,
+        workspaceID: identity as Parameters<
+          NonNullable<typeof store.claimLegacySessionWorkspace>
+        >[0]["workspaceID"],
+      });
+    } finally {
+      store.close();
+    }
+    const booted = await bootServer(dbPath, paths.dataBaseDir);
+    const childSessionId = "sess_remote_worktree_fork_child";
+    try {
+      const project = { workspaceKey: identity, workspaceIdentity: identity, workspacePath: paths.source };
+      const snapshot = await conversationSnapshot(booted, PARENT_SESSION_ID, project);
+      const assistantRow = snapshot.rows.window.find(
+        (row) => row.kind === "assistantText" && row.actions?.canFork,
+      )!;
+      const ack = commandAckSchema.parse(
+        await requestResult(
+          booted.server,
+          command(
+            "remote-fork",
+            "forkAssistant",
+            {
+              target: { rowId: assistantRow.rowId, entityId: assistantRow.entityId },
+              targetCwd: {
+                cwd: paths.worktree,
+                childSessionId,
+                worktreeCreation: { path: paths.worktree, sha: paths.sha, ref: null, output: "" },
+              },
+            },
+            {
+              sessionId: PARENT_SESSION_ID,
+              baseRevision: snapshot.revision,
+              baseLogEpoch: snapshot.logEpoch,
+            },
+          ),
+        ),
+      );
+      expect(ack).toMatchObject({
+        status: "accepted",
+        result: { type: "forkAssistant", sessionId: childSessionId },
+      });
+      const childApp = booted.apps.at(-1)!;
+      expect(childApp.options.runtimeConfig?.workingDirectory).toBe(paths.worktree);
+      expect(childApp.options.workspaceKey).toBe(identity);
+      expect(await booted.store.getSession(childSessionId as SessionId)).toMatchObject({
+        directory: paths.worktree,
+        workspaceID: identity,
+        projectID: projectIdFromDirectory(paths.source),
+      });
     } finally {
       await booted.close();
     }
@@ -714,6 +837,7 @@ describe("受管 worktree 作为会话 cwd（集成：真 git worktree + sqlite 
         parentID: parentId,
         taskType: "fork",
         directory: paths.worktree,
+        ownerProjectPath: paths.source,
         path: paths.worktree,
         projectID: projectIdFromDirectory(paths.source),
       });

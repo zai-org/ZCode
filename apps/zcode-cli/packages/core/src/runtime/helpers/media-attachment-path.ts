@@ -4,13 +4,17 @@ import type {
   ToolArtifactStorePort,
 } from "../deps.js";
 
-type PathProjectableMediaBlock =
+export type PathProjectableMediaBlock =
   | Extract<ModelMessageContentBlock, { type: "image" | "video" }>
   | (Extract<ModelMessageContentBlock, { type: "file" }> & { mediaType: "application/pdf" });
 
 export async function projectMessagesWithMediaAttachmentPaths(
   messages: ModelInputMessage[],
   artifactStore: ToolArtifactStorePort | undefined,
+  options: {
+    /** 这些块的路径写在它们自己的文字里，不再追加单独的路径行；`source.path` 照常解析。 */
+    omitPathTextFor?: (block: PathProjectableMediaBlock) => boolean;
+  } = {},
 ): Promise<ModelInputMessage[]> {
   let changed = false;
   const projected = await Promise.all(
@@ -40,10 +44,12 @@ export async function projectMessagesWithMediaAttachmentPaths(
         };
       });
       content.push(
-        ...[...pathByBlock.entries()].map(([block, path]) => ({
-          type: "text" as const,
-          text: mediaSourceText(block.type, path),
-        })),
+        ...[...pathByBlock.entries()]
+          .filter(([block]) => !options.omitPathTextFor?.(block))
+          .map(([block, path]) => ({
+            type: "text" as const,
+            text: mediaSourceText(block.type, path),
+          })),
       );
       return {
         ...message,

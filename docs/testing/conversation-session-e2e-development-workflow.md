@@ -12,6 +12,12 @@ Provider 菜单选中态遵循当前组件的 `role=option` / `aria-selected`，
 
 本文定义 conversation session 从“覆盖面枚举”到“正式 E2E”的开发流水线。目标是让新增 case 能按固定步骤推进，避免在转正时临时修改共享 replay fixture、反复等待长 E2E 才发现数据不匹配。
 
+Changes 冷启动、Activity 后台/子 Agent 保留及 Git Review 入口用例必须在 App 启动前接入本地账号接口夹具，营销查询返回空投放；冷重启沿用该接口。真实营销投放会抢占焦点并拦截点击，不能靠强制点击或逐步骤关闭弹窗规避。营销专项仍显式开启自己的投放夹具。工程回归覆盖四份 spec 的选择、Windows 路径及营销开关重置；桌面回放验证原有业务断言。 验证：工程回归 25/25、macOS Electron 四份 spec 共六个 case 通过，产物 `packages/desktop/.e2e-artifacts/desktop-e2e-20261119101258505-p99339-d3dbd4eb91e31634`；Windows 真实回放等待 CI，不能用路径选择回归替代。
+
+文件摘要冷启动用例在首个修改轮前为默认工作目录初始化独立 Git 仓库，并在冷恢复后核对 Git 根目录。不能继承外层源码仓库：CI 的 `.e2e-home-*` 被忽略，干净 detached 检出会使提交入口正确禁用，本地源码脏文件却可能掩盖此前置条件缺失。提交入口须等待实际可点击，不用固定延时或强制点击。
+
+文件摘要冷启动断言按跨平台路径比较：DOM 的原始 `title` 可保留 Windows 反斜杠，匹配前统一为 `/`，仍须匹配完整目录和文件名，不能只匹配 basename。超时信息保留展开状态与实际 title，区分未加载明细和路径格式不一致。
+
 列表 SQLite 夹具应在 Host 启动前写入。若用例需先初始化 schema，再在隔离目录播种，播种后应完整重启 Electron/Host；只刷新 renderer 不会让已有 Controller 的 source snapshot 失效。不得用延时、重复打开面板或直接修改 Controller 投影代替冷启动读盘。
 
 `controlled-stream` 可用 `response.releaseAfterChunks` 指定一个 chunk 边界，或递增的边界数组。每个边界由测试完成对应 UI 操作后单独释放；一次释放不能越过后续观察点。工具参数流需要先输出真实正文，越过 Provider 的 retry-safe prelude，才能验证桌面流式预览。此机制不适用于 recorded/fault stream，也不改变业务时钟或重试策略。
@@ -742,3 +748,23 @@ SSH harness  ── terminal-ssh / unread-ssh ── 独立 SSH 目标 + 手机�
 `preinstalled-tools-real-loopback` 使用 runner 持有的独立 App，ChromeDriver 只连接已发布的调试端口。App 启动时轮询配置目录中的 `DevToolsActivePort`：文件还没生成（`ENOENT`），或 Windows 上 Chromium 正在写入、读取报 `EBUSY` 时，都按未就绪继续轮询，直到启动超时；其他读取错误立即失败。资源下载屏障在连接后释放；不能先安装或预热程序后声称首次运行通过。正常退出先删除 WebDriver 会话，再通过既有 Electron bridge 请求 App 退出；真实退出屏障结束后才能启动新 App，并重新绑定会话身份。旧 session 的重复删除不能关闭新 App。其余候选保留默认 ChromeDriver 启动方式。
 
 本机隔离对照只支持此开发验收方式，未确定 dyld 库验证耗时的内核原因。不得删除安全属性、关闭系统验证、修改资源检查时限或据此宣称其他系统的首次运行安全验收完成。
+
+VP08/17/18 与 VP13 的可见控件仅是交互前置，不是异步导航/草稿恢复完成信号。前者等待目标路径、远端身份、项目 ID 与空 activeTaskId，后者等待同草稿的完整正文恢复；保留实际任务/模型请求与重启断言。记录即时值和完成值用于定位竞态，不用定时 sleep 或重复点击掩盖失败。
+
+VP20 / VP17 原生点击就绪规则（2026-11-20）：侧栏展开的 CSS 变量只表示目标宽度，不能作为动画完成信号。右键项目行及关闭文件标签前，等待目标与祖先的有限动画结束、跨帧位置稳定且中心点可命中；只执行一次原生点击。文件标签关闭须定位当前 file-manager 标签，再断言文件树消失。
+
+```text
+目标状态更新 → 布局动画结束 → 目标位置稳定且可命中 → 原生点击 → 菜单出现 / 文件树消失
+```
+
+远端回放已观察到侧栏目标宽度更新后约 30ms 即开始右键，而宽度动画为 200ms。文件页关闭点击返回成功但文件树未消失，其原始点击失效的精确原因尚未证实；精确定位并等待布局就绪后，本机整份 13/13 通过，远端仍待复验。不以增加超时或重复点击代替诊断。
+
+VP13 内嵌 PCD 浏览器子进程无论成功或失败均保存 stdout/stderr；失败继续抛出原错误，不把退出码转为通过。此前只在成功后保存输出，导致 CI 报告只有 Command failed，丢失具体断言。
+
+PCD01 桌面前置从当前项目草稿切到未归类草稿时，不能只等待任意 `data-session-id=draft`（旧项目本来就是 draft）。必须等待当前 workspace 的 activeTaskId 和 draftProjectId 均为空，再输入正文及附件；创建项目前先断言正文仍存在，创建后继续验证完整交接。录屏仅确认创建后正文空、附件存在，尚未证明原始丢字的精确时刻；保留分阶段状态及子进程错误供远端复验。
+
+VP13 深浅主题往返（2026-11-20）：回到项目聊天页后，projectId 已就绪不等于编辑器正文已回填。以先前输入的固定正文作为预期并等待恢复，再执行项目编辑取消/保存及正文保持断言；禁止把即时读取的空正文当作正确基线。远端已观察到旧基线为空，而编辑后正文为原标记的失败。
+
+VP18 主动销毁 Source CLI 后重开任务，等待条件必须是目标 session 的历史正文已进入主 pane，再检查精确回复节点。不能把进程 spawned/available 当成协议握手与历史水合完成，也不能沿用普通 DOM 的 5 秒默认等待。Windows CI 已记录旧进程退出后新进程启动，约 5.6 秒后才完成控制面就绪；使用既有 `waitForV4Pane` 的有界等待与失败快照，不添加固定 sleep 或重试点击。
+
+本地验证：macOS Electron 虚拟项目 spec 13/13 通过，产物 `packages/desktop/.e2e-artifacts/desktop-e2e-20261123043620836-p98466-c1655cedd3b4d6e3`；Windows 原生回归待新提交 CI。

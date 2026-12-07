@@ -139,6 +139,26 @@
           "commit": "8172e49580790dfddb41646dcb5adb18dd1b467a",
           "source": "packages/shared/src/conversation-telemetry/messageTelemetry.ts",
           "document": "docs/monitoring/conversation-telemetry-v4.md"
+        },
+        "error_reason": {
+          "commit": "3eba444d74fbefd4446e2631bbac4ea17c0a6fed",
+          "source": "packages/shared/src/conversation-telemetry/messageTelemetry.ts",
+          "document": "docs/monitoring/business-monitoring.md"
+        },
+        "error_status_code": {
+          "commit": "3eba444d74fbefd4446e2631bbac4ea17c0a6fed",
+          "source": "packages/shared/src/conversation-telemetry/messageTelemetry.ts",
+          "document": "docs/monitoring/business-monitoring.md"
+        },
+        "error_provider_code": {
+          "commit": "3eba444d74fbefd4446e2631bbac4ea17c0a6fed",
+          "source": "packages/shared/src/conversation-telemetry/messageTelemetry.ts",
+          "document": "docs/monitoring/business-monitoring.md"
+        },
+        "interrupt_source": {
+          "commit": "bdb60344f787b86910211699e80282446ff86e3e",
+          "source": "packages/shared/src/conversation-telemetry/messageTelemetry.ts",
+          "document": "docs/monitoring/business-monitoring.md"
         }
       }
     }

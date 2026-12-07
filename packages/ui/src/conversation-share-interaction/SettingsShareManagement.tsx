@@ -9,7 +9,11 @@ import {
   RotateCcwIcon,
   Trash2Icon,
 } from "lucide-react";
-import { localizeConversationShareUrl, type ConversationShareManagedItem } from "@zcode/shared";
+import {
+  conversationShareArtifactUrlMaxMinutes,
+  localizeConversationShareUrl,
+  type ConversationShareManagedItem,
+} from "@zcode/shared";
 import { Button } from "@/components/ui/button.js";
 import {
   AlertDialog,
@@ -76,6 +80,19 @@ function remainingMessage(expiresAt: number): { id: string; count?: number } {
     return count === 1 ? { id: "remainingHour" } : { id: "remainingHours", count };
   }
   return { id: "remainingLessThanHour" };
+}
+
+// OSS 签名地址无法撤销：服务端下发了剩余时长时明确告知访问者最长还能下载多久；
+// 为 0 时（没有可下载的附件）不提附件下载；旧服务端未下发时用原来的通用文案。
+function confirmDescription(action: ConfirmAction): { id: string; values?: { minutes: number } } {
+  const base = action.kind === "delete" ? "removeDescription" : "revokeDescription";
+  const minutes = conversationShareArtifactUrlMaxMinutes(action.item);
+  if (minutes === undefined) return { id: base };
+  if (minutes === 0) {
+    // 删除的通用文案本来就不提附件下载，直接复用。
+    return { id: action.kind === "delete" ? base : "revokeDescriptionNoArtifactAccess" };
+  }
+  return { id: `${base}WithArtifactTtl`, values: { minutes } };
 }
 
 function logManageFailure(operation: string, error: unknown): void {
@@ -520,6 +537,8 @@ export function SettingsShareManagement({
     );
   }
 
+  const confirmText = confirm ? confirmDescription(confirm) : null;
+
   return (
     <section data-testid="share-management" data-state="ready" className="min-w-0">
       {notice ? (
@@ -579,8 +598,8 @@ export function SettingsShareManagement({
             <AlertDialogTitle>
               {msg(confirm?.kind === "delete" ? "removeTitle" : "revokeTitle")}
             </AlertDialogTitle>
-            <AlertDialogDescription>
-              {msg(confirm?.kind === "delete" ? "removeDescription" : "revokeDescription")}
+            <AlertDialogDescription data-testid="share-management-confirm-description">
+              {confirmText ? msg(confirmText.id, confirmText.values) : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

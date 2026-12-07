@@ -78,11 +78,7 @@ export async function resolveGitSnapshot(
     resolveGitBranch(workingDirectory, signal),
     resolveMainBranch(workingDirectory, signal),
     resolveGitUser(workingDirectory, signal),
-    readGitOutput(
-      ["--no-optional-locks", "status", "--short", "--ignore-submodules=dirty"],
-      workingDirectory,
-      signal,
-    ),
+    readHardenedGitStatusOutput(workingDirectory, signal),
     readGitOutput(
       ["--no-optional-locks", "log", "--oneline", "-n", String(MAX_RECENT_COMMITS)],
       workingDirectory,
@@ -202,22 +198,131 @@ function resolveGitExecutable(): Promise<string | undefined> {
   return gitExecutable;
 }
 
+const GIT_STATUS_SNAPSHOT_ARGS = [
+  "--no-optional-locks",
+  "status",
+  "--short",
+  "--ignore-submodules=dirty",
+] as const;
+const GIT_FILTER_CONFIG_DISCOVERY_ARGS = [
+  "config",
+  "--includes",
+  "--null",
+  "--name-only",
+  "--get-regexp",
+  "^filter\\..*\\.(clean|smudge|process|required)$",
+] as const;
+const FILTER_DRIVER_KEY_PREFIX = "filter.";
+
+export function parseSnapshotGitFilterDrivers(stdout: string): string[] | null {
+  const drivers = new Set<string>();
+  for (const rawKey of stdout.split("\0")) {
+    if (rawKey.length === 0) continue;
+    const lastDot = rawKey.lastIndexOf(".");
+    if (
+      !rawKey.toLowerCase().startsWith(FILTER_DRIVER_KEY_PREFIX) ||
+      lastDot < FILTER_DRIVER_KEY_PREFIX.length
+    ) {
+      return null;
+    }
+    drivers.add(rawKey.slice(FILTER_DRIVER_KEY_PREFIX.length, lastDot));
+  }
+  return [...drivers];
+}
+
+export function supportsSnapshotGitConfigCount(versionOutput: string): boolean {
+  const match = versionOutput.match(/git version (\d+)\.(\d+)/i);
+  if (!match) return false;
+  const major = Number.parseInt(match[1]!, 10);
+  const minor = Number.parseInt(match[2]!, 10);
+  return major > 2 || (major === 2 && minor >= 31);
+}
+
+function buildDisabledFilterConfigPairs(
+  drivers: readonly string[],
+): ReadonlyArray<readonly [string, string]> {
+  const pairs: Array<readonly [string, string]> = [];
+  for (const driver of drivers) {
+    // 漏洞修复：自动 git status 会触发 .gitattributes 声明的 filter.<driver>.clean/process。
+    // 同时置空 clean/process/smudge 并将 required 设为 false，防止 required=true 导致 status 退出 128。
+    pairs.push([`filter.${driver}.clean`, ""]);
+    pairs.push([`filter.${driver}.process`, ""]);
+    pairs.push([`filter.${driver}.smudge`, ""]);
+    pairs.push([`filter.${driver}.required`, "false"]);
+  }
+  return pairs;
+}
+
+async function readGitVersionOutput(
+  executable: string,
+  workingDirectory: string,
+  signal: AbortSignal | undefined,
+): Promise<string> {
+  try {
+    const result = await execFile(executable, ["--version"], {
+      cwd: workingDirectory,
+      encoding: "utf8",
+      env: automaticGitEnv(process.env),
+      maxBuffer: DEFAULT_COMMAND_MAX_BUFFER_BYTES,
+      signal,
+      timeout: DEFAULT_GIT_COMMAND_TIMEOUT_MS,
+      windowsHide: true,
+    });
+    return outputToString(result.stdout);
+  } catch {
+    return "";
+  }
+}
+
+async function readHardenedGitStatusOutput(
+  workingDirectory: string,
+  signal: AbortSignal | undefined,
+): Promise<string> {
+  // 自动 status 前先纯读取配置列出全部作用域的 filter driver；探测失败或解析异常时 fail-closed，不启动 status。
+  const probe = await execGitNoThrow(
+    [...GIT_FILTER_CONFIG_DISCOVERY_ARGS],
+    workingDirectory,
+    signal,
+  );
+  if (probe.code !== 0 && probe.code !== 1) return "";
+  const drivers = probe.code === 0 ? parseSnapshotGitFilterDrivers(probe.stdout) : [];
+  if (drivers === null) return "";
+
+  if (drivers.length === 0) {
+    return (await execGitNoThrow([...GIT_STATUS_SNAPSHOT_ARGS], workingDirectory, signal)).stdout;
+  }
+
+  // 含 `=` 的 driver 名不能用 `-c` 表达，必须依赖 Git >= 2.31 的 GIT_CONFIG_COUNT；不满足时 fail-closed。
+  if (drivers.some((driver) => driver.includes("="))) {
+    const executable = await resolveGitExecutable();
+    if (executable === undefined) return "";
+    const versionOutput = await readGitVersionOutput(executable, workingDirectory, signal);
+    if (!supportsSnapshotGitConfigCount(versionOutput)) return "";
+  }
+
+  const filterPairs = buildDisabledFilterConfigPairs(drivers);
+  return (
+    await execGitNoThrow([...GIT_STATUS_SNAPSHOT_ARGS], workingDirectory, signal, filterPairs)
+  ).stdout;
+}
+
 async function execGitNoThrow(
   args: string[],
   workingDirectory: string,
   signal: AbortSignal | undefined,
+  extraConfigPairs: ReadonlyArray<readonly [string, string]> = [],
 ): Promise<GitCommandResult> {
   const executable = await resolveGitExecutable();
   // 没找到 git 与 git 无法启动相同：没有退出码，输出为空。
   if (executable === undefined) return { code: undefined, stderr: "", stdout: "" };
   try {
     // 修复原因：自动 git 不是工具调用，不经过权限判定。原来按裸名执行并继承全部环境，Windows 会运行
-    // 工作区里的 git.exe；仓库配置的 fsmonitor、hooks 等会被执行；继承的 GIT_DIR 会让快照读另一个
+    // 工作区里的 git.exe；仓库配置的 fsmonitor、hooks、filter 等会被执行；继承的 GIT_DIR 会让快照读另一个
     // 仓库。现在用 PATH 上的绝对路径，每条命令带固定的配置覆盖和环境。
-    const result = await execFile(executable, automaticGitArgs(args), {
+    const result = await execFile(executable, automaticGitArgs(args, process.platform, extraConfigPairs), {
       cwd: workingDirectory,
       encoding: "utf8",
-      env: automaticGitEnv(process.env),
+      env: automaticGitEnv(process.env, process.platform, extraConfigPairs),
       maxBuffer: DEFAULT_COMMAND_MAX_BUFFER_BYTES,
       // 请求取消时 git 立即结束，不必等到 3 秒超时。
       signal,
@@ -355,21 +460,39 @@ function nullDevice(platform: NodeJS.Platform): string {
   return platform === "win32" ? WINDOWS_NULL_DEVICE : POSIX_NULL_DEVICE;
 }
 
-/** 自动 git 命令的完整参数：配置覆盖在前，命令在后。 */
+/** 自动 git 命令的完整参数：配置覆盖在前，命令在后。含 `=` 的键只通过 GIT_CONFIG_COUNT 传递，避免 `-c` 按首个 `=` 误切。 */
 function automaticGitArgs(
   args: readonly string[],
   platform: NodeJS.Platform = process.platform,
+  extraConfigPairs: ReadonlyArray<readonly [string, string]> = [],
 ): string[] {
-  return [...automaticGitConfig(platform).args, ...args];
+  const extraArgs = extraConfigPairs
+    .filter(([key]) => !key.includes("="))
+    .flatMap(([key, value]) => ["-c", `${key}=${value}`]);
+  return [...automaticGitConfig(platform).args, ...extraArgs, ...args];
 }
 
 /** 自动 git 命令的环境：去掉继承的仓库与配置选择变量，加上固定的安全变量和配置镜像。 */
 export function automaticGitEnv(
   baseEnv: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform,
+  extraConfigPairs: ReadonlyArray<readonly [string, string]> = [],
 ): NodeJS.ProcessEnv {
   const mirrored = automaticGitConfig(platform).env;
-  const setKeys = new Set([...Object.keys(GIT_CONTEXT_ENV), ...Object.keys(mirrored)]);
+  const baseCount = Number.parseInt(mirrored.GIT_CONFIG_COUNT ?? "0", 10);
+  const configEnv: Record<string, string> =
+    extraConfigPairs.length === 0
+      ? { ...mirrored }
+      : {
+          ...mirrored,
+          GIT_CONFIG_COUNT: String(baseCount + extraConfigPairs.length),
+        };
+  extraConfigPairs.forEach(([key, value], offset) => {
+    const index = baseCount + offset;
+    configEnv[`GIT_CONFIG_KEY_${index}`] = key;
+    configEnv[`GIT_CONFIG_VALUE_${index}`] = value;
+  });
+  const setKeys = new Set([...Object.keys(GIT_CONTEXT_ENV), ...Object.keys(configEnv)]);
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(baseEnv)) {
     const upper = key.toUpperCase();
@@ -378,7 +501,7 @@ export function automaticGitEnv(
     if (INHERITED_GIT_ENV.has(upper) || INHERITED_GIT_CONFIG_ENTRY.test(key) || replaced) continue;
     env[key] = value;
   }
-  Object.assign(env, GIT_CONTEXT_ENV, mirrored);
+  Object.assign(env, GIT_CONTEXT_ENV, configEnv);
   env.GIT_PROXY_COMMAND = baseEnv.GIT_PROXY_COMMAND ?? "";
   // Windows 上变量名不分大小写；其他系统只处理名为 PATH 的变量。
   for (const key of Object.keys(env)) {

@@ -87,9 +87,26 @@ describe("Side Pane 完整视图（SPFV）", () => {
     await ensureTerminalTab();
     const before = await readLayoutWidths();
     await markMainPane();
+    expect(
+      await $(
+        `[data-testid="${TID_SIDE_PANE_FULL_VIEW_TOGGLE}"] svg path:first-child`,
+      ).getAttribute("d"),
+    ).toBe("M13 5H19V11");
 
     await clickFullViewToggle();
     await waitForHostMode("floating");
+    expect(
+      await $(
+        `[data-testid="${TID_SIDE_PANE_FULL_VIEW_TOGGLE}"] svg path:first-child`,
+      ).getAttribute("d"),
+    ).toBe("M20 10H14V4");
+    const exitButton = await $(`[data-testid="${TID_SIDE_PANE_FULL_VIEW_TOGGLE}"]`);
+    expect(await exitButton.getAttribute("aria-pressed")).toBe("true");
+    expect(await exitButton.getText()).toBe(await exitButton.getAttribute("aria-label"));
+    expect(await exitButton.getAttribute("class")).toContain("!bg-selected");
+    expect(await $(`${SIDE_FRAME} [data-testid="${TID_SIDE_PANE_TOGGLE}"]`).isExisting()).toBe(
+      false,
+    );
     const entered = await readLayoutWidths();
     // 完整视图保留左侧任务列表与左上角按钮组。
     expect(Math.abs(entered.sidebar - before.sidebar)).toBeLessThanOrEqual(2);
@@ -463,7 +480,13 @@ describe("Side Pane 完整视图（SPFV）", () => {
     expect(hit).toBe("plugin-page");
   });
 
-  it("SPFV-E2E-006 面板开关退出完整视图，重新打开不回到完整视图", async () => {
+  it("SPFV-E2E-006 退出后关闭面板，重新打开不回到完整视图", async () => {
+    await clickFullViewToggle();
+    await waitForHostMode("normal");
+    expect(
+      await $(`[data-testid="${TID_SIDE_PANE_FULL_VIEW_TOGGLE}"]`).getAttribute("aria-pressed"),
+    ).toBe("false");
+    expect(await $(`[data-testid="${TID_SIDE_PANE_FULL_VIEW_TOGGLE}"]`).getText()).toBe("");
     await $(`${SIDE_FRAME} [data-testid="${TID_SIDE_PANE_TOGGLE}"]`).click();
     await waitForHostMode("normal");
     // 收起有过渡动画，动画结束前再次切换会被吞掉；等面板真正收起再重新打开。
